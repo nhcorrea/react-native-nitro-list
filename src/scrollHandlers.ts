@@ -46,7 +46,7 @@ export interface ScrollHandlersCtx {
   uiValuesRef: {current: {scrollOffset: SharedValue<number>} | null};
   applyMvcpCorrectionRef: Ref<(diff: number) => void>;
   captureMvcpAnchorRef: Ref<(engineOffset: number) => void>;
-  checkEdgeCallbacksRef: Ref<() => void>;
+  checkEdgeCallbacksRef: Ref<(scrollOnly?: boolean) => void>;
   crossViewportRef: Ref<number>;
   effectivePaddingStartRef: Ref<number>;
   emitFirstVisibleRef: Ref<() => void>;
@@ -272,7 +272,7 @@ export function createScrollHandlers(ctx: ScrollHandlersCtx): ScrollHandlersApi 
     }
     ctx.updateSticky(engineOffset);
     ctx.evaluateViewabilityRef.current();
-    ctx.checkEdgeCallbacksRef.current();
+    ctx.checkEdgeCallbacksRef.current(true);
     ctx.captureMvcpAnchor(engineOffset);
     ctx.emitFirstVisibleRef.current();
     if (NITRO_LIST_PERF_COMPILED && NitroListPerfMonitor.enabled) {

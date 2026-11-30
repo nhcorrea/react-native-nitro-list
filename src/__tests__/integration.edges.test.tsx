@@ -90,4 +90,36 @@ describe('edge callbacks integration', () => {
     harness.scroll(1390);
     expect(onEndReached).toHaveBeenCalledTimes(2);
   });
+
+  it('re-evaluates thresholds when props change while scrolling through the interior safe band', async () => {
+    const onEndReached = jest.fn();
+    const onStartReached = jest.fn();
+    harness = renderNitroList({
+      data: makeItems(50),
+      renderItem: () => null,
+      estimatedItemSize: 100,
+      getFixedItemSize: () => 100,
+      keyExtractor: itemKey,
+      onEndReached: onEndReached as (info: {distanceFromEnd: number}) => void,
+      onEndReachedThreshold: 0.5,
+      onStartReached: onStartReached as (info: {distanceFromStart: number}) => void,
+      onStartReachedThreshold: 0.5,
+    });
+    harness.layout(VIEWPORT_W, VIEWPORT_H);
+    await harness.settle(50);
+    onStartReached.mockClear();
+
+    // Move into interior far from both edges (total=5000, viewport=600, thresholds=300 => safe band 300..4100).
+    harness.scroll(500);
+    harness.scroll(1500);
+    harness.scroll(3500);
+    expect(onEndReached).not.toHaveBeenCalled();
+    expect(onStartReached).not.toHaveBeenCalled();
+
+    // Widening onEndReachedThreshold to 2.0 (1200dp => cutoff 3200) must fire immediately at scrollY=3500.
+    harness.update({onEndReachedThreshold: 2.0});
+    await harness.settle(50);
+    expect(onEndReached).toHaveBeenCalledTimes(1);
+    expect(onEndReached).toHaveBeenCalledWith({distanceFromEnd: 900});
+  });
 });

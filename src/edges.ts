@@ -73,17 +73,31 @@ export interface EdgeCallbacksCtx {
   scheduleStickToEnd: (animated: boolean) => void;
 }
 
-export function createEdgeCallbacks(ctx: EdgeCallbacksCtx): () => void {
+export function createEdgeCallbacks(ctx: EdgeCallbacksCtx): (scrollOnly?: boolean) => void {
   const fireEndReached = (distanceFromEnd: number): void => {
     ctx.onEndReached?.({distanceFromEnd});
   };
   const fireStartReached = (distanceFromStart: number): void => {
     ctx.onStartReached?.({distanceFromStart});
   };
-  return function checkEdgeCallbacks(): void {
+  let safeBandValid = false;
+  let safeMinScroll = 0;
+  let safeMaxScroll = -1;
+  return function checkEdgeCallbacks(scrollOnly = false): void {
+  const maintain = ctx.anchoredEndSpaceRef.current == null ? ctx.maintainAtEndRef.current : null;
+  if (scrollOnly && safeBandValid) {
+    const scrollY = ctx.lastScrollOffsetRef.current;
+    if (scrollY > safeMinScroll && scrollY < safeMaxScroll) {
+      ctx.suppressEdgeRearmRef.current = false;
+      if (maintain != null) {
+        ctx.stickToEndRef.current.lastScroll = scrollY;
+      }
+      return;
+    }
+  }
+  safeBandValid = false;
   const allowRearm = !ctx.suppressEdgeRearmRef.current;
   ctx.suppressEdgeRearmRef.current = false;
-  const maintain = ctx.anchoredEndSpaceRef.current == null ? ctx.maintainAtEndRef.current : null;
   if (!ctx.onEndReached && !ctx.onStartReached && maintain == null) return;
   const liveItemCount = ctx.itemCountRef.current;
   const viewportH = ctx.mainViewportRef.current;
@@ -124,11 +138,12 @@ export function createEdgeCallbacks(ctx: EdgeCallbacksCtx): () => void {
     stick.lastScroll = scrollY;
     stick.lastViewport = viewportH;
   }
+  const endThreshold = ctx.onEndReached ? (ctx.onEndReachedThreshold ?? 0.5) * viewportH : 0;
   if (ctx.onEndReached) {
     checkEdgeThreshold(
       ctx.endEdgeStateRef.current,
       totalContent - scrollY - viewportH,
-      (ctx.onEndReachedThreshold ?? 0.5) * viewportH,
+      endThreshold,
       totalContent,
       liveItemCount,
       allowRearm,
@@ -137,11 +152,12 @@ export function createEdgeCallbacks(ctx: EdgeCallbacksCtx): () => void {
   } else {
     ctx.endEdgeStateRef.current.isReached = false;
   }
+  const startThreshold = ctx.onStartReached ? (ctx.onStartReachedThreshold ?? 0.5) * viewportH : 0;
   if (ctx.onStartReached) {
     checkEdgeThreshold(
       ctx.startEdgeStateRef.current,
       scrollY,
-      (ctx.onStartReachedThreshold ?? 0.5) * viewportH,
+      startThreshold,
       totalContent,
       liveItemCount,
       allowRearm,
@@ -149,6 +165,25 @@ export function createEdgeCallbacks(ctx: EdgeCallbacksCtx): () => void {
     );
   } else {
     ctx.startEdgeStateRef.current.isReached = false;
+  }
+  const startClear = !ctx.onStartReached || !ctx.startEdgeStateRef.current.isReached;
+  const endClear = !ctx.onEndReached || !ctx.endEdgeStateRef.current.isReached;
+  const maintainClear =
+    maintain == null || (!ctx.stickToEndRef.current.wasAtEnd && !ctx.stickToEndRef.current.pending);
+  if (startClear && endClear && maintainClear) {
+    const minScroll = ctx.onStartReached ? startThreshold : -Infinity;
+    let maxScroll = Infinity;
+    if (ctx.onEndReached) {
+      maxScroll = Math.min(maxScroll, totalContent - viewportH - endThreshold);
+    }
+    if (maintain != null) {
+      maxScroll = Math.min(maxScroll, totalContent - viewportH - maintain.threshold * viewportH);
+    }
+    if (minScroll < maxScroll) {
+      safeMinScroll = minScroll;
+      safeMaxScroll = maxScroll;
+      safeBandValid = true;
+    }
   }
   };
 }

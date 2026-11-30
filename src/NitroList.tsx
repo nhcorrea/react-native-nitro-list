@@ -1388,13 +1388,19 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       scheduleStickToEnd,
     } satisfies EdgeCallbacksCtx);
   });
-  const checkEdgeCallbacksImplRef = useRef<(() => void) | null>(null);
+  const checkEdgeCallbacksImplRef = useRef<((scrollOnly?: boolean) => void) | null>(null);
   if (checkEdgeCallbacksImplRef.current == null) {
     checkEdgeCallbacksImplRef.current = createEdgeCallbacks(edgeCtxRef.current);
   }
   const checkEdgeCallbacks = checkEdgeCallbacksImplRef.current;
 
   const checkEdgeCallbacksRef = useRef(checkEdgeCallbacks);
+  const maintainEdgeEnabled = maintainScrollAtEnd != null && maintainScrollAtEnd !== false;
+  const maintainEdgeThreshold =
+    typeof maintainScrollAtEnd === 'object' && maintainScrollAtEnd.threshold != null
+      ? maintainScrollAtEnd.threshold
+      : 0.1;
+  const hasAnchoredEndSpace = anchoredEndSpace != null;
   useEffect(() => {
     checkEdgeCallbacksRef.current = checkEdgeCallbacks;
     checkEdgeCallbacks();
@@ -1404,6 +1410,9 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     onStartReached,
     onEndReachedThreshold,
     onStartReachedThreshold,
+    maintainEdgeEnabled,
+    maintainEdgeThreshold,
+    hasAnchoredEndSpace,
     itemCount,
     footerSize,
     paddingEnd,
@@ -3425,6 +3434,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         lastSeenLayoutVersionRef.current = layoutVersion;
         invalidateLayoutCache();
       }
+      layout.setTotalSize(totalSize);
       slotStore.applyNativeDeltas(slotCount, deltas, 0, undefined, readItemOffset);
       if (layoutVersionChanged) {
         slotStore.syncActiveSlotOffsets(readItemOffset, itemCount);
@@ -3562,6 +3572,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       latestRangeRef.current = {start: rangeStart, end: rangeEnd};
       committedRangeRef.current = {start: rangeStart, end: rangeEnd, layoutVersion};
       const totalSize = engine.getTotalSize();
+      layout.setTotalSize(totalSize);
       store.set(
         'containerSize',
         nextContainerSize(
@@ -3635,7 +3646,9 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       }
       latestRangeRef.current = {start: rangeStart, end: rangeEnd};
       committedRangeRef.current = {start: rangeStart, end: rangeEnd, layoutVersion};
-      store.set('containerSize', engine.getTotalSize());
+      const totalSize = engine.getTotalSize();
+      layout.setTotalSize(totalSize);
+      store.set('containerSize', totalSize);
       applyStickyIndex(stickyIndex);
       bumpCommitCounter();
       if (nativeHostIdRef.current > 0) {
@@ -3653,9 +3666,12 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       if (layoutVersion !== lastSeenLayoutVersionRef.current) {
         lastSeenLayoutVersionRef.current = layoutVersion;
         invalidateLayoutCache();
+        layout.setTotalSize(totalSize);
         if (nativeHostEligibleRef.current && !nativeTemplateActiveRef.current) {
           slotStore.syncActiveSlotOffsets(readItemOffset, itemCountRef.current);
         }
+      } else {
+        layout.setTotalSize(totalSize);
       }
       store.set(
         'containerSize',

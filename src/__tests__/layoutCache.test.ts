@@ -164,3 +164,28 @@ it('keeps the page cap under range reads and releases the read buffer on detach'
   expect(cache.retainedReadBytes()).toBe(0);
   expect(engine.reads.layout).toBeGreaterThan(0);
 });
+
+it('serves seeded totalSize after invalidate without an extra engine.getTotalSize call', () => {
+  const getTotalSize = jest.fn(() => 9999);
+  const ctx: LayoutCacheCtx = {
+    engineRef: {
+      current: {
+        getItemOffset: () => 0,
+        getItemSize: () => 100,
+        getTotalSize,
+      } as unknown as NitroListEngine,
+    },
+    liveRangeRef: {current: {start: 0, end: 10}},
+    estimatedItemSize: 100,
+    itemCount: 50,
+  };
+  const cache = createLayoutCache(ctx);
+  cache.invalidate();
+  cache.setTotalSize(4200);
+  expect(cache.readTotalSize()).toBe(4200);
+  expect(getTotalSize).not.toHaveBeenCalled();
+
+  cache.invalidate();
+  expect(cache.readTotalSize()).toBe(9999);
+  expect(getTotalSize).toHaveBeenCalledTimes(1);
+});
