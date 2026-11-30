@@ -16,6 +16,7 @@ export interface GeometryCtx {
   store: ListStore;
   engineRef: Ref<NitroListEngine | null>;
   mainViewportRef: Ref<number>;
+  alignPadRef: Ref<number>;
   effectivePaddingStartRef: Ref<number>;
   endSpaceRef: Ref<number>;
   contentInsetBottomRef: Ref<number>;
@@ -25,7 +26,7 @@ export interface GeometryCtx {
   readItemOffset: (index: number) => number;
   readItemSize: (index: number) => number;
   ensureLayout: (start: number, end?: number) => void;
-  setAlignPad: (value: number) => void;
+  onAlignPadChanged?: (next: number, delta: number) => void;
   setSnapOffsets: (updater: (prev: number[] | undefined) => number[] | undefined) => void;
 }
 
@@ -33,7 +34,7 @@ export interface GeometryApi {
   getMaxScrollOffset: () => number;
   clampScrollOffset: (offset: number) => number;
   indexAtOffset: (x: number) => number;
-  updateAlignPad: () => void;
+  updateAlignPad: () => number;
   updateEndSpace: () => void;
   recomputeSnapOffsets: () => void;
 }
@@ -64,14 +65,29 @@ export function createGeometry(ctx: GeometryCtx): GeometryApi {
     return lo;
   };
 
-  const updateAlignPad = (): void => {
-  if (!ctx.alignItemsAtEnd) {
-    ctx.setAlignPad(0);
-    return;
-  }
-  const viewportH = ctx.mainViewportRef.current;
-  const content = ctx.paddingStart + ctx.headerSize + ctx.readTotalSize() + ctx.footerSize + ctx.paddingEnd;
-  ctx.setAlignPad(Math.max(0, Math.round((viewportH - content) * 8) / 8));
+  const updateAlignPad = (): number => {
+    const viewportH = ctx.mainViewportRef.current;
+    const next =
+      ctx.alignItemsAtEnd && viewportH > 0
+        ? Math.max(
+            0,
+            Math.round(
+              (viewportH -
+                (ctx.paddingStart + ctx.headerSize + ctx.readTotalSize() + ctx.footerSize + ctx.paddingEnd)) *
+                8,
+            ) / 8,
+          )
+        : 0;
+    const prev = ctx.alignPadRef.current;
+    ctx.effectivePaddingStartRef.current = ctx.paddingStart + ctx.headerSize + next;
+    if (next === prev) {
+      return 0;
+    }
+    const delta = next - prev;
+    ctx.alignPadRef.current = next;
+    ctx.store.set('alignPad', next);
+    ctx.onAlignPadChanged?.(next, delta);
+    return delta;
   };
 
   const updateEndSpace = (): void => {

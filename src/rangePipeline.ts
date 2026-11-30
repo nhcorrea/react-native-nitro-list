@@ -56,13 +56,14 @@ export interface RangePipelineCtx {
   pendingSizesRef: Ref<{count: number}>;
   cellBridgeRef: Ref<CellBridge>;
   lastCommittedLayoutVersionRef: Ref<number>;
-  updateAlignPadRef: Ref<() => void>;
+  updateAlignPadRef: Ref<() => number | void>;
   updateEndSpaceRef: Ref<() => void>;
   recomputeSnapOffsetsRef: Ref<() => void>;
   settleInitialTargetRef: Ref<() => void>;
   syncOffsetAfterLayoutRef: Ref<() => void>;
   fireOnLoadIfReadyRef: Ref<() => void>;
   maybeExpandDrawDistanceRef: Ref<() => void>;
+  deferEdgeCheckRef?: Ref<boolean>;
   checkEdgeCallbacksRef: Ref<() => void>;
   captureMvcpAnchorRef: Ref<(engineOffset: number) => void>;
   evaluateViewabilityRef: Ref<() => void>;
@@ -290,7 +291,12 @@ export function createRangePipeline(ctx: RangePipelineCtx): RangePipelineApi {
         applyPrewarmRange(start, end, version);
       } else commitLiveRange(start, end, version, offset);
     }
-    if (versionChanged) ctx.checkEdgeCallbacksRef.current();
+    if (versionChanged) {
+      ctx.updateAlignPadRef.current();
+      if (!ctx.deferEdgeCheckRef?.current) {
+        ctx.checkEdgeCallbacksRef.current();
+      }
+    }
     return true;
   };
 

@@ -63,6 +63,7 @@ export interface EdgeCallbacksCtx {
     regrow: boolean;
     wasAtEnd: boolean;
     lastContent: number;
+    lastScroll: number;
   }>;
   scrollActivityRef: Ref<{dragging: boolean; momentum: boolean}>;
   endEdgeStateRef: Ref<EdgeLatchState>;
@@ -95,7 +96,11 @@ export function createEdgeCallbacks(ctx: EdgeCallbacksCtx): () => void {
   const scrollY = ctx.lastScrollOffsetRef.current;
   if (maintain != null) {
     const stick = ctx.stickToEndRef.current;
-    const contentGrew = totalContent > stick.lastContent + 1;
+    const initialized = stick.lastContent > 0;
+    const contentGrew =
+      initialized &&
+      totalContent > stick.lastContent + 1 &&
+      totalContent - scrollY > stick.lastContent - stick.lastScroll + 1;
     if (!contentGrew) {
       if (!stick.pending) {
         stick.wasAtEnd =
@@ -111,6 +116,7 @@ export function createEdgeCallbacks(ctx: EdgeCallbacksCtx): () => void {
       }
     }
     stick.lastContent = totalContent;
+    stick.lastScroll = scrollY;
   }
   if (ctx.onEndReached) {
     checkEdgeThreshold(

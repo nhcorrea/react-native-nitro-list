@@ -79,7 +79,7 @@ export interface ScrollHandlersCtx {
   suppressEdgeRearmRef: Ref<boolean>;
   uiThreadDriverActiveRef: Ref<boolean>;
   nativeHostIdRef: Ref<number>;
-  updateAlignPadRef: Ref<() => void>;
+  updateAlignPadRef: Ref<() => number | void>;
   updateEndSpaceRef: Ref<() => void>;
   velocityRingRef: Ref<VelocityRing>;
   viewportSizeRef: Ref<{width: number; height: number}>;

@@ -17,7 +17,7 @@ export interface HandleCtx<T> {
   items: ReadonlyArray<T>;
   itemCount: number;
   keyExtractor?: (item: T, index: number) => string;
-  effectivePaddingStart: number;
+  effectivePaddingStartRef: Ref<number>;
   columnLayout: {colOf: Uint16Array; spans: Uint16Array} | null;
   resolvedColumns: number;
   crossPadding: {start: number; end: number};
@@ -121,7 +121,7 @@ export function createNitroListHandle<T>(ctx: HandleCtx<T>): NitroListHandle {
       };
     },
     getFirstItemOffset() {
-      return ctx.effectivePaddingStart;
+      return ctx.effectivePaddingStartRef.current;
     },
     getScrollableNode() {
       const node = ctx.scrollRef.current as

@@ -64,6 +64,7 @@ import {
 import {noteScrollCommand, type NitroListScrollCommandEcho} from './scrollEvents';
 import {firstDifferingIndex, type KeyRemapPairs} from './keyRemap';
 import {
+  AlignPadSpacer,
   EndSpaceSpacer,
   IS_DEV,
   ListContainer,
@@ -556,6 +557,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       containerSize: Math.max(0, itemCount * estimatedItemSize),
       autoFixedTypes: null,
       renderMode: 'normal',
+      alignPad: 0,
       endSpace: 0,
       mvcpAdjust: 0,
       dataItems: null,
@@ -676,7 +678,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
 
   const [headerSize, setHeaderSize] = useState(0);
   const [footerSize, setFooterSize] = useState(0);
-  const [alignPad, setAlignPad] = useState(0);
+  const alignPadRef = useRef(0);
   const endSpaceRef = useRef(0);
   const anchoredEndSpaceRef = useRef(anchoredEndSpace);
   commitBindings.push(() => {
@@ -688,10 +690,9 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   });
   const updateEndSpaceRef = useRef<() => void>(() => {});
 
-  const effectivePaddingStart = paddingStart + headerSize + alignPad;
-  const effectivePaddingStartRef = useRef(effectivePaddingStart);
+  const effectivePaddingStartRef = useRef(paddingStart + headerSize);
   commitBindings.push(() => {
-    effectivePaddingStartRef.current = effectivePaddingStart;
+    effectivePaddingStartRef.current = paddingStart + headerSize + alignPadRef.current;
   });
 
   const initialTargetRef = useRef<{
@@ -851,7 +852,9 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   commitBindings.push(() => {
     if (!mvcpEnabled) mvcpStateRef.current.anchor = null;
   });
-  const applyMvcpCorrectionRef = useRef<(diff: number) => void>(() => {});
+  const applyMvcpCorrectionRef = useRef<(diff: number, allowFromStart?: boolean) => void>(() => {});
+  const deferEdgeCheckRef = useRef(false);
+  const inDataLayoutEffectRef = useRef(false);
   const latestRangeRef = useRef<{start: number; end: number}>({start: 0, end: -1});
 
   commitBindings.push(() => {
@@ -1262,7 +1265,11 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       freezeAutoFixedTypesRef,
       onItemSizeChangedRef,
       anchoredEndSpaceRef,
+      alignPadRef,
+      deferEdgeCheckRef,
+      updateAlignPadRef,
       updateEndSpaceRef,
+      checkEdgeCallbacksRef,
       refillLayoutCacheRef,
       applyMvcpCorrectionRef,
       invalidateLayoutCache,
@@ -1301,16 +1308,18 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   const stickToEndRef = useRef<{
     wasAtEnd: boolean;
     lastContent: number;
+    lastScroll: number;
     pending: boolean;
     regrow: boolean;
   }>({
     wasAtEnd: false,
     lastContent: 0,
+    lastScroll: 0,
     pending: false,
     regrow: false,
   });
   const scrollToEndForMaintainRef = useRef<(animated: boolean) => void | Promise<void>>(() => {});
-  const updateAlignPadRef = useRef<() => void>(() => {});
+  const updateAlignPadRef = useRef<() => number>(() => 0);
   const cancelPendingStickToEnd = useStableCallback(stableCallbacks, () => {
     const stick = stickToEndRef.current;
     stick.wasAtEnd = false;
@@ -1627,8 +1636,8 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   }
   const uiValues = uiValuesRef.current;
   useEffect(() => {
-    if (uiValues != null) uiValues.paddingTop.value = effectivePaddingStart;
-  }, [effectivePaddingStart, uiValues]);
+    if (uiValues != null) uiValues.paddingTop.value = effectivePaddingStartRef.current;
+  }, [paddingStart, headerSize, uiValues]);
   useEffect(() => {
     lastJsStickyTyRef.current = null;
     lastJsStickyIndexRef.current = null;
@@ -1768,6 +1777,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       syncOffsetAfterLayoutRef,
       fireOnLoadIfReadyRef,
       maybeExpandDrawDistanceRef,
+      deferEdgeCheckRef,
       checkEdgeCallbacksRef,
       captureMvcpAnchorRef,
       evaluateViewabilityRef,
@@ -2155,6 +2165,10 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       mvcpStateRef,
       mvcpResolvedRef,
       applyMvcpCorrectionRef,
+      alignPadRef,
+      deferEdgeCheckRef,
+      updateAlignPadRef,
+      checkEdgeCallbacksRef,
       viewableRef: viewableMapRef,
       pendingRef: pendingMapRef,
       isPrewarmingRangeRef,
@@ -2380,6 +2394,21 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   if (geometryCtxRef.current == null) {
     geometryCtxRef.current = {} as GeometryCtx;
   }
+  const onAlignPadChanged = useStableCallback(stableCallbacks, () => {
+    const pad = effectivePaddingStartRef.current;
+    if (uiValuesRef.current != null) uiValuesRef.current.paddingTop.value = pad;
+    recomputeSnapOffsetsRef.current();
+    if (nativeHostEligibleRef.current && engineRef.current != null) {
+      engineRef.current.configureSlots(MAX_PARKED_CELLS, mainAxisGap, pad);
+      const hostId = nativeHostIdRef.current;
+      if (hostId > 0 && !inDataLayoutEffectRef.current) {
+        if (lastSyncedHostDataRef.current != null) {
+          lastSyncedHostDataRef.current.paddingStart = pad;
+        }
+        notifyNativeHostDataCommit(hostId, pad, mainAxisGap);
+      }
+    }
+  });
   commitBindings.push(() => {
     Object.assign(geometryCtxRef.current!, {
       itemCount,
@@ -2392,6 +2421,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       store,
       engineRef: hybridRef,
       mainViewportRef,
+      alignPadRef,
       effectivePaddingStartRef,
       endSpaceRef,
       contentInsetBottomRef,
@@ -2401,7 +2431,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       readItemOffset,
       readItemSize,
       ensureLayout,
-      setAlignPad,
+      onAlignPadChanged,
       setSnapOffsets,
     } satisfies GeometryCtx);
   });
@@ -2440,11 +2470,13 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   commitBindings.push(() => {
     updateAlignPadRef.current = updateAlignPad;
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     updateAlignPad();
+    if (!deferEdgeCheckRef.current) {
+      checkEdgeCallbacksRef.current();
+    }
   }, [
     updateAlignPad,
-    itemCount,
     alignItemsAtEnd,
     paddingStart,
     headerSize,
@@ -2467,7 +2499,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   });
   useEffect(() => {
     recomputeSnapOffsets();
-  }, [recomputeSnapOffsets, snapIndicesKey, snapToIndices, itemCount, effectivePaddingStart]);
+  }, [recomputeSnapOffsets, snapIndicesKey, snapToIndices, itemCount, paddingStart, headerSize]);
 
   const handleHeaderLayout = useStableCallback(stableCallbacks, (e: LayoutChangeEvent) => {
     const layout = e.nativeEvent.layout;
@@ -2552,61 +2584,72 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   );
 
 
-  const applyMvcpCorrection = useStableCallback(stableCallbacks, (diff: number) => {
-    const anchor = mvcpStateRef.current.anchor;
-    if (anchor != null) {
-      anchor.offset += diff;
-    }
-    const activity = scrollActivityRef.current;
-    if (activity.programmaticAnimated) {
-      activity.pendingAdjust += diff;
-      return;
-    }
-    const from = lastScrollOffsetRef.current;
-    const maxScrollOffset = getMaxScrollOffset();
-    const executable = computeExecutableMvcpDelta(from, diff, maxScrollOffset, 1 / PixelRatio.get());
-    if (executable === 0) return;
-    const nativeClamp =
-      Platform.OS === 'android' && executable < 0 ? Math.max(executable, Math.min(0, maxScrollOffset - from)) : 0;
-    const to = from + executable;
-    lastScrollOffsetRef.current = to;
-    const engineOffset = to - effectivePaddingStartRef.current;
-    const velocitySample = scrollVelocityRef.current;
-    if (activity.dragging || activity.momentum) {
-      velocitySample.offset += executable;
-      shiftVelocityRing(velocityRingRef.current, executable);
-    } else {
-      velocitySample.velocity = 0;
-      velocitySample.time = 0;
-      resetVelocityRing(velocityRingRef.current);
-    }
-    hybridRef.current?.resetScrollVelocity();
-    if (NITRO_LIST_PERF_COMPILED && hybridRef.current) NitroListPerfMonitor.recordJsiCall();
-    if (uiValuesRef.current != null) uiValuesRef.current.scrollOffset.value = engineOffset;
-    applyScrollOffsetSync(engineOffset);
-    updateSticky(engineOffset);
-    evaluateViewabilityRef.current();
-    checkEdgeCallbacksRef.current();
-    if (nativeHostEligible && nativeHostIdRef.current > 0) {
-      if (lastDataRemappedRef.current) {
-        // C++ updateData(remap) already computed & atomically queued the exact MVCP shift under stateMutex.
-        syncNativeHostNow(nativeHostIdRef.current);
+  const applyMvcpCorrection = useStableCallback(
+    stableCallbacks,
+    (diff: number, allowFromStart = false) => {
+      const anchor = mvcpStateRef.current.anchor;
+      if (anchor != null) {
+        anchor.offset += diff;
+      }
+      const activity = scrollActivityRef.current;
+      if (activity.programmaticAnimated) {
+        activity.pendingAdjust += diff;
+        return;
+      }
+      const from = lastScrollOffsetRef.current;
+      const maxScrollOffset = getMaxScrollOffset();
+      const executable = computeExecutableMvcpDelta(
+        from,
+        diff,
+        maxScrollOffset,
+        1 / PixelRatio.get(),
+        allowFromStart,
+      );
+      if (executable === 0) return;
+      const nativeClamp =
+        Platform.OS === 'android' && executable < 0 ? Math.max(executable, Math.min(0, maxScrollOffset - from)) : 0;
+      const to = from + executable;
+      lastScrollOffsetRef.current = to;
+      const engineOffset = to - effectivePaddingStartRef.current;
+      const velocitySample = scrollVelocityRef.current;
+      if (activity.dragging || activity.momentum) {
+        velocitySample.offset += executable;
+        shiftVelocityRing(velocityRingRef.current, executable);
       } else {
-        applyNativeHostMvcpShift(nativeHostIdRef.current, executable);
+        velocitySample.velocity = 0;
+        velocitySample.time = 0;
+        resetVelocityRing(velocityRingRef.current);
       }
-    } else {
-      const gate = mountGateRef.current!;
-      if (gate.available && !uiThreadDriverActiveRef.current) {
-        pendingCorrectionsRef.current.push({
-          delta: executable,
-          sequence: gate.publish(0),
-          appliedAt: -1,
-          createdAt: Date.now(),
-        });
+      hybridRef.current?.resetScrollVelocity();
+      if (NITRO_LIST_PERF_COMPILED && hybridRef.current) NitroListPerfMonitor.recordJsiCall();
+      if (uiValuesRef.current != null) uiValuesRef.current.scrollOffset.value = engineOffset;
+      applyScrollOffsetSync(engineOffset);
+      updateSticky(engineOffset);
+      evaluateViewabilityRef.current();
+      if (!deferEdgeCheckRef.current) {
+        checkEdgeCallbacksRef.current();
       }
-      store.set('mvcpAdjust', store.get('mvcpAdjust') + executable - nativeClamp);
-    }
-  });
+      if (nativeHostEligible && nativeHostIdRef.current > 0) {
+        if (lastDataRemappedRef.current) {
+          // C++ updateData(remap) already computed & atomically queued the exact MVCP shift under stateMutex.
+          syncNativeHostNow(nativeHostIdRef.current);
+        } else {
+          applyNativeHostMvcpShift(nativeHostIdRef.current, executable);
+        }
+      } else {
+        const gate = mountGateRef.current!;
+        if (gate.available && !uiThreadDriverActiveRef.current) {
+          pendingCorrectionsRef.current.push({
+            delta: executable,
+            sequence: gate.publish(0),
+            appliedAt: -1,
+            createdAt: Date.now(),
+          });
+        }
+        store.set('mvcpAdjust', store.get('mvcpAdjust') + executable - nativeClamp);
+      }
+    },
+  );
   const readCorrectionMountedAt = useStableCallback(stableCallbacks, (sequence: number) =>
     nativeMountedAt(mountObservationRef.current, sequence),
   );
@@ -3083,7 +3126,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
 
 
   const syncOffsetAfterLayout = useStableCallback(stableCallbacks, () => {
-    const engineOffset = lastScrollOffsetRef.current - effectivePaddingStart;
+    const engineOffset = lastScrollOffsetRef.current - effectivePaddingStartRef.current;
     if (hybridRef.current && lastPushedEngineOffsetRef.current !== engineOffset) {
       const activity = scrollActivityRef.current;
       if (!uiThreadDriverActiveRef.current || (!activity.dragging && !activity.momentum)) {
@@ -3102,7 +3145,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   });
   useEffect(() => {
     syncOffsetAfterLayout();
-  }, [syncOffsetAfterLayout, stickyIndices, stickyOffset, attachedHybrid, effectivePaddingStart]);
+  }, [syncOffsetAfterLayout, stickyIndices, stickyOffset, attachedHybrid, paddingStart, headerSize]);
 
   const bumpCommitCounter = useStableCallback(stableCallbacks, () => {
     commitCounterRef.current++;
@@ -3416,6 +3459,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
           imagePrefetchConfig,
         );
       }
+      updateAlignPadRef.current();
       evaluateViewabilityRef.current();
       checkEdgeCallbacksRef.current();
       emitFirstVisibleRef.current();
@@ -3634,6 +3678,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       updateAlignPadRef.current();
       updateEndSpaceRef.current();
       recomputeSnapOffsetsRef.current();
+      checkEdgeCallbacksRef.current();
     },
   );
 
@@ -3893,7 +3938,8 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     if (!nativeHostEligible) return;
     const engine = engineRef.current;
     if (engine == null) return;
-    engine.configureSlots(MAX_PARKED_CELLS, mainAxisGap, effectivePaddingStart);
+    const currentPaddingStart = effectivePaddingStartRef.current;
+    engine.configureSlots(MAX_PARKED_CELLS, mainAxisGap, currentPaddingStart);
     const len = stickyIndices.length;
     if (len > 0) {
       if (stickyConfigBufRef.current == null || stickyConfigBufRef.current.length !== len) {
@@ -3913,7 +3959,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     const prevSynced = lastSyncedHostDataRef.current;
     const geometryChanged =
       prevSynced != null &&
-      (prevSynced.paddingStart !== effectivePaddingStart || prevSynced.mainAxisGap !== mainAxisGap);
+      (prevSynced.paddingStart !== currentPaddingStart || prevSynced.mainAxisGap !== mainAxisGap);
     const dataChanged =
       prevSynced != null &&
       (prevSynced.items !== items || !Object.is(prevSynced.dataVersion, dataVersion));
@@ -3922,7 +3968,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     lastSyncedHostDataRef.current = {
       items,
       dataVersion,
-      paddingStart: effectivePaddingStart,
+      paddingStart: currentPaddingStart,
       mainAxisGap,
       drawDistance: effectiveDrawDistance,
     };
@@ -3950,7 +3996,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
           syncNativeHostNow(hostId);
         } else {
           lastInPlaceFixedUpdateRef.current = false;
-          notifyNativeHostDataCommit(hostId, effectivePaddingStart, mainAxisGap);
+          notifyNativeHostDataCommit(hostId, currentPaddingStart, mainAxisGap);
           if (lastDataRemappedRef.current) {
             lastDataRemappedRef.current = false;
           } else {
@@ -4026,7 +4072,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       items,
       itemCount,
       keyExtractor,
-      effectivePaddingStart,
+      effectivePaddingStartRef,
       engineRef: hybridRef,
       scrollRef,
       typeIdMapRef,
@@ -4085,11 +4131,13 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     }
     const follows = !first && cellBridgeRef.current.followIndex >= 0 && stickToEndRef.current.wasAtEnd;
     stickImmediateRef.current = follows;
+    inDataLayoutEffectRef.current = true;
     try {
       onDataMaybeChanged();
       if (pendingSizesRef.current.count > 0) flushPendingItemSizes();
       store.set('dataItems', items as ReadonlyArray<unknown>);
     } finally {
+      inDataLayoutEffectRef.current = false;
       stickImmediateRef.current = false;
     }
     if (first) {
@@ -4109,7 +4157,8 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     itemCount,
     effectiveDrawDistance,
     mainAxisGap,
-    effectivePaddingStart,
+    paddingStart,
+    headerSize,
     stickyIndices,
     stickyOffset,
     stickySize,
@@ -4180,11 +4229,9 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       <>
         {mvcpEnabled && !nativeHostEligible ? (
           <MvcpAdjustAnchorSlot store={store} horizontal={isHorizontal}
-            contentExtra={alignPad + paddingStart + headerSize + footerSize + paddingEnd + contentInsetBottomRef.current} />
+            contentExtra={paddingStart + headerSize + footerSize + paddingEnd + contentInsetBottomRef.current} />
         ) : null}
-        {alignPad > 0 ? (
-          <View style={isHorizontal ? {width: alignPad} : {height: alignPad}} />
-        ) : null}
+        <AlignPadSpacer store={store} horizontal={isHorizontal} />
         {ListHeaderComponent != null ? (
           <View onLayout={handleHeaderLayout}>{renderSlot(ListHeaderComponent)}</View>
         ) : null}

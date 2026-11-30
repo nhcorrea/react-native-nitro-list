@@ -626,6 +626,13 @@ void HybridNitroListEngine::configureSlots(double maxParked, double mainAxisGap,
     state_->mainAxisGap = std::max(0.0, mainAxisGap);
   }
   if (std::isfinite(paddingStart)) {
+    const double deltaPad = paddingStart - state_->paddingStart;
+    if (std::abs(state_->pendingExternalMvcpShiftDp) > 0.0 && std::abs(deltaPad) > 0.0) {
+      state_->pendingExternalMvcpShiftDp += deltaPad;
+      if (std::abs(state_->pendingExternalMvcpShiftDp) <= 0.1) {
+        state_->pendingExternalMvcpShiftDp = 0.0;
+      }
+    }
     state_->paddingStart = paddingStart;
   }
 }

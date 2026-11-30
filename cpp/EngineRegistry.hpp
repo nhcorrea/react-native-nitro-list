@@ -490,7 +490,16 @@ struct EngineCoreState {
 
   void updateHostGeometry(double nextPaddingStart, double nextMainAxisGap) {
     std::lock_guard<std::mutex> guard(stateMutex);
-    if (std::isfinite(nextPaddingStart)) paddingStart = nextPaddingStart;
+    if (std::isfinite(nextPaddingStart)) {
+      const double deltaPad = nextPaddingStart - paddingStart;
+      if (std::abs(pendingExternalMvcpShiftDp) > 0.0 && std::abs(deltaPad) > 0.0) {
+        pendingExternalMvcpShiftDp += deltaPad;
+        if (std::abs(pendingExternalMvcpShiftDp) <= 0.1) {
+          pendingExternalMvcpShiftDp = 0.0;
+        }
+      }
+      paddingStart = nextPaddingStart;
+    }
     if (std::isfinite(nextMainAxisGap)) mainAxisGap = std::max(0.0, nextMainAxisGap);
   }
 

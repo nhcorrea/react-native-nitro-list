@@ -616,5 +616,56 @@ int main() {
   testSlotPoolAndEngineRegistryNativeFlow();
   testLevel3GridReadTemplateSlotsAndNativeSync();
   testSlotPoolInPlaceUpdateFlag();
+
+  // Verify configureSlots / updateHostGeometry subtract alignPad shrinkage from pending MVCP shift
+  {
+    HybridNitroListEngine alignEngine;
+    const int64_t alignId = static_cast<int64_t>(alignEngine.getEngineId());
+    auto alignState = EngineRegistry::instance().find(alignId);
+    assert(alignState != nullptr);
+
+    alignEngine.setViewport(400, 600);
+    alignEngine.configureSlots(8, 0, 200);
+    alignEngine.setMvcpConfig(true, -1);
+    alignEngine.updateData(
+        doubles({1, 4, 100, 200, 0, 1, 0, 1, 1, -1, -1, 0, 0, 0, 0, 0, 0}),
+        empty, empty, empty, empty);
+    std::vector<SlotDelta> alignDeltas;
+    alignState->onNativeScroll(0.0, 0.0, 0, true, alignDeltas, 0.0);
+
+    // Prepend 5 older items (+500dp): totalSize 400 -> 900, alignPad 200 -> 0 (deltaPad = -200).
+    auto prepRemap = doubles({0, 5, 1, 6, 2, 7, 3, 8});
+    alignEngine.updateData(
+        doubles({1, 9, 100, 200, 0, 1, 0, 0, 2, -1, -1, 0, 0, 4, 0, 0, 0}),
+        empty, empty, empty, prepRemap);
+    alignEngine.configureSlots(8, 0, 0);
+    // Repeated updateHostGeometry with same paddingStart must be idempotent.
+    alignState->updateHostGeometry(0.0, 0.0);
+
+    double offs[32];
+    int32_t meta[32 * 3];
+    double totalOut = 0.0;
+    int32_t stickyOut = -1;
+    double stickyTransOut = 0.0;
+    double drainedShift = 0.0;
+    alignState->readSlotTransforms(offs, meta, 32, totalOut, stickyOut, stickyTransOut, &drainedShift);
+    assert(std::abs(drainedShift - 300.0) < 0.01);
+
+    // Case 2: prepend +200dp while alignPad shrinks 400 -> 200 cancels shift completely to 0.
+    alignEngine.configureSlots(8, 0, 400);
+    alignEngine.updateData(
+        doubles({1, 2, 100, 200, 0, 1, 0, 1, 3, -1, -1, 0, 0, 0, 0, 0, 0}),
+        empty, empty, empty, empty);
+    alignState->onNativeScroll(0.0, 0.0, 0, true, alignDeltas, 0.0);
+    auto shortRemap = doubles({0, 2, 1, 3});
+    alignEngine.updateData(
+        doubles({1, 4, 100, 200, 0, 1, 0, 0, 4, -1, -1, 0, 0, 2, 0, 0, 0}),
+        empty, empty, empty, shortRemap);
+    alignState->updateHostGeometry(200.0, 0.0);
+    alignState->readSlotTransforms(offs, meta, 32, totalOut, stickyOut, stickyTransOut, &drainedShift);
+    assert(drainedShift == 0.0);
+    alignEngine.dispose();
+  }
+
   std::cout << "Hybrid engine tests passed\n";
 }

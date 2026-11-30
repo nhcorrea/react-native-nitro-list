@@ -51,9 +51,13 @@ export interface MeasurementCtx<T> {
   >;
   onItemSizeChangedRef: Ref<((info: {index: number; size: number}) => void) | undefined>;
   anchoredEndSpaceRef: Ref<unknown>;
+  alignPadRef: Ref<number>;
+  deferEdgeCheckRef: Ref<boolean>;
+  updateAlignPadRef: Ref<() => number>;
   updateEndSpaceRef: Ref<() => void>;
+  checkEdgeCallbacksRef: Ref<() => void>;
   refillLayoutCacheRef: Ref<() => void>;
-  applyMvcpCorrectionRef: Ref<(diff: number) => void>;
+  applyMvcpCorrectionRef: Ref<(diff: number, allowFromStart?: boolean) => void>;
   invalidateLayoutCache: () => void;
   readItemOffset: (index: number) => number;
 }
@@ -122,6 +126,7 @@ export function createMeasurement<T>(ctx: MeasurementCtx<T>): MeasurementApi {
           : null;
       const slab = ctx.layout.getSlab();
       const revision = ctx.dataRevisionRef.current;
+      const alignPadBefore = ctx.alignPadRef.current;
       markTransition(TRANSITION_ORIGIN.measure, ++flushSequence, acceptedRevision, pairCount, transitionFlags(undefined));
       const written = hybrid.setItemSizesAndFill(
         batch.buffer,
@@ -138,15 +143,33 @@ export function createMeasurement<T>(ctx: MeasurementCtx<T>): MeasurementApi {
         (filled != null && filled.slab[6] !== revision)
       )
         return;
-      if (filled != null) ctx.consumeSnapshot(filled.slab, filled.written, emitRange);
-      else ctx.invalidateLayoutCache();
-      if (ctx.dataRevisionRef.current !== revision) return;
-      if (anchor != null && Math.abs(delta) > MVCP_POSITION_EPSILON)
-        ctx.applyMvcpCorrectionRef.current(delta);
-      else if (mvcp.enabled && mvcp.anchor != null)
-        mvcp.anchor.offset = ctx.readItemOffset(mvcp.anchor.index);
-      if (ctx.anchoredEndSpaceRef.current != null) {
-        ctx.updateEndSpaceRef.current();
+      const prevDeferred = ctx.deferEdgeCheckRef.current;
+      ctx.deferEdgeCheckRef.current = true;
+      let aborted = false;
+      try {
+        if (filled != null) ctx.consumeSnapshot(filled.slab, filled.written, emitRange);
+        else ctx.invalidateLayoutCache();
+        if (ctx.dataRevisionRef.current !== revision) {
+          aborted = true;
+          return;
+        }
+        ctx.updateAlignPadRef.current();
+        const deltaAlignPad = ctx.alignPadRef.current - alignPadBefore;
+        const physicalDelta = delta + deltaAlignPad;
+        if (anchor != null && Math.abs(physicalDelta) > MVCP_POSITION_EPSILON) {
+          ctx.applyMvcpCorrectionRef.current(physicalDelta, deltaAlignPad < 0);
+        }
+        if (mvcp.enabled && mvcp.anchor != null) {
+          mvcp.anchor.offset = ctx.readItemOffset(mvcp.anchor.index);
+        }
+        if (ctx.anchoredEndSpaceRef.current != null) {
+          ctx.updateEndSpaceRef.current();
+        }
+      } finally {
+        ctx.deferEdgeCheckRef.current = prevDeferred;
+      }
+      if (!aborted && !prevDeferred) {
+        ctx.checkEdgeCallbacksRef.current();
       }
       const widthDp = ctx.cacheWidth();
       const recordToCache = ctx.cacheEnabled && mctx.getItemType != null && widthDp > 0;

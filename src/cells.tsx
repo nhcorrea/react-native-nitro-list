@@ -1274,6 +1274,12 @@ export function ListContainer({
   );
 }
 
+export function AlignPadSpacer({store, horizontal}: {store: ListStore; horizontal: boolean}) {
+  const alignPad = useStoreValue(store, 'alignPad');
+  if (alignPad <= 0) return null;
+  return <View style={horizontal ? {width: alignPad} : {height: alignPad}} />;
+}
+
 export function EndSpaceSpacer({store, horizontal}: {store: ListStore; horizontal: boolean}) {
   const endSpace = useStoreValue(store, 'endSpace');
   if (endSpace <= 0) return null;
@@ -1583,14 +1589,14 @@ export function MountMarkerSlot({store, onMarker}: {store: ListStore; onMarker: 
   return <View ref={onMarker} testID={String(sequence)} collapsable={false} pointerEvents="none" style={styles.mountMarker} />;
 }
 
-const MVCP_EXTENT_KEYS = ['containerSize', 'endSpace'] as const;
+const MVCP_EXTENT_KEYS = ['containerSize', 'endSpace', 'alignPad'] as const;
 
 function SpanningMvcpAdjustAnchor({store, top, contentExtra}: {
   store: ListStore; top: number; contentExtra: number;
 }) {
-  const {containerSize, endSpace} = useStoreValues(store, MVCP_EXTENT_KEYS);
+  const {containerSize, endSpace, alignPad} = useStoreValues(store, MVCP_EXTENT_KEYS);
   return <MvcpAdjustAnchor top={top} horizontal={false}
-    mainSize={Math.max(1, containerSize + endSpace + contentExtra - top)} />;
+    mainSize={Math.max(1, containerSize + endSpace + alignPad + contentExtra - top)} />;
 }
 
 export function MvcpAdjustAnchorSlot({store, horizontal, contentExtra = 0}: {
