@@ -1309,12 +1309,14 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     wasAtEnd: boolean;
     lastContent: number;
     lastScroll: number;
+    lastViewport: number;
     pending: boolean;
     regrow: boolean;
   }>({
     wasAtEnd: false,
     lastContent: 0,
     lastScroll: 0,
+    lastViewport: 0,
     pending: false,
     regrow: false,
   });

@@ -287,4 +287,33 @@ describe('alignItemsAtEnd + maintainScrollAtEnd stability', () => {
     expect(harness.handle.getFirstItemOffset()).toBe(0);
     expect(harness.lastScrollTop()).toBeCloseTo(50, 1);
   });
+
+  it('keeps the newest row visible when the viewport shrinks (e.g. keyboard opens) and keeps sticking on subsequent appends', async () => {
+    const items = makeItems(20);
+    harness = renderNitroList({
+      data: items,
+      renderItem: () => null,
+      estimatedItemSize: 100,
+      getFixedItemSize: () => 100,
+      keyExtractor: itemKey,
+      alignItemsAtEnd: true,
+      maintainScrollAtEnd: true,
+    });
+    harness.layout(VIEWPORT_W, VIEWPORT_H);
+    await harness.settle(40);
+
+    // Move to bottom: totalSize=2000, viewport=600, maxScroll=1400.
+    harness.scroll(1400);
+    await harness.settle(40);
+
+    // Keyboard opens, shrinking viewport from 600 -> 320: must stick to 2000 - 320 = 1680.
+    harness.layout(VIEWPORT_W, 320);
+    await harness.settle(60);
+    expect(harness.lastScrollTop()).toBeCloseTo(1680, 1);
+
+    // Appending a new message while keyboard is open must still stick to 2100 - 320 = 1780!
+    harness.update({data: makeItems(21)});
+    await harness.settle(60);
+    expect(harness.lastScrollTop()).toBeCloseTo(1780, 1);
+  });
 });
