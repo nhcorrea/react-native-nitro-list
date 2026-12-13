@@ -103,6 +103,7 @@ import {
   notifyNativeHostDataCommit,
   setNativeDataRequestHandler,
   setNativeHostMvcpEnabled,
+  setNativeHostRenderOptions,
   setNativeHostUserHasOnScroll,
   setNativePressHandler,
   setNativeTemplateData,
@@ -198,6 +199,7 @@ export type {
   NitroListMaintainVisibleContentPositionConfig,
   NitroListOnViewableItemsChanged,
   NitroListPrepareItem,
+  NitroListPreventBlankingConfig,
   NitroListProps,
   NitroListRangeChangeEvent,
   NitroListRenderItem,
@@ -508,7 +510,21 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     nativeTemplate,
     clipItemsToBounds,
     experimentalEagerMount,
+    hideItemsUntilMeasured,
+    preventBlanking,
   } = props;
+
+  const resolvedHideItemsUntilMeasured = hideItemsUntilMeasured === true;
+  const resolvedPreventBlankingMaxHoldMs =
+    preventBlanking === true
+      ? 32
+      : preventBlanking != null && typeof preventBlanking === 'object'
+        ? Math.max(0, Math.min(120, Number.isFinite(preventBlanking.maxHoldMs) ? preventBlanking.maxHoldMs! : 32))
+        : 0;
+  const preventBlankingMaxHoldMsRef = useRef(resolvedPreventBlankingMaxHoldMs);
+  commitBindings.push(() => {
+    preventBlankingMaxHoldMsRef.current = resolvedPreventBlankingMaxHoldMs;
+  });
 
   const nativeHostEligible =
     isNativeHostSupported() &&
@@ -3661,8 +3677,16 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         lastSeenLayoutVersionRef.current = layoutVersion;
         invalidateLayoutCache();
       }
+      const prevRange = latestRangeRef.current;
+      const rangeJumped =
+        prevRange.end >= prevRange.start &&
+        (rangeStart > prevRange.end || rangeEnd < prevRange.start);
+      const urgent =
+        preventBlankingMaxHoldMsRef.current > 0 ||
+        rangeJumped ||
+        Math.abs(velocityDpS) > 400;
       layout.setTotalSize(totalSize);
-      slotStore.applyNativeDeltas(slotCount, deltas, 0, undefined, readItemOffset);
+      slotStore.applyNativeDeltas(slotCount, deltas, 0, undefined, readItemOffset, urgent);
       if (layoutVersionChanged) {
         slotStore.syncActiveSlotOffsets(readItemOffset, itemCount);
       }
@@ -4230,6 +4254,11 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     const hostId = nativeHostIdRef.current;
     if (hostId > 0) {
       setNativeHostMvcpEnabled(hostId, mvcpEnabled);
+      setNativeHostRenderOptions(
+        hostId,
+        resolvedHideItemsUntilMeasured,
+        resolvedPreventBlankingMaxHoldMs,
+      );
       if (dataChanged || geometryChanged) {
         if (nativeTemplateActiveRef.current && dataChanged && !geometryChanged) {
           // Defer UI-thread sync until syncNativeTemplateEffect (next layout effect in the same
@@ -4277,6 +4306,13 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       imagePrefetcherRef,
     );
     if (nativeHostEligible && engineRef.current != null) {
+      if (nativeHostIdRef.current > 0) {
+        setNativeHostRenderOptions(
+          nativeHostIdRef.current,
+          resolvedHideItemsUntilMeasured,
+          resolvedPreventBlankingMaxHoldMs,
+        );
+      }
       reconcileInitialSlotsSync(engineRef.current);
     }
     return cleanup;
@@ -4698,6 +4734,8 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     stickyOffset,
     stickySize,
     mvcpEnabled,
+    resolvedHideItemsUntilMeasured,
+    resolvedPreventBlankingMaxHoldMs,
     slotStore,
   ]);
   // Attach Native Host & synchronously reconcile initial first-viewport slots BEFORE first paint!
@@ -4828,6 +4866,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
               renderItem={renderItem as NitroListRenderItem<unknown>}
               recycleItems={recycleItems === true}
               clipItems={Platform.OS === 'android' && clipItemsToBounds !== false}
+              hideItemsUntilMeasured={resolvedHideItemsUntilMeasured}
               ItemSeparatorComponent={
                 ItemSeparatorComponent as React.ComponentType<{leadingItem: unknown}> | undefined
               }

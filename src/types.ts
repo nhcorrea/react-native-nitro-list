@@ -169,6 +169,15 @@ export interface NitroListImagePrefetchConfig {
   height?: number;
 }
 
+export interface NitroListPreventBlankingConfig {
+  /**
+   * Maximum time in milliseconds (clamped to 0..120, default 32) the UI thread softly paces
+   * momentum at the committed cell boundary while waiting for Fabric to mount newly rebound
+   * JSX slots. Never blocks the UI thread; releases automatically if JS stalls longer.
+   */
+  maxHoldMs?: number;
+}
+
 export interface NitroListProps<T> {
   /**
    * Array of items to render. Mutually exclusive with `dataSource`.
@@ -201,6 +210,16 @@ export interface NitroListProps<T> {
   imagePrefetchConfig?: NitroListImagePrefetchConfig;
   clipItemsToBounds?: boolean;
   experimentalEagerMount?: boolean;
+  /**
+   * Opt-in: hides newly rebound dynamic JSX items until their first layout measurement settles
+   * (zero extra React renders when native host is active; opacity fallback in legacy JS mode).
+   */
+  hideItemsUntilMeasured?: boolean;
+  /**
+   * Opt-in: enables non-blocking UI-thread boundary pacing during fast JSX flings to reduce
+   * blank frames while waiting for Fabric to mount incoming slots (default maxHoldMs: 32).
+   */
+  preventBlanking?: boolean | NitroListPreventBlankingConfig;
   horizontal?: boolean;
   numColumns?: number;
   overrideItemLayout?: (layout: {span: number}, item: T, index: number) => void;

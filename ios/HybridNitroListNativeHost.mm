@@ -174,6 +174,8 @@ static void resetNativeManagedView(UIView* view, NSInteger expectedTag) {
 @property(nonatomic, assign) BOOL horizontal;
 @property(nonatomic, assign) BOOL userHasOnScroll;
 @property(nonatomic, assign) BOOL mvcpEnabled;
+@property(nonatomic, assign) BOOL hideItemsUntilMeasured;
+@property(nonatomic, assign) double preventBlankingMaxHoldMs;
 @property(nonatomic, assign) BOOL detached;
 @property(nonatomic, weak) UIScrollView* scrollView;
 @property(nonatomic, weak) UIView* scrollHost;
@@ -249,6 +251,7 @@ struct IosSlotRecord {
   double appliedBaseOrigin = NAN;
   int8_t appliedVisible = -1;  // -1 unknown, 0 hidden, 1 visible
   uint8_t zeroMeasureFrames = 0;
+  uint8_t hideWaitFrames = 0;
 };
 
 @implementation NLHostSessionObjC {
@@ -272,6 +275,13 @@ struct IosSlotRecord {
   BOOL _needsPacing;
   BOOL _suppressVelocity;
   BOOL _viewportWasHidden;
+  BOOL _inBlankPaceClamp;
+  BOOL _hasCommittedExtent;
+  BOOL _hasPendingLeadingRebind;
+  double _committedMinPt;
+  double _committedMaxPt;
+  CFTimeInterval _blankHoldStartTime;
+  CFTimeInterval _blankHoldCooldownUntil;
   int32_t _pendingAwaitingGenCount;
   double _mvcpMomentumShift;
   double _lastOffset;
@@ -561,7 +571,7 @@ struct IosSlotRecord {
 
 - (void)registerSlot:(int32_t)slotId tag:(NSInteger)tag {
   if (_detached) return;
-  _slotViews[slotId] = IosSlotRecord{tag, 0, -1.0, 0, NAN, NAN, -1, 0};
+  _slotViews[slotId] = IosSlotRecord{tag, 0, -1.0, 0, NAN, NAN, -1, 0, 0};
   UIView* v = findReactViewByTag(tag);
   if (v != nil) {
     markTransformManagedByNative(v);
@@ -593,6 +603,7 @@ struct IosSlotRecord {
     kv.second.lastMeasuredSize = -1.0;
     kv.second.appliedGen = 0;
     kv.second.zeroMeasureFrames = 0;
+    kv.second.hideWaitFrames = 0;
   }
   _preDrawDirty = YES;
   _transformsDirty = YES;
@@ -650,6 +661,7 @@ struct IosSlotRecord {
 
 - (void)onScrollViewWillBeginDragging:(UIScrollView*)sv {
   if (_detached || sv != _scrollView) return;
+  _blankHoldStartTime = 0.0;
   if (_inMomentum) {
     _inMomentum = NO;
     [self foldMomentumMvcpShift];
@@ -663,6 +675,7 @@ struct IosSlotRecord {
   if (_detached || sv != _scrollView) return;
   _inMomentum = NO;
   _lastVelocity = 0.0;
+  _blankHoldStartTime = 0.0;
   [self foldMomentumMvcpShift];
   if (auto state = EngineRegistry::instance().find(_engineId)) {
     state->onNativeMomentumEnd(_horizontal ? sv.contentOffset.x : sv.contentOffset.y);
@@ -762,9 +775,49 @@ struct IosSlotRecord {
     return;
   }
 
-  const double curPt = sv != nil ? (_horizontal ? sv.contentOffset.x : sv.contentOffset.y) : offsetPt;
+  // Opt-in UI-thread soft boundary pacing (`preventBlanking`): softly hold momentum at the
+  // committed visual edge for at most `_preventBlankingMaxHoldMs` while awaiting Fabric commit.
+  // Never blocks the UI thread; releases cleanly after `maxHoldMs` to guarantee zero deadlocks.
+  double curPt = sv != nil ? (_horizontal ? sv.contentOffset.x : sv.contentOffset.y) : offsetPt;
+  const double requestedLookaheadPt = curPt;
+  if (!force && !_inBlankPaceClamp && !_templateEngine.isActive &&
+      _preventBlankingMaxHoldMs > 0.0 && _inMomentum && sv != nil && !sv.isDragging &&
+      vpPt > 0.0 && _hasCommittedExtent && _hasPendingLeadingRebind &&
+      now >= _blankHoldCooldownUntil) {
+    double clampedPt = NAN;
+    if (_lastVelocity > 200.0 && (curPt + vpPt) > _committedMaxPt + 1.0) {
+      clampedPt = std::max(0.0, _committedMaxPt - vpPt);
+    } else if (_lastVelocity < -200.0 && curPt < _committedMinPt - 1.0) {
+      clampedPt = std::max(0.0, _committedMinPt);
+    }
+    if (!std::isnan(clampedPt) && std::abs(clampedPt - curPt) > 1.0) {
+      if (_blankHoldStartTime <= 0.0) {
+        _blankHoldStartTime = now;
+      }
+      const double heldMs = (now - _blankHoldStartTime) * 1000.0;
+      if (heldMs <= _preventBlankingMaxHoldMs) {
+        _inBlankPaceClamp = YES;
+        _suppressVelocity = YES;
+        CGPoint pt = sv.contentOffset;
+        if (_horizontal) pt.x = clampedPt;
+        else pt.y = clampedPt;
+        sv.contentOffset = pt;
+        _suppressVelocity = NO;
+        _inBlankPaceClamp = NO;
+        curPt = clampedPt;
+      } else {
+        _blankHoldStartTime = 0.0;
+        _blankHoldCooldownUntil = now + 0.100;
+      }
+    } else {
+      _blankHoldStartTime = 0.0;
+    }
+  } else if (!_hasPendingLeadingRebind || !_inMomentum) {
+    _blankHoldStartTime = 0.0;
+  }
+
   _lastHandledOffset = curPt;
-  const double effectiveOffsetPt = curPt + _mvcpMomentumShift;
+  const double effectiveOffsetPt = requestedLookaheadPt + _mvcpMomentumShift;
   const int32_t budget = (!force && std::abs(_lastVelocity) > kFlingPacingVelocityPtS) ? 8 : 0;
   const double inflightJsMs =
       _jsWakeSentTime > 0.0 ? std::max(0.0, (now - _jsWakeSentTime) * 1000.0) : 0.0;
@@ -1183,6 +1236,10 @@ struct IosSlotRecord {
     const double scrollPt = sv != nil ? (_horizontal ? sv.contentOffset.x : sv.contentOffset.y) : 0.0;
     const double vpPt = sv != nil ? (_horizontal ? sv.bounds.size.width : sv.bounds.size.height) : 0.0;
     int32_t awaitingCount = 0;
+    double committedMin = 1e30;
+    double committedMax = -1e30;
+    BOOL anyCommitted = NO;
+    BOOL pendingLeading = NO;
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -1192,17 +1249,30 @@ struct IosSlotRecord {
       const bool inPlaceUpdate = (activeMeta & 2) != 0;
       auto it = _slotViews.find(s);
       if (it == _slotViews.end()) {
-        if (active) awaitingCount++;
+        if (active) {
+          awaitingCount++;
+          pendingLeading = YES;
+        }
         continue;
       }
       const uint32_t expectedGen = static_cast<uint32_t>(_metaBuf[static_cast<size_t>(s) * 3 + 1]);
       if (!fullPass && !layoutChanged && active && it->second.appliedGen == expectedGen &&
           it->second.appliedVisible == 1 && std::abs(_mvcpMomentumShift) < 0.25) {
+        if (_preventBlankingMaxHoldMs > 0.0) {
+          const double slotOff = _offsetsBuf[static_cast<size_t>(s)] - _mvcpMomentumShift;
+          const double slotSz = it->second.lastMeasuredSize > 0.0 ? it->second.lastMeasuredSize : 0.0;
+          committedMin = std::min(committedMin, slotOff);
+          committedMax = std::max(committedMax, slotOff + slotSz);
+          anyCommitted = YES;
+        }
         continue;
       }
       UIView* view = [self resolveSlotViewForId:s record:it->second];
       if (view == nil) {
-        if (active) awaitingCount++;
+        if (active) {
+          awaitingCount++;
+          pendingLeading = YES;
+        }
         continue;
       }
       if (!active) {
@@ -1247,10 +1317,13 @@ struct IosSlotRecord {
           it->second.appliedVisible = 0;
         }
         awaitingCount++;
+        pendingLeading = YES;
         continue;
       }
       const bool measures = _metaBuf[static_cast<size_t>(s) * 3 + 2] != 0;
       const double curSize = _horizontal ? view.bounds.size.width : view.bounds.size.height;
+      const bool awaitingFirstMeasure =
+          measures && it->second.lastMeasuredGen != seenGen && it->second.hideWaitFrames < 4;
       if (measures && curSize <= 0.0 && it->second.lastMeasuredGen != seenGen &&
           it->second.zeroMeasureFrames < 10) {
         awaitingCount++;
@@ -1271,14 +1344,42 @@ struct IosSlotRecord {
         it->second.appliedGen = expectedGen;
         it->second.appliedTargetPt = target;
         it->second.appliedBaseOrigin = baseOrigin;
+        it->second.hideWaitFrames = 0;
+      }
+      if (_hideItemsUntilMeasured && awaitingFirstMeasure) {
+        it->second.hideWaitFrames++;
+        if (it->second.appliedVisible != 0) {
+          if (!view.hidden) view.hidden = YES;
+          it->second.appliedVisible = 0;
+        }
+        awaitingCount++;
+        continue;
       }
       if (it->second.appliedVisible != 1) {
         if (view.hidden) view.hidden = NO;
         it->second.appliedVisible = 1;
       }
+      if (_preventBlankingMaxHoldMs > 0.0) {
+        const double slotSz =
+            curSize > 0.0 ? curSize : (it->second.lastMeasuredSize > 0.0 ? it->second.lastMeasuredSize : 0.0);
+        committedMin = std::min(committedMin, target);
+        committedMax = std::max(committedMax, target + slotSz);
+        anyCommitted = YES;
+      }
     }
     [self applyStickyIndex:stickyIndex translate:stickyTrans];
     [CATransaction commit];
+
+    if (_preventBlankingMaxHoldMs > 0.0 && anyCommitted) {
+      _hasCommittedExtent = YES;
+      _committedMinPt = committedMin;
+      _committedMaxPt = committedMax;
+      _hasPendingLeadingRebind = pendingLeading;
+      if (!pendingLeading) _blankHoldStartTime = 0.0;
+    } else if (_preventBlankingMaxHoldMs <= 0.0) {
+      _hasCommittedExtent = NO;
+      _hasPendingLeadingRebind = NO;
+    }
 
     _pendingAwaitingGenCount = awaitingCount;
     _preDrawDirty = NO;
@@ -1454,6 +1555,19 @@ void HybridNitroListNativeHost::setMvcpEnabled(double hostId, bool enabled) {
   if (state != nullptr) {
     state->setMvcpEnabled(enabled);
   }
+}
+
+void HybridNitroListNativeHost::setRenderOptions(double hostId, bool hideItemsUntilMeasured,
+                                                 double preventBlankingMaxHoldMs) {
+  NLHostSessionObjC* session = findIosHost(static_cast<int32_t>(hostId));
+  if (session == nil) return;
+  const double clampedHold =
+      std::isfinite(preventBlankingMaxHoldMs) ? std::clamp(preventBlankingMaxHoldMs, 0.0, 120.0) : 0.0;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (session.detached) return;
+    session.hideItemsUntilMeasured = hideItemsUntilMeasured ? YES : NO;
+    session.preventBlankingMaxHoldMs = clampedHold;
+  });
 }
 
 void HybridNitroListNativeHost::applyMvcpShift(double hostId, double deltaDp) {

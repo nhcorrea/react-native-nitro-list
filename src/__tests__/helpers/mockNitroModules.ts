@@ -88,6 +88,8 @@ export interface MockNativeHostSession {
   horizontal: boolean;
   userHasOnScroll: boolean;
   mvcpEnabled: boolean;
+  hideItemsUntilMeasured: boolean;
+  preventBlankingMaxHoldMs: number;
   paddingStartDp: number;
   mainAxisGapDp: number;
   registeredSlots: Map<number, {viewTag: number; measures: boolean}>;
@@ -174,6 +176,8 @@ const nativeHostMock = {
       horizontal,
       userHasOnScroll,
       mvcpEnabled: false,
+      hideItemsUntilMeasured: false,
+      preventBlankingMaxHoldMs: 0,
       paddingStartDp: 0,
       mainAxisGapDp: 0,
       registeredSlots: new Map(),
@@ -219,6 +223,17 @@ const nativeHostMock = {
   setMvcpEnabled(hostId: number, enabled: boolean): void {
     const s = mockHostSessions.get(hostId);
     if (s != null) s.mvcpEnabled = enabled;
+  },
+  setRenderOptions(
+    hostId: number,
+    hideItemsUntilMeasured: boolean,
+    preventBlankingMaxHoldMs: number,
+  ): void {
+    const s = mockHostSessions.get(hostId);
+    if (s != null) {
+      s.hideItemsUntilMeasured = hideItemsUntilMeasured;
+      s.preventBlankingMaxHoldMs = preventBlankingMaxHoldMs;
+    }
   },
   applyMvcpShift(_hostId: number, _deltaDp: number): void {},
   notifyDataCommit(hostId: number, paddingStartDp: number, mainAxisGapDp: number): void {

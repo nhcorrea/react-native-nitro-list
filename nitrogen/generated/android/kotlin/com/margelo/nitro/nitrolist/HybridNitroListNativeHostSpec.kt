@@ -69,6 +69,10 @@ abstract class HybridNitroListNativeHostSpec: HybridObject() {
   
   @DoNotStrip
   @Keep
+  abstract fun setRenderOptions(hostId: Double, hideItemsUntilMeasured: Boolean, preventBlankingMaxHoldMs: Double): Unit
+  
+  @DoNotStrip
+  @Keep
   abstract fun applyMvcpShift(hostId: Double, deltaDp: Double): Unit
   
   @DoNotStrip

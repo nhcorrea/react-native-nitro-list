@@ -59,6 +59,7 @@ namespace margelo::nitro::nitrolist {
       virtual void setStickyViewTag(double hostId, double stickyViewTag) = 0;
       virtual void setUserHasOnScroll(double hostId, bool hasOnScroll) = 0;
       virtual void setMvcpEnabled(double hostId, bool enabled) = 0;
+      virtual void setRenderOptions(double hostId, bool hideItemsUntilMeasured, double preventBlankingMaxHoldMs) = 0;
       virtual void applyMvcpShift(double hostId, double deltaDp) = 0;
       virtual void notifyDataCommit(double hostId, double paddingStartDp, double mainAxisGapDp) = 0;
       virtual void syncNow(double hostId) = 0;

@@ -24,6 +24,7 @@ export type {
   NitroListMaintainVisibleContentPositionConfig,
   NitroListOnViewableItemsChanged,
   NitroListPrepareItem,
+  NitroListPreventBlankingConfig,
   NitroListProps,
   NitroListRenderItem,
   NitroListRenderMode,

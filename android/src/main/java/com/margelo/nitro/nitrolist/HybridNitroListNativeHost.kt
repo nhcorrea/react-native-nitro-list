@@ -181,6 +181,16 @@ class HybridNitroListNativeHost : HybridNitroListNativeHostSpec() {
     NativeHostManager.setMvcpEnabled(hostId.toInt(), enabled)
   }
 
+  override fun setRenderOptions(
+    hostId: Double,
+    hideItemsUntilMeasured: Boolean,
+    preventBlankingMaxHoldMs: Double,
+  ) {
+    if (!hostId.isFinite() || hostId <= 0) return
+    val clamped = if (preventBlankingMaxHoldMs.isFinite()) preventBlankingMaxHoldMs.coerceIn(0.0, 120.0) else 0.0
+    NativeHostManager.setRenderOptions(hostId.toInt(), hideItemsUntilMeasured, clamped)
+  }
+
   override fun applyMvcpShift(hostId: Double, deltaDp: Double) {
     if (!hostId.isFinite() || hostId <= 0 || !deltaDp.isFinite() || deltaDp == 0.0) return
     NativeHostManager.applyMvcpShift(hostId.toInt(), deltaDp)
@@ -297,6 +307,7 @@ private object NativeHostManager {
     var appliedGen: Int = -1,
     var appliedTargetPx: Double = Double.NaN,
     var appliedVisible: Int = -1,
+    var hideWaitFrames: Int = 0,
   )
 
   private class HostSession(
@@ -311,6 +322,8 @@ private object NativeHostManager {
   ) {
     @Volatile var detached = false
     @Volatile var mvcpEnabled = false
+    @Volatile var hideItemsUntilMeasured = false
+    @Volatile var preventBlankingMaxHoldMs = 0.0
     @Volatile var hasPendingMountWork = true
     var scrollView: WeakReference<View>? = null
     var contentView: WeakReference<View>? = null
@@ -332,6 +345,13 @@ private object NativeHostManager {
     var preDrawDirty = true
     var transformsDirty = true
     var viewportWasHidden = false
+    var inBlankPaceClamp = false
+    var hasCommittedExtent = false
+    var hasPendingLeadingRebind = false
+    var committedMinDp = 0.0
+    var committedMaxDp = 0.0
+    var blankHoldStartMs = 0L
+    var blankHoldCooldownUntilMs = 0L
     var cachedSlotCount = 0
     var pendingAwaitingGenCount = 0
     var pendingContentSize = false
@@ -827,8 +847,47 @@ private object NativeHostManager {
         return
       }
 
+      // Opt-in UI-thread soft boundary pacing (`preventBlanking`): hold momentum at the committed
+      // edge for at most `preventBlankingMaxHoldMs` while awaiting Fabric mount (never blocks UI thread).
+      val requestedOffsetPx = if (horizontal) sv.scrollX else sv.scrollY
+      val requestedOffsetDp = requestedOffsetPx.toDouble() / density
+      if (!inBlankPaceClamp && !templateEngine.isActive &&
+        preventBlankingMaxHoldMs > 0.0 && inMomentum && vpDp > 0.0 &&
+        hasCommittedExtent && hasPendingLeadingRebind && nowMs >= blankHoldCooldownUntilMs
+      ) {
+        var clampedDp = Double.NaN
+        if (lastVelocityDpS > 200.0 && (requestedOffsetDp + vpDp) > committedMaxDp + 1.0) {
+          clampedDp = maxOf(0.0, committedMaxDp - vpDp)
+        } else if (lastVelocityDpS < -200.0 && requestedOffsetDp < committedMinDp - 1.0) {
+          clampedDp = maxOf(0.0, committedMinDp)
+        }
+        if (!clampedDp.isNaN() && abs(clampedDp - requestedOffsetDp) > 1.0) {
+          if (blankHoldStartMs == 0L) {
+            blankHoldStartMs = nowMs
+          }
+          if ((nowMs - blankHoldStartMs).toDouble() <= preventBlankingMaxHoldMs) {
+            inBlankPaceClamp = true
+            suppressVelocityUpdate = true
+            try {
+              val clampedPx = maxOf(0, (clampedDp * density).roundToInt())
+              if (horizontal) sv.scrollTo(clampedPx, sv.scrollY) else sv.scrollTo(sv.scrollX, clampedPx)
+            } finally {
+              suppressVelocityUpdate = false
+              inBlankPaceClamp = false
+            }
+          } else {
+            blankHoldStartMs = 0L
+            blankHoldCooldownUntilMs = nowMs + 100L
+          }
+        } else {
+          blankHoldStartMs = 0L
+        }
+      } else if (!hasPendingLeadingRebind || !inMomentum) {
+        blankHoldStartMs = 0L
+      }
+
       // Include accumulated momentum MVCP shift so C++ engaged range tracks the EXACT visual viewport!
-      val effectiveOffsetDp = ((if (horizontal) sv.scrollX else sv.scrollY).toDouble() + mvcpMomentumShiftPx) / density
+      val effectiveOffsetDp = (requestedOffsetPx.toDouble() + mvcpMomentumShiftPx) / density
 
       // Level 2: Frame-budgeted pacing only during extreme flings (> 25,000 dp/s)
       val budgetSlots = if (abs(lastVelocityDpS) > FLING_PACING_VELOCITY_DP_S) {
@@ -1175,8 +1234,8 @@ private object NativeHostManager {
           viewportWasHidden = true
         } else if (viewportWasHidden) {
           viewportWasHidden = false
-          for (s in 0 until slotBindings.size) {
-            val b = slotBindings[s]
+          for (s in 0..maxSlotIndex) {
+            val b = slotArray[s]
             if (b != null && b.lastMeasuredPx <= 0) {
               b.lastMeasuredGen = -1
             }
@@ -1315,17 +1374,32 @@ private object NativeHostManager {
         val scrollPx = if (horizontal) sv.scrollX.toDouble() else sv.scrollY.toDouble()
         val vpPx = if (horizontal) sv.width.toDouble() else sv.height.toDouble()
         var awaitingCount = 0
+        var committedMin = Double.POSITIVE_INFINITY
+        var committedMax = Double.NEGATIVE_INFINITY
+        var anyCommitted = false
+        var pendingLeading = false
+        val trackBlankBoundary = preventBlankingMaxHoldMs > 0.0
         for (s in 0 until slotCount) {
           val binding = getSlotBinding(s)
           val activeMeta = metaBuf[s * 3]
           val active = (activeMeta and 1) != 0
           val inPlaceUpdate = (activeMeta and 2) != 0
           if (binding == null) {
-            if (active) awaitingCount++
+            if (active) {
+              awaitingCount++
+              pendingLeading = true
+            }
             continue
           }
           val expectedGen = metaBuf[s * 3 + 1]
           if (!fullPass && !layoutChanged && active && binding.appliedGen == expectedGen && binding.appliedVisible == View.VISIBLE) {
+            if (trackBlankBoundary) {
+              val slotOffDp = offsetsBuf[s] - (mvcpMomentumShiftPx / density)
+              val slotSzDp = if (binding.lastMeasuredPx > 0) binding.lastMeasuredPx.toDouble() / density else 0.0
+              if (slotOffDp < committedMin) committedMin = slotOffDp
+              if (slotOffDp + slotSzDp > committedMax) committedMax = slotOffDp + slotSzDp
+              anyCommitted = true
+            }
             continue
           }
           val view = binding.view?.get() ?: resolveViewByTag(binding.viewTag)?.also {
@@ -1333,7 +1407,10 @@ private object NativeHostManager {
             attachSlotViewListener(binding, it)
           }
           if (view == null) {
-            if (active) awaitingCount++
+            if (active) {
+              awaitingCount++
+              pendingLeading = true
+            }
             continue
           }
           if (!active) {
@@ -1376,6 +1453,7 @@ private object NativeHostManager {
               binding.appliedVisible = View.INVISIBLE
             }
             awaitingCount++
+            pendingLeading = true
             continue
           }
           // Subtract mvcpMomentumShiftPx so content growth (+delta) offsets the +delta shift in offsetsBuf,
@@ -1398,12 +1476,45 @@ private object NativeHostManager {
               if (view.translationY != relPx) view.translationY = relPx
             }
             binding.appliedTargetPx = targetPx
-            binding.appliedGen = expectedGen
+            if (binding.appliedGen != expectedGen) {
+              binding.appliedGen = expectedGen
+              binding.hideWaitFrames = 0
+            }
+          }
+          val measures = metaBuf[s * 3 + 2] != 0
+          if (hideItemsUntilMeasured && measures && binding.lastMeasuredGen != seenGen && binding.hideWaitFrames < 4) {
+            binding.hideWaitFrames++
+            if (binding.appliedVisible != View.INVISIBLE) {
+              if (view.visibility != View.INVISIBLE) view.visibility = View.INVISIBLE
+              binding.appliedVisible = View.INVISIBLE
+            }
+            awaitingCount++
+            continue
           }
           if (binding.appliedVisible != View.VISIBLE) {
             if (view.visibility != View.VISIBLE) view.visibility = View.VISIBLE
             binding.appliedVisible = View.VISIBLE
           }
+          if (trackBlankBoundary) {
+            val slotOffDp = offsetsBuf[s] - (mvcpMomentumShiftPx / density)
+            val viewSzPx = if (horizontal) view.width else view.height
+            val slotSzDp = if (viewSzPx > 0) viewSzPx.toDouble() / density
+              else if (binding.lastMeasuredPx > 0) binding.lastMeasuredPx.toDouble() / density else 0.0
+            if (slotOffDp < committedMin) committedMin = slotOffDp
+            if (slotOffDp + slotSzDp > committedMax) committedMax = slotOffDp + slotSzDp
+            anyCommitted = true
+          }
+        }
+
+        if (trackBlankBoundary && anyCommitted) {
+          hasCommittedExtent = true
+          committedMinDp = committedMin
+          committedMaxDp = committedMax
+          hasPendingLeadingRebind = pendingLeading
+          if (!pendingLeading) blankHoldStartMs = 0L
+        } else if (!trackBlankBoundary) {
+          hasCommittedExtent = false
+          hasPendingLeadingRebind = false
         }
 
         pendingAwaitingGenCount = awaitingCount
@@ -1495,6 +1606,12 @@ private object NativeHostManager {
     val session = hosts[hostId] ?: return
     session.mvcpEnabled = enabled
     NativeHostBridge.nativeSetMvcpEnabled(session.engineId, enabled)
+  }
+
+  fun setRenderOptions(hostId: Int, hideItemsUntilMeasured: Boolean, preventBlankingMaxHoldMs: Double) {
+    val session = hosts[hostId] ?: return
+    session.hideItemsUntilMeasured = hideItemsUntilMeasured
+    session.preventBlankingMaxHoldMs = preventBlankingMaxHoldMs
   }
 
   fun applyMvcpShift(hostId: Int, deltaDp: Double) {

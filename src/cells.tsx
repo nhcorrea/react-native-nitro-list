@@ -3,6 +3,7 @@ import React, {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   useInsertionEffect,
 } from 'react';
 import {findNodeHandle, PixelRatio, Platform, StyleSheet, TextInput, View, type LayoutChangeEvent} from 'react-native';
@@ -61,6 +62,7 @@ export type CellRecord = {
   awaiting: boolean;
   laidOut: boolean;
   hiddenZero: boolean;
+  onMeasuredReveal?: (() => void) | null;
   occupant: string | undefined;
   host: View | null;
   attachHost: (view: View | null) => void;
@@ -80,6 +82,7 @@ export function createCellRecord(): CellRecord {
     awaiting: false,
     laidOut: false,
     hiddenZero: false,
+    onMeasuredReveal: null,
     occupant: undefined,
     host: null,
     attachHost: () => {},
@@ -224,6 +227,7 @@ function applyCellSize(
   }
   if (!record.laidOut) {
     record.laidOut = true;
+    record.onMeasuredReveal?.();
     if (record.awaiting) {
       record.awaiting = false;
       cellBridge.awaitingLayout--;
@@ -682,6 +686,7 @@ type CellSharedProps = Pick<
   | 'enqueueItemSize'
   | 'cellBridge'
   | 'itemsAreEqual'
+  | 'hideUntilMeasured'
 >;
 
 type CellElementCache = {
@@ -802,6 +807,7 @@ export interface NitroListCellsProps {
   renderItem: NitroListRenderItem<unknown>;
   recycleItems: boolean;
   clipItems: boolean;
+  hideItemsUntilMeasured?: boolean;
   ItemSeparatorComponent?: React.ComponentType<{leadingItem: unknown}>;
   enqueueItemSize: (index: number, sizeDp: number, identity?: MeasurementIdentity) => void;
   cellBridge: CellBridge;
@@ -915,6 +921,7 @@ export const NitroListCells = React.memo(function NitroListCells({
   renderItem,
   recycleItems,
   clipItems,
+  hideItemsUntilMeasured,
   ItemSeparatorComponent,
   enqueueItemSize,
   cellBridge,
@@ -1043,6 +1050,7 @@ export const NitroListCells = React.memo(function NitroListCells({
     enqueueItemSize,
     cellBridge,
     itemsAreEqual: itemsAreEqual as ItemsAreEqualFn | undefined,
+    hideUntilMeasured: hideItemsUntilMeasured === true,
   };
   const nextElements = new Map<string, React.ReactElement<NitroListItemContainerProps>>();
   let nextPool: CellPool | null = null;
@@ -1361,6 +1369,7 @@ export interface NitroListItemContainerProps {
   autoFixedSize?: number;
   cellBridge: CellBridge;
   itemsAreEqual?: ItemsAreEqualFn;
+  hideUntilMeasured?: boolean;
 }
 
 export function areItemsEquivalent(
@@ -1403,6 +1412,7 @@ export function areItemContainerPropsEqual(
     prev.fixedSize === next.fixedSize &&
     prev.autoFixedSize === next.autoFixedSize &&
     prev.cellBridge === next.cellBridge &&
+    prev.hideUntilMeasured === next.hideUntilMeasured &&
     areItemsEquivalent(prev.item, next.item, next.index, next.itemsAreEqual)
   );
 }
@@ -1492,6 +1502,7 @@ export const NitroListItemContainer = React.memo(function NitroListItemContainer
   autoFixedSize,
   cellBridge,
   itemsAreEqual,
+  hideUntilMeasured,
 }: NitroListItemContainerProps) {
   if (NITRO_LIST_PERF_COMPILED) {
     NitroListPerfMonitor.recordItemRender();
@@ -1501,6 +1512,11 @@ export const NitroListItemContainer = React.memo(function NitroListItemContainer
   if (recordRef.current == null) recordRef.current = createCellRecord();
   const record = recordRef.current;
   const measures = fixedSize == null && autoFixedSize == null;
+  const [measuredRevealed, setMeasuredRevealed] = useState<boolean>(
+    () => !(hideUntilMeasured === true && measures) || record.laidOut,
+  );
+  record.onMeasuredReveal =
+    hideUntilMeasured === true && measures ? () => setMeasuredRevealed(true) : null;
   const identity = useMemo<MeasurementIdentity>(
     () => ({
       index,
@@ -1521,6 +1537,9 @@ export const NitroListItemContainer = React.memo(function NitroListItemContainer
       record.raw = -1;
       record.reported = -1;
       record.laidOut = false;
+      if (hideUntilMeasured === true && measures) {
+        setMeasuredRevealed(false);
+      }
     }
     identity.active = true;
     record.identity = identity;
@@ -1590,8 +1609,9 @@ export const NitroListItemContainer = React.memo(function NitroListItemContainer
     () => createCellLayoutHandler(record, cellBridge, enqueueItemSize),
     [record, cellBridge, enqueueItemSize],
   );
+  const effectiveHidden = hidden || (hideUntilMeasured === true && measures && !measuredRevealed);
   const containerStyle = useMemo(() => {
-    const visibility = hidden ? styles.hiddenCell : null;
+    const visibility = effectiveHidden ? styles.hiddenCell : null;
     if (flow) return [styles.flowRow, {marginBottom: mainAxisGap}, visibility];
     const position = away ? PARKED_AWAY_OFFSET : top - origin;
     const positionOrigin = Platform.OS === 'android' && !horizontal && NitroListDevFlags.experimentalTranslatedCellOrigin && Math.abs(position) >= 1048576
@@ -1615,7 +1635,7 @@ export const NitroListItemContainer = React.memo(function NitroListItemContainer
     return horizontal
       ? [styles.absoluteColumn, {left: position}, visibility]
       : [styles.absoluteRow, {top: position - positionOrigin, ...translatedPosition}, visibility];
-  }, [flow, mainAxisGap, horizontal, top, origin, columnLeft, columnWidth, crossAxisGap, hidden, away]);
+  }, [flow, mainAxisGap, horizontal, top, origin, columnLeft, columnWidth, crossAxisGap, effectiveHidden, away]);
   const content = (
     <NitroListCellContent
       dataVersion={dataVersion}
@@ -1629,13 +1649,13 @@ export const NitroListItemContainer = React.memo(function NitroListItemContainer
     />
   );
   if (Platform.OS === 'android' && NitroListDevFlags.experimentalCompactCell && !NitroListDevFlags.experimentalCellMeasureWidth) {
-    return <View ref={record.attachHost} pointerEvents={hidden ? 'none' : undefined}
+    return <View ref={record.attachHost} pointerEvents={effectiveHidden ? 'none' : undefined}
       onLayout={fixedSize != null && !IS_DEV ? undefined : handleLayout} style={containerStyle}>
       {content}
     </View>;
   }
   return (
-    <View pointerEvents={hidden ? 'none' : undefined} style={containerStyle}>
+    <View pointerEvents={effectiveHidden ? 'none' : undefined} style={containerStyle}>
       <View
         ref={record.attachHost}
         onLayout={fixedSize != null && !IS_DEV ? undefined : handleLayout}

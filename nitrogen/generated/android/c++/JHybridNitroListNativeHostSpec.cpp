@@ -85,6 +85,10 @@ namespace margelo::nitro::nitrolist {
     static const auto method = _javaPart->javaClassStatic()->getMethod<void(double /* hostId */, jboolean /* enabled */)>("setMvcpEnabled");
     method(_javaPart, hostId, enabled);
   }
+  void JHybridNitroListNativeHostSpec::setRenderOptions(double hostId, bool hideItemsUntilMeasured, double preventBlankingMaxHoldMs) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<void(double /* hostId */, jboolean /* hideItemsUntilMeasured */, double /* preventBlankingMaxHoldMs */)>("setRenderOptions");
+    method(_javaPart, hostId, hideItemsUntilMeasured, preventBlankingMaxHoldMs);
+  }
   void JHybridNitroListNativeHostSpec::applyMvcpShift(double hostId, double deltaDp) {
     static const auto method = _javaPart->javaClassStatic()->getMethod<void(double /* hostId */, double /* deltaDp */)>("applyMvcpShift");
     method(_javaPart, hostId, deltaDp);

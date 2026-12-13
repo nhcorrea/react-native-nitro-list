@@ -22,6 +22,7 @@ namespace margelo::nitro::nitrolist {
       prototype.registerHybridMethod("setStickyViewTag", &HybridNitroListNativeHostSpec::setStickyViewTag);
       prototype.registerHybridMethod("setUserHasOnScroll", &HybridNitroListNativeHostSpec::setUserHasOnScroll);
       prototype.registerHybridMethod("setMvcpEnabled", &HybridNitroListNativeHostSpec::setMvcpEnabled);
+      prototype.registerHybridMethod("setRenderOptions", &HybridNitroListNativeHostSpec::setRenderOptions);
       prototype.registerHybridMethod("applyMvcpShift", &HybridNitroListNativeHostSpec::applyMvcpShift);
       prototype.registerHybridMethod("notifyDataCommit", &HybridNitroListNativeHostSpec::notifyDataCommit);
       prototype.registerHybridMethod("syncNow", &HybridNitroListNativeHostSpec::syncNow);

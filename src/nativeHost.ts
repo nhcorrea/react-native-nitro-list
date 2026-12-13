@@ -104,6 +104,18 @@ export function setNativeHostMvcpEnabled(hostId: number, enabled: boolean): void
   getNativeHost()?.setMvcpEnabled(hostId, enabled);
 }
 
+export function setNativeHostRenderOptions(
+  hostId: number,
+  hideItemsUntilMeasured: boolean,
+  preventBlankingMaxHoldMs: number,
+): void {
+  if (hostId <= 0) return;
+  const host = getNativeHost();
+  if (host != null && typeof host.setRenderOptions === 'function') {
+    host.setRenderOptions(hostId, hideItemsUntilMeasured, preventBlankingMaxHoldMs);
+  }
+}
+
 export function applyNativeHostMvcpShift(hostId: number, deltaDp: number): void {
   if (hostId <= 0 || !Number.isFinite(deltaDp) || deltaDp === 0) return;
   getNativeHost()?.applyMvcpShift(hostId, deltaDp);

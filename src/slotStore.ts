@@ -1,4 +1,20 @@
+import * as RN from 'react-native';
+
 import {transformMoveIndex, type DataSourceOperation} from './dataSource';
+
+const rnFlushSync = (RN as {flushSync?: (fn: () => void) => void}).flushSync;
+const rnBatchedUpdates = (RN as {unstable_batchedUpdates?: (fn: () => void) => void})
+  .unstable_batchedUpdates;
+
+function dispatchUrgentSlotNotifications(fn: () => void): void {
+  if (typeof rnFlushSync === 'function') {
+    rnFlushSync(fn);
+  } else if (typeof rnBatchedUpdates === 'function') {
+    rnBatchedUpdates(fn);
+  } else {
+    fn();
+  }
+}
 
 export const SLOT_DELTA_FLAG_ACTIVE = 1 << 0;
 export const SLOT_DELTA_FLAG_CREATED = 1 << 1;
@@ -75,6 +91,7 @@ export class SlotStore {
     intOffset = 0,
     deltaCountOverride?: number,
     readItemOffset?: (index: number) => number,
+    urgent = false,
   ): number {
     const count = Math.max(0, Math.trunc(nextSlotCount));
     const countChanged = count !== this.slotCount;
@@ -147,17 +164,23 @@ export class SlotStore {
       }
     }
 
-    if (countChanged && this.countListeners.size > 0) {
-      for (const listener of Array.from(this.countListeners)) listener();
-    }
-
     let notified = 0;
-    for (let i = 0; i < toNotify.length; i++) {
-      const set = this.slotListeners.get(toNotify[i]);
-      if (set != null && set.size > 0) {
-        notified++;
-        for (const listener of Array.from(set)) listener();
+    const flushNotifications = () => {
+      if (countChanged && this.countListeners.size > 0) {
+        for (const listener of Array.from(this.countListeners)) listener();
       }
+      for (let i = 0; i < toNotify.length; i++) {
+        const set = this.slotListeners.get(toNotify[i]);
+        if (set != null && set.size > 0) {
+          notified++;
+          for (const listener of Array.from(set)) listener();
+        }
+      }
+    };
+    if (urgent && (countChanged || toNotify.length > 0)) {
+      dispatchUrgentSlotNotifications(flushNotifications);
+    } else {
+      flushNotifications();
     }
     return notified;
   }

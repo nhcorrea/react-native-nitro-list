@@ -27,6 +27,11 @@ export interface NitroListNativeHost extends HybridObject<{android: 'kotlin'; io
   setStickyViewTag(hostId: number, stickyViewTag: number): void;
   setUserHasOnScroll(hostId: number, hasOnScroll: boolean): void;
   setMvcpEnabled(hostId: number, enabled: boolean): void;
+  setRenderOptions(
+    hostId: number,
+    hideItemsUntilMeasured: boolean,
+    preventBlankingMaxHoldMs: number,
+  ): void;
   applyMvcpShift(hostId: number, deltaDp: number): void;
   notifyDataCommit(hostId: number, paddingStartDp: number, mainAxisGapDp: number): void;
   syncNow(hostId: number): void;
