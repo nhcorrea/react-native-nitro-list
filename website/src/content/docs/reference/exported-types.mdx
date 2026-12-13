@@ -1,0 +1,81 @@
+---
+title: Exported Types & Entry Points
+description: Complete index of runtime values and TypeScript types exported from @nhcorrea/react-native-nitro-list and its subpath entry points /section-list, /keyboard, and /dev.
+section: API Reference
+keywords:
+  - exported types nitrolist
+  - nitro list subpath exports
+  - NitroListProps
+  - NativeTemplateConfig
+---
+
+`@nhcorrea/react-native-nitro-list` exposes a root entry point alongside three focused subpath entry points (`/section-list`, `/keyboard`, and `/dev`) defined in `package.json` `exports`.
+
+## Root (`@nhcorrea/react-native-nitro-list`)
+
+### Runtime exports
+
+- `NitroList`
+- `resolveNativeImageUri`
+- `prefetchNitroListImages`
+- `cancelNitroListImagePrefetch`
+- `NitroListPerfMonitor`
+
+### Exported TypeScript types
+
+- **Component & handle:** `NitroListProps`, `NitroListHandle`, `NitroListRenderItem`, `NitroListRenderTarget`, `NitroListRenderMode`, `NitroListRenderScrollComponent`, `NitroListRenderScrollComponentProps`
+- **Scrolling & layout:** `NitroListScrollToIndexParams`, `NitroListScrollToOffsetParams`, `NitroListItemLayout`, `NitroListWindowSize`, `NitroListRangeChangeEvent`, `NitroListAlwaysRenderConfig`, `NitroListAnchoredEndSpaceConfig`, `NitroListMaintainVisibleContentPositionConfig`, `NitroListStickyHeaderConfig`
+- **Viewability, media & warmup:** `NitroListViewabilityConfig`, `NitroListViewToken`, `NitroListOnViewableItemsChanged`, `NitroListPrepareItem`, `NitroListImagePrefetchConfig`
+- **Performance telemetry:** `NitroListPerfSnapshot`, `NitroListScrollToIndexStats`, `LatencyDistributionSnapshot`
+- **Native templates:** `NativeTemplateConfig`, `NativeTemplateNode`, `NativeTemplateBoxNode`, `NativeTemplateTextNode`, `NativeTemplateImageNode`, `NativeTemplateFieldValue`, `NativeTemplateAlign`, `NativeTemplateFontWeight`, `NativeTemplateResizeMode`
+
+## Section list (`@nhcorrea/react-native-nitro-list/section-list`)
+
+### Runtime exports
+
+- `NitroSectionList`
+- `flattenSections`
+- `flatIndexForLocation`
+
+### Exported TypeScript types
+
+- `NitroSectionListProps`
+- `NitroSectionListHandle`
+- `NitroSectionListScrollToLocationParams`
+- `NitroSectionListViewToken`
+- `NitroSectionListOnViewableItemsChanged`
+- `FlattenedSections`
+- `NitroSectionBase`
+- `NitroSectionRow`
+
+## Keyboard-aware chat (`@nhcorrea/react-native-nitro-list/keyboard`)
+
+### Runtime exports
+
+- `KeyboardAwareNitroList`
+- `useKeyboardScrollToEnd`
+- `getKeyboardControllerModule`
+
+### Exported TypeScript types
+
+- `KeyboardAwareNitroListProps`
+- `KeyboardLiftBehavior`
+
+## Performance & dev diagnostics (`@nhcorrea/react-native-nitro-list/dev`)
+
+### Runtime exports
+
+- `NitroListBenchmarkScreen`
+- `NITRO_LIST_PERF_COMPILED`
+- `NitroListDevFlags`
+- `NITRO_LIST_DEV_FLAG_KEYS`
+- `setNativeTransitionDiagnostics`
+- `markTransition`
+- `transitionFlags`
+- `TRANSITION_FLAG`
+- `TRANSITION_ORIGIN`
+
+### Exported TypeScript types
+
+- `NitroListBenchmarkScreenProps`
+- `NitroListDevFlagKey`

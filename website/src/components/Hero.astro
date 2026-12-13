@@ -1,0 +1,79 @@
+---
+import { INSTALL_COMMAND, PACKAGE_VERSION } from '../config/site';
+import HeroStage from './HeroStage.astro';
+
+const { data } = Astro.locals.starlightRoute.entry;
+const { title = data.title, tagline, actions = [] } = data.hero || {};
+---
+
+<section class="nl-hero">
+  <div class="nl-hero-copy">
+    <span class="nl-eyebrow">
+      <span class="nl-eyebrow-dot" aria-hidden="true"></span>
+      v{PACKAGE_VERSION} · C++ / Nitro Modules · iOS &amp; Android Fabric
+    </span>
+
+    <h1 id="_top" class="nl-hero-title" data-page-title set:html={title} />
+
+    {tagline && <p class="nl-hero-tagline" set:html={tagline} />}
+
+    <div class="nl-install-pill">
+      <code class="nl-install-code">
+        <span class="nl-install-prefix" aria-hidden="true">$</span>
+        {INSTALL_COMMAND}
+      </code>
+      <button type="button" class="nl-copy-btn" data-copy-text={INSTALL_COMMAND}>
+        Copy
+      </button>
+    </div>
+
+    {
+      actions.length > 0 && (
+        <div class="nl-hero-actions">
+          {actions.map(({ link: href, text, variant }) => (
+            <a
+              href={href}
+              class={variant === 'primary' ? 'nl-btn-primary' : 'nl-btn-secondary'}
+            >
+              {text}
+            </a>
+          ))}
+        </div>
+      )
+    }
+  </div>
+
+  <HeroStage />
+</section>
+
+<script>
+  function bindHeroCopyButtons() {
+    const buttons = document.querySelectorAll<HTMLButtonElement>('[data-copy-text]');
+    for (const button of buttons) {
+      if (button.dataset.bound === 'true') continue;
+      button.dataset.bound = 'true';
+      button.addEventListener('click', async () => {
+        const value = button.dataset.copyText;
+        if (!value) return;
+        const original = button.textContent || 'Copy';
+        try {
+          await navigator.clipboard.writeText(value);
+          button.dataset.copied = 'true';
+          button.textContent = 'Copied!';
+          window.setTimeout(() => {
+            delete button.dataset.copied;
+            button.textContent = original;
+          }, 1800);
+        } catch {
+          button.textContent = 'Failed';
+          window.setTimeout(() => {
+            button.textContent = original;
+          }, 1800);
+        }
+      });
+    }
+  }
+
+  bindHeroCopyButtons();
+  document.addEventListener('astro:after-swap', bindHeroCopyButtons);
+</script>

@@ -1,0 +1,69 @@
+---
+title: Introduction
+description: Learn how NitroList uses a shared C++ LayoutCore, SlotPool recycling, a UI-thread native scroll host, and opt-in zero-JS templates to replace FlatList on React Native New Architecture.
+section: Start Here
+keywords:
+  - nitro list architecture
+  - c++ layout engine react native
+  - react native virtualization
+  - flashlist vs legendlist vs nitrolist
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**`@nhcorrea/react-native-nitro-list`** is an ultra-fast C++ drop-in `FlatList` replacement for React Native's New Architecture (iOS & Android), powered by [Nitro Modules](https://nitro.margelo.com).
+
+Built as a high-performance alternative to `FlatList`, `FlashList`, and `LegendList`, NitroList moves layout calculation, prefix-sum indexing, and the cell recycling pool into shared **C++** paired with a lightweight **UI-thread Native Host** — plus an **opt-in zero-JS native template renderer** (`nativeTemplate`) for feeds, chats, and grids that stays at **0.0% blank frames even when the JS thread freezes for 100 ms**.
+
+## Highlights
+
+- **Fast out of the box with any React JSX (`renderItem`):** Shared C++ layout and recycling pool paired with a UI-thread Native Host keep JS-thread work minimal, eliminate parent container re-renders on scroll, and deliver fast first-viewport paint.
+- **Opt-in Zero-JS Native Templates (`nativeTemplate`):** Render recycled native Android Views (`ViewGroup` + `TextView` + Fresco) and iOS UIKit Views (`UIView` + `UILabel` + `UIImageView`) directly on the UI thread with **zero JS calls during scroll** and **0.0% blank frames even under 100 ms JS stalls**. Toggle on or off per list or via a feature flag (`enabled: true | false`).
+- **Only one required peer dependency:** Requires only `react-native-nitro-modules` — **no Reanimated or Worklets required** unless you opt into `experimentalUiThreadScroll` or worklet callbacks.
+- **100k+ items & pixel-exact `scrollToIndex`:** Double-precision C++ prefix sums resolve ranges in `O(log n)` and converge to **0 px error** on dynamic-height 100k lists — every scroll command returns a `Promise`.
+- **Production chat, grids & sections:** Native UI-thread `maintainVisibleContentPosition` (**0 px drift** on prepends), `anchoredEndSpace`, [`/keyboard`](/guides/chat-and-keyboard/), [`/section-list`](/features/section-list/), multi-column grids with custom `span`, UI-thread sticky headers (`0 dp` lag), and native image prefetching (`getImageUris`).
+
+## Why it's fast
+
+### Shared C++ `LayoutCore` & `SlotPool`
+
+Item sizes, prefix offsets, total content size, sticky headers, and the slot recycling pool live in a shared C++ core compiled into both iOS and Android (`LayoutCore` + `SlotPool`). Resolving which items belong on screen is a binary search over block-indexed double-precision prefix sums (`O(log n)`), so a 100k-item list resolves its range in the same time as a 1k-item list and positions its last item to the exact pixel.
+
+### Native UI-thread scroll host
+
+With `recycleItems`, `NitroList` automatically attaches a lightweight Nitro Native Host directly to the platform `ScrollView` (`View.OnScrollChangeListener` + `OnPreDrawListener` on Android, `UIScrollView` KVO + `CADisplayLink` on iOS). Scroll events, slot measurements, `maintainVisibleContentPosition` anchoring, sticky header transforms, and cell positioning execute synchronously on the UI thread before draw. JavaScript only wakes when a slot needs to rebind — and only that individual slot re-renders (zero parent re-renders).
+
+### Opt-in zero-JS native templates (`nativeTemplate`)
+
+For ultra-hot feeds, chats, and grids where even React cell reconciliation is too expensive — or where JS stalls would otherwise produce blank frames — pass an opt-in `nativeTemplate` config with a simple `enabled` boolean flag. Cells render directly as recycled native Android Views (Fresco + `TextView`) and iOS UIKit Views (`UIImageView` + `UILabel`) on the UI thread with **zero JS calls during scroll**, falling back seamlessly to `renderItem` whenever `enabled: false` or omitted.
+
+### Cell memoization & `itemsAreEqual`
+
+Cell content is memoized per key, so scrolling reuses mounted cells instead of re-rendering them. With `itemsAreEqual`, a brand-new data array whose items are recreated-but-equal re-renders zero rows.
+
+### Fixed and auto-learned item sizes
+
+`getFixedItemSize` supplies explicit cell sizes and skips `onLayout` measurement entirely. Opt-in `autoFixedItemSizes` learns stable sizes per type within a list/template while keeping verification so later layout changes can correct the estimate.
+
+### Directional lookahead & native image prefetching
+
+The engaged range extends in the direction of travel, a fling is projected ahead so its landing zone mounts early, and range edges apply hysteresis so jittery boundaries do not churn cells every frame. Native image prefetching (`getImageUris`) warms the Fresco / `NSURLSession` bitmap cache ahead of scroll direction and cancels stale fetches on reversal.
+
+### Convergent `Promise`-based scroll commands
+
+`scrollToIndex` renders the destination window first, then measures and corrects until the target offset is exact — landing precisely even on 100k-item lists with dynamic heights. Every scroll command returns a `Promise<void>` that settles when the scroll actually lands.
+
+## Architecture at a glance
+
+| Capability | NitroList | FlashList v2 | LegendList | FlatList |
+| --- | :---: | :---: | :---: | :---: |
+| C++ layout engine & recycling pool (JSI / Nitro) | Yes | JS / native view | JS | JS |
+| UI-thread scroll, measurement, MVCP & sticky host | Yes (built-in) | Partial | Partial | No |
+| Opt-in Zero-JS native cell templates (`nativeTemplate`) | Yes (Android + iOS) | No | No | No |
+| Native directional image prefetch (`getImageUris`) | Yes (Fresco / URLSession) | No | No | No |
+| Works without Reanimated / Worklets | Yes | Yes | Yes | Yes |
+| Convergent `Promise` `scrollToIndex` on 100k dynamic items | Yes (0 px) | Yes | Approximate | Needs `getItemLayout` |
+
+<Aside type="tip" title="Ready to install?">
+  Continue to [Installation](/getting-started/installation/) or jump straight to the [Quick Start](/getting-started/quick-start/) guide.
+</Aside>

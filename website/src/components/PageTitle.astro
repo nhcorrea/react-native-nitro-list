@@ -1,0 +1,68 @@
+---
+import Default from '@astrojs/starlight/components/PageTitle.astro';
+import { normalizeDocSlug } from '../utils/llms';
+
+const { entry, id } = Astro.locals.starlightRoute;
+const cleanId = normalizeDocSlug(id);
+const showActions = entry.data.template !== 'splash' && cleanId !== '';
+const mdHref = `/${cleanId}.md`;
+---
+
+<Default><slot /></Default>
+
+{
+  showActions && (
+    <div class="nl-doc-actions" aria-label="AI and Markdown tools">
+      <button type="button" class="nl-doc-btn" data-copy-md={mdHref}>
+        Copy Markdown
+      </button>
+      <a class="nl-doc-link" href={mdHref}>
+        View .md
+      </a>
+      <a class="nl-doc-link" href="/llms.txt">
+        llms.txt
+      </a>
+      <a class="nl-doc-link" href="/llms-full.txt">
+        llms-full.txt
+      </a>
+      <a class="nl-doc-link" href="/llms/">
+        AI Guide
+      </a>
+    </div>
+  )
+}
+
+<script>
+  function bindCopyMarkdownButtons() {
+    const buttons = document.querySelectorAll<HTMLButtonElement>('[data-copy-md]');
+    for (const button of buttons) {
+      if (button.dataset.bound === 'true') continue;
+      button.dataset.bound = 'true';
+      button.addEventListener('click', async () => {
+        const mdPath = button.dataset.copyMd;
+        if (!mdPath) return;
+        const original = button.textContent || 'Copy Markdown';
+        try {
+          const response = await fetch(mdPath);
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const text = await response.text();
+          await navigator.clipboard.writeText(text);
+          button.dataset.copied = 'true';
+          button.textContent = 'Copied!';
+          window.setTimeout(() => {
+            delete button.dataset.copied;
+            button.textContent = original;
+          }, 1800);
+        } catch {
+          button.textContent = 'Copy failed';
+          window.setTimeout(() => {
+            button.textContent = original;
+          }, 1800);
+        }
+      });
+    }
+  }
+
+  bindCopyMarkdownButtons();
+  document.addEventListener('astro:after-swap', bindCopyMarkdownButtons);
+</script>

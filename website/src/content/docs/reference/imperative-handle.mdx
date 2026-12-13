@@ -1,0 +1,57 @@
+---
+title: Imperative Handle
+description: Reference for NitroListHandle methods including Promise-based convergent scrollToIndex, scrollToOffset, scrollToEnd, layout queries, and native scroll interop.
+section: API Reference
+keywords:
+  - NitroListHandle
+  - scrollToIndex promise
+  - getAverageItemSizes
+  - reportContentInset
+---
+
+Attach a ref typed as `NitroListHandle` to invoke imperative scrolling, read live layout metrics from the C++ engine, or interop with underlying scroll nodes:
+
+```tsx
+const ref = useRef<NitroListHandle>(null);
+
+<NitroList ref={ref} {...props} />;
+
+await ref.current?.scrollToIndex({ index: 500, animated: true });
+```
+
+## Scrolling commands
+
+| Method | Description |
+| --- | --- |
+| `scrollToOffset({ offset, animated? })` | Scroll to an absolute offset in dp. |
+| `scrollToIndex({ index, animated?, viewPosition?, viewOffset? })` | Scroll to an item. `viewPosition` places it in the viewport (`0` top, `0.5` center, `1` bottom); `viewOffset` adds a dp nudge. Renders the destination window, then measures and corrects until the offset is exact. |
+| `scrollToEnd(animated?)` | Scroll to the end of the content. |
+| `scrollIndexIntoView({ index, animated?, viewOffset? })` | Scroll **only if** the item is off-screen, aligning to the nearest edge by direction. |
+| `scrollItemIntoView({ item, animated?, viewOffset? })` | Same as `scrollIndexIntoView`, resolving the index from the item by identity. |
+
+### Convergence & cancellation guarantees
+
+- Every scroll command returns a `Promise<void>` that settles when the scroll actually lands.
+- A superseded command — either a newer programmatic scroll command or a user drag taking over — always resolves immediately so `await` callers never hang.
+- A command issued immediately after a data change waits for the layout to stabilize (up to **2 stable frames**, **800 ms** cap) before computing its target.
+
+## Reading layout
+
+| Method | Returns | Description |
+| --- | --- | --- |
+| `getItemOffset(index)` | `number` | Offset of an item in dp from the engine. |
+| `getItemSize(index)` | `number` | Size of an item in dp (measured, or current estimate). |
+| `getLayout(index)` | `NitroListItemLayout \| undefined` | Cell slot `{ x, y, width, height }` relative to the item container, including grid spans/placement. Excludes outer padding/header and `rowGap`; grid width includes internal column-gap padding. Unmeasured dimensions use estimates. |
+| `getTotalSize()` | `number` | Total content size in dp. |
+| `getFirstItemOffset()` | `number` | Offset where the first item starts (i.e. measured header size). |
+| `getWindowSize()` | `{ width, height }` | Current viewport dimensions. |
+| `getAbsoluteLastScrollOffset()` | `number` | Last known scroll offset, including any reported content inset. |
+| `getAverageItemSizes()` | `Record<string, { average: number; count: number }>` | Per-type running means directly from the native engine. Useful for tuning `estimatedItemSize`; untyped lists report under the `''` key. |
+
+## Interop
+
+| Method | Description |
+| --- | --- |
+| `getScrollableNode()` | Underlying scroll node for `measure`, `dispatchCommand`, and similar native operations. |
+| `getNativeScrollRef()` | Native scroll ref for third-party hooks such as Reanimated's `useScrollOffset`, or an imperative `scrollTo`. |
+| `reportContentInset({ bottom })` | Informs the list that its scrollable range was extended by a synthetic content inset (keyboard or composer bar) so `scrollToEnd` and max-offset clamping land accurately. [`/keyboard`](/guides/chat-and-keyboard/) wires this automatically. |

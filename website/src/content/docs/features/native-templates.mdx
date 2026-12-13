@@ -1,0 +1,162 @@
+---
+title: Opt-In Native Templates (Zero-JS)
+description: Render recycled Android Views and iOS UIKit Views directly on the UI thread with zero JS calls during scroll and 0.0% blank frames even under 100 ms JS freezes.
+section: Core Features
+keywords:
+  - nativeTemplate
+  - zero js react native list
+  - resolveNativeImageUri
+  - NativeTemplateConfig
+  - 0 blank frames react native
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+By default, `NitroList` renders any arbitrary React JSX through `renderItem` while running layout, recycling, measurements, MVCP, and positioning natively via the Nitro Native Host.
+
+When you want **maximum native throughput** on data-driven feeds, chats, or photo grids — **zero React/JS calls during scroll** and **0.0% blank frames even when the JS thread is blocked for 100 ms** — opt into `nativeTemplate` (requires `recycleItems`).
+
+## Feature-flag toggle (`enabled`)
+
+`nativeTemplate` is completely **opt-in** and includes a built-in `enabled` flag (defaults to `true` when `nativeTemplate` is provided). Toggle it per list, via remote config, or behind a feature flag — whenever `enabled` is `false` or `nativeTemplate` is omitted, `NitroList` falls back seamlessly to your standard React `renderItem`:
+
+```tsx
+import { useMemo } from 'react';
+import {
+  NitroList,
+  resolveNativeImageUri,
+  type NativeTemplateConfig,
+} from '@nhcorrea/react-native-nitro-list';
+
+const USE_NATIVE_TEMPLATES = true; // toggle on/off per screen or via feature flag
+
+type Post = {
+  id: string;
+  author: string;
+  avatar: string;
+  body: string;
+  photo?: string;
+  aspectRatio?: number;
+};
+
+function Feed({ posts, onOpenPost }: { posts: Post[]; onOpenPost: (post: Post) => void }) {
+  const nativeTemplate = useMemo<NativeTemplateConfig<Post>>(
+    () => ({
+      enabled: USE_NATIVE_TEMPLATES,
+      getTemplateKey: (item) => (item.photo ? 'photo' : 'text'),
+      onPress: (index, action) => {
+        if (action === 'open') onOpenPost(posts[index]!);
+      },
+      templates: {
+        text: {
+          type: 'column',
+          backgroundColor: '#ffffff',
+          paddingHorizontal: 16,
+          paddingVertical: 12,
+          gap: 8,
+          borderBottomWidth: 1,
+          borderBottomColor: '#e3e8ee',
+          pressAction: 'open',
+          children: [
+            {
+              type: 'row',
+              alignItems: 'center',
+              gap: 10,
+              children: [
+                { type: 'image', uriField: 'avatar', width: 40, height: 40, borderRadius: 20 },
+                { type: 'text', textField: 'author', fontSize: 15, fontWeight: '600', color: '#14232f' },
+              ],
+            },
+            { type: 'text', textField: 'body', fontSize: 15, lineHeight: 21, color: '#22313d' },
+          ],
+        },
+        photo: {
+          type: 'column',
+          backgroundColor: '#ffffff',
+          paddingHorizontal: 16,
+          paddingVertical: 12,
+          gap: 8,
+          borderBottomWidth: 1,
+          borderBottomColor: '#e3e8ee',
+          pressAction: 'open',
+          children: [
+            {
+              type: 'row',
+              alignItems: 'center',
+              gap: 10,
+              children: [
+                { type: 'image', uriField: 'avatar', width: 40, height: 40, borderRadius: 20 },
+                { type: 'text', textField: 'author', fontSize: 15, fontWeight: '600', color: '#14232f' },
+              ],
+            },
+            { type: 'text', textField: 'body', fontSize: 15, lineHeight: 21, color: '#22313d' },
+            {
+              type: 'image',
+              uriField: 'photo',
+              aspectRatioField: 'aspectRatio',
+              borderRadius: 10,
+              backgroundColor: '#d6dde4',
+              resizeMode: 'cover',
+            },
+          ],
+        },
+      },
+      extractFields: (item) => ({
+        author: item.author,
+        avatar: resolveNativeImageUri(item.avatar),
+        body: item.body,
+        photo: item.photo ? resolveNativeImageUri(item.photo) : null,
+        aspectRatio: item.aspectRatio ?? 16 / 9,
+      }),
+    }),
+    [posts, onOpenPost],
+  );
+
+  return (
+    <NitroList
+      data={posts}
+      renderItem={renderPostFallback}
+      nativeTemplate={nativeTemplate}
+      estimatedItemSize={220}
+      keyExtractor={(p) => p.id}
+      getItemType={(p) => (p.photo ? 'photo' : 'text')}
+      recycleItems
+    />
+  );
+}
+```
+
+## How it works under the hood
+
+- **Zero JS during scroll:** Template nodes (`column`, `row`, `box`, `text`, `image`) compile once into a compact schema and flat data fields pack into little-endian binary `ArrayBuffer` chunks with string deduplication. Native Android (`ViewGroup` + `TextView` + Fresco `GenericDraweeView`) and iOS UIKit (`UIView` + `UILabel` + `UIImageView` + `NSCache`) recycle, bind, measure, run MVCP, prefetch images, and position cells synchronously on the UI thread before draw.
+- **Scales to 100k+ items & live chat prepends:** Lists up to `4,096` items pack synchronously in ~2 ms; larger datasets pack only the head and tail synchronously and pull middle chunks on demand with bounded memory. Pure prepends and appends shift existing native chunks in `O(1)` and pack only the newly inserted items.
+- **When to use `renderItem` vs `nativeTemplate`:** Keep standard `renderItem` JSX for cells with interactive inputs, complex animations, SVG/custom native modules, or third-party React components. Opt into `nativeTemplate` for high-volume data-driven feeds, chat timelines, and image grids where you want native `RecyclerView`/`UICollectionView`-class efficiency and immunity to JS-thread stalls.
+
+<Aside type="tip" title="Verified on low-end Android hardware (Android 13, 5 paired repetitions)">
+  With `nativeTemplate` enabled on dynamic feed, 3-column photo grid, chat reversal, chat prepend, and 100k jump scenarios, `NitroList` cuts JS instructions **10×–31×** (to 16–30 M during flings), cuts UI-thread work **30%–53%**, cuts total process instructions **1.8×–6.1×**, and maintains **0.0% blank frames (5/5)** even under 100 ms JS-thread freezes.
+</Aside>
+
+## Configuration & schema reference
+
+### `NativeTemplateConfig<T>`
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `enabled` | `boolean` | Opt-in toggle (defaults to `true`). Set `false` to fall back to `renderItem`. |
+| `templates` | `Record<string, NativeTemplateNode>` | Declarative native view tree per template key (defaults to `'default'`). |
+| `getTemplateKey` | `(item: T, index: number) => string` | Maps each item to a key in `templates` (defaults to `'default'`). |
+| `extractFields` | `(item: T, index: number) => Record<string, NativeTemplateFieldValue>` | Extracts flat field values (`string \| number \| boolean \| null \| undefined`) bound natively on the UI thread. |
+| `nativeIdPrefix` | `string` | Optional static `nativeID` prefix formatted natively as `${prefix}${index}`. |
+| `getNativeId` | `(item: T, index: number) => string \| undefined` | Optional per-item `nativeID` (overrides `nativeIdPrefix`). |
+| `getTestId` | `(item: T, index: number) => string \| undefined` | Optional per-item `testID`. |
+| `onPress` | `(index: number, action: string) => void` | Press callback fired when a node specifies `pressAction`. |
+
+### Node types
+
+- **Box nodes (`type: 'column' | 'row' | 'box'`):** `id`, `backgroundColor`, `backgroundColorField`, `borderRadius`, `borderBottomWidth`, `borderBottomColor`, `padding`, `paddingHorizontal`, `paddingVertical`, `marginTop`, `marginBottom`, `gap`, `width`, `height`, `maxWidthPercent`, `alignItems`, `alignSelf`, `alignSelfField`, `visibleField`, `pressAction`, `children`.
+- **Text nodes (`type: 'text'`):** `id`, `text`, `textField`, `fontSize`, `fontWeight` (`'normal' | '500' | '600' | '700' | 'bold'`), `lineHeight`, `color`, `colorField`, `maxLines`, `marginTop`, `marginBottom`, `visibleField`, `pressAction`.
+- **Image nodes (`type: 'image'`):** `id`, `uri`, `uriField`, `width`, `height`, `aspectRatio`, `aspectRatioField`, `borderRadius`, `backgroundColor`, `resizeMode` (`'cover' | 'contain' | 'stretch'`), `marginTop`, `marginBottom`, `visibleField`, `pressAction`.
+
+### `resolveNativeImageUri(source)`
+
+Resolves a React Native image source (`require(...)` asset ID, `{ uri }` object, string, or `null`/`undefined`) into a URI string compatible with Fresco and UIKit image loading in both debug and release builds.

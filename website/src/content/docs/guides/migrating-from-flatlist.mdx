@@ -1,0 +1,62 @@
+---
+title: Migrating from FlatList
+description: Side-by-side comparison of React Native FlatList vs NitroList props, scroll commands, and behavior differences for fast drop-in migration.
+section: Guides
+keywords:
+  - migrate flatlist to nitrolist
+  - flatlist replacement
+  - getItemLayout alternative
+  - removeClippedSubviews
+faq:
+  - question: "Is NitroList a drop-in replacement for React Native FlatList?"
+    answer: "Yes. data, renderItem, keyExtractor, onEndReached, onViewableItemsChanged, viewabilityConfig, numColumns, horizontal, stickyHeaderIndices, ListHeaderComponent, ListFooterComponent, ListEmptyComponent, ItemSeparatorComponent, initialScrollIndex, and scroll callbacks match FlatList conventions. You just add the required estimatedItemSize prop and replace getItemLayout with getFixedItemSize when sizes are known."
+  - question: "Do I need getItemLayout in NitroList?"
+    answer: "No. NitroList tracks measured offsets in its C++ prefix-sum engine. If item heights are fixed and known up front, pass getFixedItemSize to skip onLayout measurement entirely."
+  - question: "Should I enable removeClippedSubviews with NitroList?"
+    answer: "No. Off-window items are not mounted at all, and on Android clipItemsToBounds defaults to true. Keep removeClippedSubviews off on any custom renderScrollComponent."
+---
+
+`data`, `renderItem`, `keyExtractor`, `onEndReached`, `onViewableItemsChanged`, `viewabilityConfig`, `numColumns`, `horizontal`, `stickyHeaderIndices`, `ListHeaderComponent`, `ListFooterComponent`, `ListEmptyComponent`, `ItemSeparatorComponent`, `initialScrollIndex`, and standard scroll-event callbacks all behave as you expect from `FlatList`.
+
+## Key differences
+
+| FlatList | NitroList |
+| --- | --- |
+| `getItemLayout` | Not needed — the C++ engine tracks offsets. Use `getFixedItemSize` when sizes are known. |
+| `windowSize` / `maxToRenderPerBatch` / `initialNumToRender` | Replaced by `drawDistance` (dp beyond the viewport, default `250`). |
+| `removeClippedSubviews` | Not applicable — cells outside the window aren't mounted. Keep it **off** on any custom `renderScrollComponent`. |
+| `scrollToIndex` may throw or requires `getItemLayout` | Always available, returns a `Promise<void>`, and converges accurately on dynamic heights. |
+| `estimatedItemSize` not required | **`estimatedItemSize` is required.** |
+| `keyExtractor` optional | Strongly recommended: without it, every data change drops measured sizes back to estimates. |
+
+## Step-by-step migration
+
+1. Replace `<FlatList` with `<NitroList` (or `<NitroSectionList` from `@nhcorrea/react-native-nitro-list/section-list` when migrating `SectionList`).
+2. Add `estimatedItemSize` with a reasonable dp estimate (e.g. `64`).
+3. Keep `keyExtractor` stable and unique per item.
+4. Remove `getItemLayout`, `windowSize`, `maxToRenderPerBatch`, `initialNumToRender`, and `removeClippedSubviews`. If your cells truly have fixed dimensions, return them from `getFixedItemSize`.
+5. Add `recycleItems` and, when a list contains heterogeneous rows, `getItemType` so slots only recycle within matching cell types.
+6. Verify the container has a bounded height (`flex: 1` inside a flex parent or an explicit `height`).
+
+## Example: Before and After
+
+```tsx
+// Before (FlatList)
+<FlatList
+  data={items}
+  renderItem={renderItem}
+  keyExtractor={(item) => item.id}
+  getItemLayout={(_data, index) => ({ length: 72, offset: 72 * index, index })}
+  windowSize={7}
+/>
+
+// After (NitroList)
+<NitroList
+  data={items}
+  renderItem={renderItem}
+  estimatedItemSize={72}
+  keyExtractor={(item) => item.id}
+  getFixedItemSize={() => 72}
+  recycleItems
+/>
+```

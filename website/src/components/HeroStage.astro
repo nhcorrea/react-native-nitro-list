@@ -1,0 +1,38 @@
+---
+// Modular HeroStage container — reserved fixed-height stage for Step 2's lightweight telemetry/ASCII motion.
+---
+
+<div
+  id="nitro-hero-stage"
+  class="nl-hero-stage"
+  aria-label="NitroList native architecture telemetry stage"
+>
+  <div class="nl-stage-bar">
+    <span>NITRO ENGINE TELEMETRY</span>
+    <span class="nl-stage-badge">● UI THREAD ACTIVE</span>
+  </div>
+
+  <div class="nl-stage-pipeline">
+    <div class="nl-stage-node">
+      <span class="nl-stage-node-label">1. Native UI-Thread Host</span>
+      <span class="nl-stage-node-meta">UIScrollView / OnScrollChange</span>
+    </div>
+    <div class="nl-stage-node">
+      <span class="nl-stage-node-label">2. C++ LayoutCore &amp; Prefix Sums</span>
+      <span class="nl-stage-node-meta">O(log n) · 100k+ items</span>
+    </div>
+    <div class="nl-stage-node">
+      <span class="nl-stage-node-label">3. Shared C++ SlotPool Recycling</span>
+      <span class="nl-stage-node-meta">0 parent re-renders</span>
+    </div>
+    <div class="nl-stage-node">
+      <span class="nl-stage-node-label">4. Opt-in Native Templates</span>
+      <span class="nl-stage-node-meta">0.0% blank @ 100ms JS stall</span>
+    </div>
+  </div>
+
+  <div class="nl-stage-footer">
+    <span>iOS UIKit · Android ViewGroup + Fresco</span>
+    <span>Hero stage v1 · Step 2 animation slot</span>
+  </div>
+</div>
