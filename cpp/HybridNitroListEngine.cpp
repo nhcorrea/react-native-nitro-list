@@ -66,6 +66,19 @@ HybridNitroListEngine::~HybridNitroListEngine() {
 
 void HybridNitroListEngine::mirrorTypesLocked(int32_t start, const uint16_t* types, int32_t count,
                                               bool replaceAll) {
+  if (state_->sparseMode) {
+    if (replaceAll) state_->sparseItemTypes.clear();
+    if (state_->itemCount <= 0 || types == nullptr || count <= 0) return;
+    const int32_t begin = replaceAll ? 0 : start;
+    if (begin < 0 || begin >= state_->itemCount) return;
+    const int32_t copyCount = std::min(state_->itemCount - begin, count);
+    for (int32_t k = 0; k < copyCount; ++k) {
+      const uint16_t t = types[k];
+      if (t == 0) state_->sparseItemTypes.erase(begin + k);
+      else state_->sparseItemTypes[begin + k] = t;
+    }
+    return;
+  }
   if (state_->itemCount <= 0) {
     state_->itemTypes.clear();
     return;
@@ -159,7 +172,8 @@ void HybridNitroListEngine::configure(double itemCount, double estimatedItemSize
     state_->core.setColumnCount(state_->numColumns);
     state_->committedStart = -1;
     state_->committedEnd = -2;
-    if (static_cast<int32_t>(state_->itemTypes.size()) != state_->itemCount) {
+    if (!state_->sparseMode &&
+        static_cast<int32_t>(state_->itemTypes.size()) != state_->itemCount) {
       state_->itemTypes.resize(static_cast<size_t>(state_->itemCount), 0);
     }
   }
@@ -257,10 +271,20 @@ void HybridNitroListEngine::updateData(const std::shared_ptr<ArrayBuffer>& confi
       const uint16_t* tPtr = t + toIndex(c[15]);
       state_->core.setItemTypesRange(start, tPtr, typeCount);
       mirrorTypesLocked(start, tPtr, typeCount, false);
-    } else if (static_cast<int32_t>(state_->itemTypes.size()) != count) {
+    } else if (!state_->sparseMode && static_cast<int32_t>(state_->itemTypes.size()) != count) {
       state_->itemTypes.resize(static_cast<size_t>(count), 0);
     }
-    if (spanCount > 0) state_->core.setItemSpansRange(toIndex(c[16]), s + toIndex(c[16]), spanCount);
+    if (spanCount > 0) {
+      state_->core.setItemSpansRange(toIndex(c[16]), s + toIndex(c[16]), spanCount);
+      if (state_->sparseMode && !state_->core.isSparseMode()) {
+        state_->sparseMode = false;
+        state_->itemTypes.assign(static_cast<size_t>(count), 0);
+        for (const auto& kv : state_->sparseItemTypes) {
+          if (kv.first >= 0 && kv.first < count) state_->itemTypes[static_cast<size_t>(kv.first)] = kv.second;
+        }
+        state_->sparseItemTypes.clear();
+      }
+    }
     if (fixedCount > 0) state_->core.setItemSizes(f, fixedCount, 1.0);
     if (remapNewAnchor >= 0 && remapNewAnchor < count) {
       const double newOffset = state_->core.getOffset(remapNewAnchor);
@@ -536,6 +560,16 @@ void HybridNitroListEngine::setItemSpans(const std::shared_ptr<ArrayBuffer>& spa
   int32_t count = 0;
   const uint16_t* data = shortsOf(spans, count);
   if (state_->core.setItemSpans(count == 0 ? nullptr : data, count)) {
+    if (state_->sparseMode && !state_->core.isSparseMode()) {
+      state_->sparseMode = false;
+      state_->itemTypes.assign(static_cast<size_t>(state_->itemCount), 0);
+      for (const auto& kv : state_->sparseItemTypes) {
+        if (kv.first >= 0 && kv.first < state_->itemCount) {
+          state_->itemTypes[static_cast<size_t>(kv.first)] = kv.second;
+        }
+      }
+      state_->sparseItemTypes.clear();
+    }
     stateGuard.unlock();
     maybeEmitRange();
   }
@@ -741,6 +775,203 @@ double HybridNitroListEngine::reconcileSlots(const std::shared_ptr<ArrayBuffer>&
   return static_cast<double>(deltaCount);
 }
 
+void HybridNitroListEngine::setSparseMode(bool enabled) {
+  std::lock_guard<std::mutex> guard(state_->stateMutex);
+  if (state_->disposed) return;
+  state_->core.setSparseMode(enabled);
+  const bool active = state_->core.isSparseMode();
+  if (active == state_->sparseMode) return;
+  state_->sparseMode = active;
+  if (active) {
+    state_->sparseItemTypes.clear();
+    for (int32_t i = 0; i < static_cast<int32_t>(state_->itemTypes.size()); ++i) {
+      if (state_->itemTypes[static_cast<size_t>(i)] != 0) {
+        state_->sparseItemTypes[i] = state_->itemTypes[static_cast<size_t>(i)];
+      }
+    }
+    std::vector<uint16_t>().swap(state_->itemTypes);
+  } else {
+    state_->itemTypes.assign(static_cast<size_t>(std::max(0, state_->itemCount)), 0);
+    for (const auto& kv : state_->sparseItemTypes) {
+      if (kv.first >= 0 && kv.first < state_->itemCount) {
+        state_->itemTypes[static_cast<size_t>(kv.first)] = kv.second;
+      }
+    }
+    std::unordered_map<int32_t, uint16_t>().swap(state_->sparseItemTypes);
+  }
+  state_->committedStart = -1;
+  state_->committedEnd = -2;
+}
+
+double HybridNitroListEngine::applyMutations(const std::shared_ptr<ArrayBuffer>& ops,
+                                             double newLength, double dataRevision,
+                                             double anchorIndex) {
+  int32_t rawInts = 0;
+  const int32_t* opsPtr = intsOf(ops, rawInts);
+  const int32_t opCount = rawInts / 4;
+  if (!std::isfinite(newLength) || !std::isfinite(dataRevision)) return 0.0;
+  const int32_t expectedLen = std::max(0, toIndex(newLength));
+
+  double anchorDelta = 0.0;
+  bool shouldEmit = false;
+  {
+    std::lock_guard<std::mutex> guard(state_->stateMutex);
+    if (state_->disposed || dataRevision < state_->dataRevision) return 0.0;
+    if (opsPtr == nullptr || opCount <= 0) {
+      state_->dataRevision = dataRevision;
+      return 0.0;
+    }
+
+    const int32_t prevCount = state_->itemCount;
+    int32_t trackedAnchor = -1;
+    double oldAnchorOffset = 0.0;
+    const bool explicitAnchor = std::isfinite(anchorIndex) && anchorIndex >= 0.0;
+    const bool trackNativeMvcp =
+        !explicitAnchor && state_->mvcpEnabled && state_->mvcpDataEnabled &&
+        state_->slotPool.slotCount() > 0 && prevCount > 0;
+
+    if (explicitAnchor) {
+      const int32_t idx = toIndex(anchorIndex);
+      if (idx >= 0 && idx < prevCount) {
+        trackedAnchor = idx;
+        oldAnchorOffset = state_->core.getOffset(idx);
+      }
+    } else if (trackNativeMvcp) {
+      if (state_->mvcpAnchorIndex >= 0 && state_->mvcpAnchorIndex < prevCount) {
+        trackedAnchor = state_->mvcpAnchorIndex;
+      } else {
+        const auto vis = state_->core.getEngagedRange(
+            std::max(0.0, state_->scrollOffset), std::max(1.0, state_->mainViewportLocked()), 0.0);
+        if (vis.start >= 0 && vis.start < prevCount) {
+          trackedAnchor = vis.start;
+        }
+      }
+      if (trackedAnchor >= 0) {
+        oldAnchorOffset = state_->core.getOffset(trackedAnchor);
+      }
+    }
+
+    // Track anchor index & transform sparse/dense itemTypes mirror through the batch.
+    int32_t simLen = prevCount;
+    auto moveIdx = [](int32_t idx, int32_t from, int32_t to, int32_t count) -> int32_t {
+      if (count <= 0 || from == to) return idx;
+      if (idx >= from && idx < from + count) return to + (idx - from);
+      const int32_t afterRem = idx >= from + count ? idx - count : idx;
+      return afterRem >= to ? afterRem + count : afterRem;
+    };
+
+    for (int32_t k = 0; k < opCount; ++k) {
+      const int32_t code = opsPtr[k * 4 + 0];
+      const int32_t a = opsPtr[k * 4 + 1];
+      const int32_t b = opsPtr[k * 4 + 2];
+      const int32_t c = opsPtr[k * 4 + 3];
+      if (code == LayoutCore::kMutationOpReset) {
+        simLen = std::max(0, a);
+        trackedAnchor = -1;
+        if (state_->sparseMode) state_->sparseItemTypes.clear();
+        else state_->itemTypes.assign(static_cast<size_t>(simLen), 0);
+      } else if (code == LayoutCore::kMutationOpSplice) {
+        const int32_t idx = std::clamp(a, 0, simLen);
+        const int32_t del = std::clamp(b, 0, simLen - idx);
+        const int32_t ins = std::max(0, c);
+        if (del == 0 && ins == 0) continue;
+        const int32_t delta = ins - del;
+        const int32_t delEnd = idx + del;
+        simLen += delta;
+        if (trackedAnchor >= 0) {
+          if (trackedAnchor >= idx && trackedAnchor < delEnd) trackedAnchor = -1;
+          else if (trackedAnchor >= delEnd) trackedAnchor += delta;
+        }
+        if (state_->sparseMode) {
+          if (!state_->sparseItemTypes.empty()) {
+            std::unordered_map<int32_t, uint16_t> next;
+            next.reserve(state_->sparseItemTypes.size());
+            for (const auto& kv : state_->sparseItemTypes) {
+              if (kv.first < idx) next.emplace(kv.first, kv.second);
+              else if (kv.first >= delEnd) next.emplace(kv.first + delta, kv.second);
+            }
+            state_->sparseItemTypes.swap(next);
+          }
+        } else {
+          if (static_cast<int32_t>(state_->itemTypes.size()) < simLen - delta) {
+            state_->itemTypes.resize(static_cast<size_t>(simLen - delta), 0);
+          }
+          state_->itemTypes.erase(state_->itemTypes.begin() + idx,
+                                  state_->itemTypes.begin() + delEnd);
+          state_->itemTypes.insert(state_->itemTypes.begin() + idx, static_cast<size_t>(ins), 0);
+        }
+      } else if (code == LayoutCore::kMutationOpMove) {
+        if (c <= 0 || simLen <= 0) continue;
+        const int32_t from = std::clamp(a, 0, simLen);
+        const int32_t cnt = std::clamp(c, 0, simLen - from);
+        if (cnt <= 0) continue;
+        const int32_t to = std::clamp(b, 0, simLen - cnt);
+        if (from == to) continue;
+        if (trackedAnchor >= 0) {
+          trackedAnchor = moveIdx(trackedAnchor, from, to, cnt);
+        }
+        if (state_->sparseMode) {
+          if (!state_->sparseItemTypes.empty()) {
+            std::unordered_map<int32_t, uint16_t> next;
+            next.reserve(state_->sparseItemTypes.size());
+            for (const auto& kv : state_->sparseItemTypes) {
+              next.emplace(moveIdx(kv.first, from, to, cnt), kv.second);
+            }
+            state_->sparseItemTypes.swap(next);
+          }
+        } else if (static_cast<int32_t>(state_->itemTypes.size()) >= simLen) {
+          std::vector<uint16_t> slice(state_->itemTypes.begin() + from,
+                                      state_->itemTypes.begin() + from + cnt);
+          state_->itemTypes.erase(state_->itemTypes.begin() + from,
+                                  state_->itemTypes.begin() + from + cnt);
+          state_->itemTypes.insert(state_->itemTypes.begin() + to, slice.begin(), slice.end());
+        }
+      }
+    }
+
+    const bool coreChanged = state_->core.applyMutations(opsPtr, opCount);
+    int32_t poolCount = prevCount;
+    state_->slotPool.applyMutations(opsPtr, opCount, poolCount);
+
+    // Reconcile length if caller's newLength differs slightly from simulated ops.
+    if (simLen != expectedLen) {
+      state_->core.setItemCount(expectedLen);
+      if (!state_->sparseMode) {
+        state_->itemTypes.resize(static_cast<size_t>(expectedLen), 0);
+      }
+      simLen = expectedLen;
+    }
+
+    state_->itemCount = simLen;
+    if (simLen < prevCount) std::vector<double>().swap(pendingSnapshot_);
+
+    if (trackedAnchor >= 0 && trackedAnchor < state_->itemCount) {
+      const double newAnchorOffset = state_->core.getOffset(trackedAnchor);
+      anchorDelta = newAnchorOffset - oldAnchorOffset;
+      if (state_->mvcpEnabled && state_->mvcpDataEnabled) {
+        state_->mvcpAnchorIndex = trackedAnchor;
+        state_->mvcpAnchorOffsetDp = newAnchorOffset;
+        if (!explicitAnchor && std::abs(anchorDelta) > 0.1) {
+          state_->pendingExternalMvcpShiftDp += anchorDelta;
+          state_->scrollOffset = std::max(0.0, state_->scrollOffset + anchorDelta);
+        }
+      }
+    } else if (state_->mvcpEnabled && state_->mvcpDataEnabled && trackedAnchor < 0) {
+      state_->mvcpAnchorIndex = -1;
+    }
+
+    state_->committedStart = -1;
+    state_->committedEnd = -2;
+    state_->dataRevision = dataRevision;
+    ++sequence_;
+    shouldEmit = coreChanged || simLen != prevCount;
+  }
+  if (shouldEmit) {
+    maybeEmitRange();
+  }
+  return anchorDelta;
+}
+
 void HybridNitroListEngine::dispose() {
   if (engineId_ > 0) {
     EngineRegistry::instance().unregisterState(engineId_);
@@ -759,7 +990,9 @@ void HybridNitroListEngine::dispose() {
     state_->lastStickyIndex = -1;
     state_->committedStart = -1;
     state_->committedEnd = -2;
+    state_->sparseMode = false;
     std::vector<uint16_t>().swap(state_->itemTypes);
+    std::unordered_map<int32_t, uint16_t>().swap(state_->sparseItemTypes);
     std::vector<int32_t>().swap(state_->stickyIndices);
     std::vector<double>().swap(state_->scratchSizePairs);
     std::vector<SlotDelta>().swap(state_->scratchDeltas);

@@ -46,6 +46,8 @@ namespace margelo::nitro::nitrolist {
       prototype.registerHybridMethod("setStickyConfig", &HybridNitroListEngineSpec::setStickyConfig);
       prototype.registerHybridMethod("setMvcpConfig", &HybridNitroListEngineSpec::setMvcpConfig);
       prototype.registerHybridMethod("reconcileSlots", &HybridNitroListEngineSpec::reconcileSlots);
+      prototype.registerHybridMethod("setSparseMode", &HybridNitroListEngineSpec::setSparseMode);
+      prototype.registerHybridMethod("applyMutations", &HybridNitroListEngineSpec::applyMutations);
     });
   }
 

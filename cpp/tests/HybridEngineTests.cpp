@@ -539,6 +539,108 @@ static void testSlotPoolInPlaceUpdateFlag() {
   engine.dispose();
 }
 
+static std::shared_ptr<ArrayBuffer> ints32(std::initializer_list<int32_t> values) {
+  auto buffer = std::make_shared<ArrayBuffer>(values.size() * sizeof(int32_t));
+  std::copy(values.begin(), values.end(), reinterpret_cast<int32_t*>(buffer->data()));
+  return buffer;
+}
+
+static void testSparseModeAndApplyMutations() {
+  HybridNitroListEngine engine;
+  const int64_t id = static_cast<int64_t>(engine.getEngineId());
+  auto state = EngineRegistry::instance().find(id);
+  assert(state != nullptr);
+
+  engine.setSparseMode(true);
+  engine.configure(1'000'000, 80.0, 250.0, false, 1, 0.0);
+  engine.setViewport(400.0, 600.0);
+  engine.configureSlots(8, 0.0, 0.0);
+  engine.setMvcpConfig(true, -1);
+
+  assert(engine.getTotalSize() == 80'000'000.0);
+  assert(engine.getItemOffset(500'000) == 40'000'000.0);
+  // Sparse footprint for 1M items must be tiny (< 16 KB), NOT ~19 MB!
+  assert(engine.getExternalMemorySize() < 16'384);
+
+  // Scroll to top & mount initial slots.
+  std::vector<SlotDelta> deltas;
+  auto init = state->onNativeScroll(0.0, 0.0, 0, true, deltas);
+  assert(init.slotCount >= 8);
+  int32_t slotForItem2 = -1;
+  uint32_t genForItem2 = 0;
+  for (const auto& d : deltas) {
+    if ((d.flags & SlotDelta::kFlagActive) != 0) {
+      state->markSlotCommitted(d.slotId, d.generation);
+      if (d.itemIndex == 2) {
+        slotForItem2 = d.slotId;
+        genForItem2 = d.generation;
+      }
+    }
+  }
+  assert(slotForItem2 >= 0);
+
+  // Measure item 2 as 140dp (was 80dp estimate).
+  engine.setItemSize(2, 140.0);
+  assert(engine.getItemSize(2) == 140.0);
+  // Type 0 average also drifted to 140dp unless frozen; freeze estimates before prepend check.
+  engine.setEstimatesFrozen(true);
+  engine.setItemSize(3, 120.0);
+  const double estAfter = engine.getItemSize(500'000);
+
+  // Prepend 100 items via applyMutations (opCode=1: splice(0, 0, 100)).
+  const double shiftDp = engine.applyMutations(
+      ints32({LayoutCore::kMutationOpSplice, 0, 0, 100}), 1'000'100, 10, -1);
+  assert(std::abs(shiftDp - 100.0 * estAfter) < 0.01);
+  assert(engine.getItemSize(102) == 140.0);
+  assert(engine.getItemSize(103) == 120.0);
+  // Slot bound to old item 2 was shifted in-place to item 102 with SAME generation (zero re-render!).
+  assert(state->slotPool.slots()[slotForItem2].itemIndex == 102);
+  assert(state->slotPool.slots()[slotForItem2].generation == genForItem2);
+
+  // Move [102..104) to index 100 (opCode=2: move(102, 100, 2)).
+  engine.applyMutations(ints32({LayoutCore::kMutationOpMove, 102, 100, 2}), 1'000'100, 11, -1);
+  assert(engine.getItemSize(100) == 140.0);
+  assert(engine.getItemSize(101) == 120.0);
+  assert(state->slotPool.slots()[slotForItem2].itemIndex == 100);
+
+  // Update with layout='preserve' (c=0): keeps measured size 140dp, marks slot invalidated for content update.
+  engine.applyMutations(ints32({LayoutCore::kMutationOpUpdate, 100, 1, 0}), 1'000'100, 12, -1);
+  assert(engine.getItemSize(100) == 140.0);
+  assert(state->slotPool.slots()[slotForItem2].invalidated);
+  assert(state->slotPool.slots()[slotForItem2].preserveSizeOnUpdate);
+
+  // Update with layout='invalidate' (c=1): resets measured size back to estimate.
+  engine.applyMutations(ints32({LayoutCore::kMutationOpUpdate, 100, 1, 1}), 1'000'100, 13, -1);
+  assert(std::abs(engine.getItemSize(100) - estAfter) < 0.01);
+
+  // Reset via applyMutations (opCode=4: reset(50)).
+  engine.applyMutations(ints32({LayoutCore::kMutationOpReset, 50, 0, 0}), 50, 14, -1);
+  assert(engine.getTotalSize() == 50.0 * 80.0);
+
+  // 3-column 1M regular grid in sparse mode.
+  engine.configure(1'000'000, 100.0, 250.0, false, 3, 0.0);
+  assert(engine.getExternalMemorySize() < 16'384);
+  assert(engine.getItemOffset(3) == 100.0);
+  assert(engine.getItemOffset(4) == 100.0);
+  assert(engine.getItemOffset(6) == 200.0);
+  engine.applyMutations(ints32({LayoutCore::kMutationOpSplice, 0, 0, 300}), 1'000'300, 15, -1);
+  assert(engine.getItemOffset(300) == 10'000.0);
+
+  // Variable span fallback cleanly exits sparse mode without losing measured heights.
+  engine.configure(10, 50.0, 200.0, false, 2, 0.0);
+  engine.setItemSize(0, 90.0);
+  auto spansBuf = std::make_shared<ArrayBuffer>(10 * sizeof(uint16_t));
+  auto* sp = reinterpret_cast<uint16_t*>(spansBuf->data());
+  std::fill(sp, sp + 10, static_cast<uint16_t>(1));
+  sp[0] = 2; // full-width header
+  engine.setItemSpans(spansBuf);
+  assert(!state->sparseMode);
+  assert(engine.getItemSize(0) == 90.0);
+  assert(engine.getItemOffset(1) == 90.0);
+
+  engine.dispose();
+}
+
 int main() {
   HybridNitroListEngine engine;
   auto empty = std::make_shared<ArrayBuffer>(0);
@@ -616,6 +718,7 @@ int main() {
   testSlotPoolAndEngineRegistryNativeFlow();
   testLevel3GridReadTemplateSlotsAndNativeSync();
   testSlotPoolInPlaceUpdateFlag();
+  testSparseModeAndApplyMutations();
 
   // Verify configureSlots / updateHostGeometry subtract alignPad shrinkage from pending MVCP shift
   {

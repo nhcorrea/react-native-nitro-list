@@ -20,6 +20,7 @@ void SlotPool::reset() {
     slot.measuredSize = -1.0;
     slot.invalidated = true;
     slot.inPlaceUpdate = false;
+    slot.preserveSizeOnUpdate = false;
     slot.generation = nextGen_++;
   }
   hasMorePending_ = false;
@@ -41,7 +42,105 @@ void SlotPool::invalidateRange(int32_t start, int32_t end) {
     const int32_t idx = slot.active ? slot.itemIndex : slot.lastItemIndex;
     if (idx >= start && idx < end) {
       slot.invalidated = true;
+      slot.preserveSizeOnUpdate = false;
       slot.measuredSize = -1.0;
+    }
+  }
+}
+
+void SlotPool::applyMutations(const int32_t* ops, int32_t opCount, int32_t& ioItemCount) {
+  if (ops == nullptr || opCount <= 0) return;
+  auto moveIndex = [](int32_t idx, int32_t from, int32_t to, int32_t count) -> int32_t {
+    if (count <= 0 || from == to || idx < 0) return idx;
+    if (idx >= from && idx < from + count) return to + (idx - from);
+    const int32_t afterRemoval = idx >= from + count ? idx - count : idx;
+    return afterRemoval >= to ? afterRemoval + count : afterRemoval;
+  };
+
+  for (int32_t k = 0; k < opCount; ++k) {
+    const int32_t code = ops[k * 4 + 0];
+    const int32_t a = ops[k * 4 + 1];
+    const int32_t b = ops[k * 4 + 2];
+    const int32_t c = ops[k * 4 + 3];
+    if (code == kMutationOpReset) {
+      ioItemCount = std::max(0, a);
+      reset();
+    } else if (code == kMutationOpSplice) {
+      const int32_t idx = std::clamp(a, 0, ioItemCount);
+      const int32_t del = std::clamp(b, 0, ioItemCount - idx);
+      const int32_t ins = std::max(0, c);
+      if (del == 0 && ins == 0) continue;
+      const int32_t delta = ins - del;
+      const int32_t delEnd = idx + del;
+      ioItemCount += delta;
+      if (slots_.empty()) continue;
+      activeByIndex_.clear();
+      for (int32_t s = 0; s < static_cast<int32_t>(slots_.size()); ++s) {
+        auto& slot = slots_[s];
+        if (slot.active) {
+          if (slot.itemIndex >= idx && slot.itemIndex < delEnd) {
+            slot.itemIndex = -1;
+            slot.lastItemIndex = -1;
+            slot.active = false;
+            slot.parked = false;
+            slot.invalidated = true;
+            slot.inPlaceUpdate = false;
+            slot.preserveSizeOnUpdate = false;
+            slot.measuredSize = -1.0;
+          } else {
+            if (slot.itemIndex >= delEnd) {
+              slot.itemIndex += delta;
+              slot.lastItemIndex = slot.itemIndex;
+            }
+            activeByIndex_[slot.itemIndex] = s;
+          }
+        } else if (slot.parked) {
+          if (slot.lastItemIndex >= idx && slot.lastItemIndex < delEnd) {
+            slot.lastItemIndex = -1;
+            slot.parked = false;
+            slot.invalidated = true;
+            slot.preserveSizeOnUpdate = false;
+            slot.measuredSize = -1.0;
+          } else if (slot.lastItemIndex >= delEnd) {
+            slot.lastItemIndex += delta;
+          }
+        }
+      }
+    } else if (code == kMutationOpMove) {
+      if (c <= 0 || ioItemCount <= 0) continue;
+      const int32_t from = std::clamp(a, 0, ioItemCount);
+      const int32_t cnt = std::clamp(c, 0, ioItemCount - from);
+      if (cnt <= 0) continue;
+      const int32_t to = std::clamp(b, 0, ioItemCount - cnt);
+      if (from == to || slots_.empty()) continue;
+      activeByIndex_.clear();
+      for (int32_t s = 0; s < static_cast<int32_t>(slots_.size()); ++s) {
+        auto& slot = slots_[s];
+        if (slot.active && slot.itemIndex >= 0) {
+          slot.itemIndex = moveIndex(slot.itemIndex, from, to, cnt);
+          slot.lastItemIndex = slot.itemIndex;
+          activeByIndex_[slot.itemIndex] = s;
+        } else if (slot.parked && slot.lastItemIndex >= 0) {
+          slot.lastItemIndex = moveIndex(slot.lastItemIndex, from, to, cnt);
+        }
+      }
+    } else if (code == kMutationOpUpdate) {
+      if (b <= 0 || ioItemCount <= 0) continue;
+      const int32_t start = std::clamp(a, 0, ioItemCount);
+      const int32_t end = std::clamp(a + b, start, ioItemCount);
+      const bool invalidateLayout = (c != 0);
+      for (auto& slot : slots_) {
+        const int32_t cur = slot.active ? slot.itemIndex : slot.lastItemIndex;
+        if (cur >= start && cur < end) {
+          slot.invalidated = true;
+          if (invalidateLayout) {
+            slot.preserveSizeOnUpdate = false;
+            slot.measuredSize = -1.0;
+          } else {
+            slot.preserveSizeOnUpdate = true;
+          }
+        }
+      }
     }
   }
 }
@@ -260,7 +359,10 @@ int32_t SlotPool::reconcile(int32_t itemCount,
         slot.invalidated = false;
         slot.inPlaceUpdate = true;
         slot.generation = nextGen_++;
-        slot.measuredSize = -1.0;
+        if (!slot.preserveSizeOnUpdate) {
+          slot.measuredSize = -1.0;
+        }
+        slot.preserveSizeOnUpdate = false;
         slot.itemType = typeOf ? typeOf(idx) : 0;
         outDeltas.push_back(SlotDelta{
             slotId,
@@ -321,6 +423,7 @@ int32_t SlotPool::reconcile(int32_t itemCount,
       slot.parked = false;
       slot.invalidated = false;
       slot.inPlaceUpdate = false;
+      slot.preserveSizeOnUpdate = false;
       slot.itemIndex = idx;
       slot.lastItemIndex = idx;
       slot.itemType = wantType;

@@ -64,6 +64,10 @@ public:
   double reconcileSlots(const std::shared_ptr<ArrayBuffer>& extraIndices, double budgetSlots,
                         const std::shared_ptr<ArrayBuffer>& outDeltas) override;
 
+  void setSparseMode(bool enabled) override;
+  double applyMutations(const std::shared_ptr<ArrayBuffer>& ops, double newLength,
+                        double dataRevision, double anchorIndex) override;
+
   size_t getExternalMemorySize() noexcept override;
   void dispose() override;
 

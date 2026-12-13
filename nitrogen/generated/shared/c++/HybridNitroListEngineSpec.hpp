@@ -81,6 +81,8 @@ namespace margelo::nitro::nitrolist {
       virtual void setStickyConfig(const std::shared_ptr<ArrayBuffer>& indices, double stickyOffset, double stickySize) = 0;
       virtual void setMvcpConfig(bool enabled, double anchorIndex) = 0;
       virtual double reconcileSlots(const std::shared_ptr<ArrayBuffer>& extraIndices, double budgetSlots, const std::shared_ptr<ArrayBuffer>& outDeltas) = 0;
+      virtual void setSparseMode(bool enabled) = 0;
+      virtual double applyMutations(const std::shared_ptr<ArrayBuffer>& ops, double newLength, double dataRevision, double anchorIndex) = 0;
 
     protected:
       // Hybrid Setup

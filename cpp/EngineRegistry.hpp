@@ -65,7 +65,9 @@ struct EngineCoreState {
   int32_t committedEnd = -2;
 
   // Type array mirror for fast O(1) type lookup inside SlotPool without extra LayoutCore locking.
+  bool sparseMode = false;
   std::vector<uint16_t> itemTypes;
+  std::unordered_map<int32_t, uint16_t> sparseItemTypes;
 
   // Sticky header configuration (sorted indices)
   std::vector<int32_t> stickyIndices;
@@ -91,6 +93,10 @@ struct EngineCoreState {
   double mainViewportLocked() const { return horizontal ? viewportWidth : viewportHeight; }
 
   uint16_t itemTypeAtLocked(int32_t index) const {
+    if (sparseMode) {
+      const auto it = sparseItemTypes.find(index);
+      return it != sparseItemTypes.end() ? it->second : 0;
+    }
     if (index < 0 || index >= static_cast<int32_t>(itemTypes.size())) return 0;
     return itemTypes[static_cast<size_t>(index)];
   }
@@ -519,8 +525,13 @@ struct EngineCoreState {
   }
 
   size_t getExtraMemoryFootprintLocked() const {
+    const size_t sparseTypeBuckets =
+        sparseItemTypes.bucket_count() > 1 ? sparseItemTypes.bucket_count() : 0;
     return slotPool.getMemoryFootprint() +
            itemTypes.capacity() * sizeof(uint16_t) +
+           sparseItemTypes.size() *
+               (sizeof(std::pair<const int32_t, uint16_t>) + 2 * sizeof(void*)) +
+           sparseTypeBuckets * sizeof(void*) +
            stickyIndices.capacity() * sizeof(int32_t) +
            scratchSizePairs.capacity() * sizeof(double) +
            scratchDeltas.capacity() * sizeof(SlotDelta);

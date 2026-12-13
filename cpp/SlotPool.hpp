@@ -20,6 +20,7 @@ struct SlotRecord {
   bool measures = true;
   bool invalidated = false;
   bool inPlaceUpdate = false;
+  bool preserveSizeOnUpdate = false;
 };
 
 struct SlotDelta {
@@ -39,8 +40,14 @@ public:
   void reset();
   void clearAll();
 
+  static constexpr int32_t kMutationOpSplice = 1;
+  static constexpr int32_t kMutationOpMove = 2;
+  static constexpr int32_t kMutationOpUpdate = 3;
+  static constexpr int32_t kMutationOpReset = 4;
+
   void invalidateRange(int32_t start, int32_t end);
   void remapIndices(const double* pairs, int32_t pairCount, int32_t newItemCount);
+  void applyMutations(const int32_t* ops, int32_t opCount, int32_t& ioItemCount);
 
   void setSlotViewTag(int32_t slotId, int32_t viewTag, bool measures);
   void unregisterSlotView(int32_t slotId);

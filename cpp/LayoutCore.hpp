@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SparseLayoutCore.hpp"
+
 #include <cstdint>
 #include <mutex>
 #include <unordered_map>
@@ -9,6 +11,11 @@ namespace margelo::nitro::nitrolist {
 
 class LayoutCore {
 public:
+  static constexpr int32_t kMutationOpSplice = 1;
+  static constexpr int32_t kMutationOpMove = 2;
+  static constexpr int32_t kMutationOpUpdate = 3;
+  static constexpr int32_t kMutationOpReset = 4;
+
   struct EngagedRange {
     int32_t start;
     int32_t end;
@@ -23,6 +30,11 @@ public:
   };
 
   bool setItemCount(int32_t count);
+
+  void setSparseMode(bool enabled);
+  bool isSparseMode();
+  // Applies packed 4-int mutation ops: [opCode, arg1, arg2, arg3]. Returns true if layout changed.
+  bool applyMutations(const int32_t* ops, int32_t opCount);
 
   bool setEstimate(double value);
 
@@ -139,11 +151,28 @@ private:
 
   float estimateForTypeLocked(uint16_t type) const;
 
+  void enterSparseModeLocked();
+  void exitSparseModeLocked();
+  uint16_t itemTypeAtLocked(int32_t index) const;
+  bool setItemSizeSparseLocked(int32_t index, float rounded);
+  bool applyTypeMeansSparseLocked();
+  void refreshSparseEstimatesLocked();
+  void rebuildSparseTypeObservationsLocked();
+  void transformSparseMapsForSpliceLocked(int32_t index, int32_t del, int32_t ins);
+  void transformSparseMapsForMoveLocked(int32_t from, int32_t to, int32_t count);
+  bool applyMutationsDenseLocked(const int32_t* ops, int32_t opCount);
+
   static float roundToOctave(double value);
 
   std::mutex mutex_;
 
   int32_t spanAtLocked(int32_t index) const;
+
+  bool sparseMode_ = false;
+  SparseRowLayout sparseLayout_;
+  std::unordered_map<int32_t, uint16_t> sparseTypes_;
+  // Tracks kMeasuredResized (2) and kMeasuredUnstable (3) only; single measurements live in sparseLayout_.
+  std::unordered_map<int32_t, uint8_t> sparseMeasuredState_;
 
   std::vector<float> sizes_;
   std::vector<double> offsets_;

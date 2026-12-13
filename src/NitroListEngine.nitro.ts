@@ -45,4 +45,13 @@ export interface NitroListEngine extends HybridObject<{ios: 'c++'; android: 'c++
   setStickyConfig(indices: ArrayBuffer, stickyOffset: number, stickySize: number): void;
   setMvcpConfig(enabled: boolean, anchorIndex: number): void;
   reconcileSlots(extraIndices: ArrayBuffer, budgetSlots: number, outDeltas: ArrayBuffer): number;
+
+  // Sparse piece-tree layout mode & O(log B) incremental mutation engine
+  setSparseMode(enabled: boolean): void;
+  applyMutations(
+    ops: ArrayBuffer,
+    newLength: number,
+    dataRevision: number,
+    anchorIndex: number,
+  ): number;
 }
