@@ -1,4 +1,5 @@
 import type {DataAnalysis} from './dataAnalysis';
+import {detectFastArraySplice, SPARSE_LAYOUT_MIN_ITEMS} from './dataSource';
 import {
   buildKeyRemapPairs,
   REMAP_MIN_MAPPED_FRACTION,
@@ -25,6 +26,13 @@ export interface DataChangeCtx<T> {
   items: ReadonlyArray<T>;
   dataVersion: unknown;
   dataKey?: string | number;
+  isDataSource?: boolean;
+  applyFastSplice?: (op: {
+    type: 'splice';
+    index: number;
+    deleteCount: number;
+    insertCount: number;
+  }) => boolean;
   keyExtractor?: (item: T, index: number) => string;
   itemsAreEqual?: (previous: T, next: T, index: number) => boolean;
   previousItemsRef: Ref<ReadonlyArray<T>>;
@@ -120,7 +128,29 @@ export function createDataChangeHandler<T>(ctx: DataChangeCtx<T>): () => void {
         const alignPadBefore = ctx.alignPadRef?.current ?? 0;
         let remapPairs: KeyRemapPairs | null = null;
         let resolvedAnchorIndex: number | null = null;
-        if (!versionChanged && ctx.keyExtractor != null && ctx.items.length > 0) {
+        let appliedFastSplice = false;
+        if (
+          !versionChanged &&
+          !ctx.isDataSource &&
+          ctx.applyFastSplice != null &&
+          Math.max(prevItems.length, ctx.items.length) >= SPARSE_LAYOUT_MIN_ITEMS
+        ) {
+          const fast = detectFastArraySplice(prevItems, ctx.items);
+          if (fast != null && (fast.index === 0 || fast.index === prevItems.length || fast.index === ctx.items.length)) {
+            if (mvcpAnchorBefore != null && anchorRequest != null) {
+              const delEnd = fast.index + fast.deleteCount;
+              if (mvcpAnchorBefore.index >= fast.index && mvcpAnchorBefore.index < delEnd) {
+                resolvedAnchorIndex = -1;
+              } else if (mvcpAnchorBefore.index >= delEnd) {
+                resolvedAnchorIndex = mvcpAnchorBefore.index + (fast.insertCount - fast.deleteCount);
+              } else {
+                resolvedAnchorIndex = mvcpAnchorBefore.index;
+              }
+            }
+            appliedFastSplice = ctx.applyFastSplice(fast);
+          }
+        }
+        if (!appliedFastSplice && !versionChanged && !ctx.isDataSource && ctx.keyExtractor != null && ctx.items.length > 0) {
           const remap = buildKeyRemapPairs(
             prevItems,
             ctx.items,
@@ -140,7 +170,9 @@ export function createDataChangeHandler<T>(ctx: DataChangeCtx<T>): () => void {
         const prevDeferred = ctx.deferEdgeCheckRef?.current ?? false;
         if (ctx.deferEdgeCheckRef != null) ctx.deferEdgeCheckRef.current = true;
         try {
-          ctx.commitData(remapPairs, remapPairs == null, ctx.analysis.firstChanged);
+          if (!appliedFastSplice) {
+            ctx.commitData(remapPairs, remapPairs == null, ctx.analysis.firstChanged);
+          }
           committed = true;
           ctx.updateAlignPadRef?.current();
           const deltaAlignPad = (ctx.alignPadRef?.current ?? 0) - alignPadBefore;

@@ -312,6 +312,23 @@ export class LayoutCoreMirror {
         }
       }
       if (changed) {
+        if (this.typeAverages) {
+          for (const st of this.typeStats) {
+            st.seeded = st.mean > 0;
+            st.num = 0;
+          }
+          for (const [idx, sz] of this.sparseMeasured) {
+            if (sz <= 0) continue;
+            const type = this.sparseTypes.get(idx) ?? 0;
+            while (this.typeStats.length <= type) {
+              this.typeStats.push({mean: 0, appliedMean: 0, num: 0, seeded: false});
+            }
+            const st = this.typeStats[type];
+            st.num++;
+            st.mean += (sz - st.mean) / st.num;
+          }
+          this.applyTypeMeansSparse();
+        }
         this.sparseDirty = true;
         this.ensureSparseClean();
         this.layoutVersion++;
@@ -485,11 +502,66 @@ export class LayoutCoreMirror {
     this.clearRegime();
   }
 
+  private recordSparseMeasurement(index: number, rounded: number): void {
+    const prev = this.sparseMeasured.get(index);
+    const wasMeasured = prev !== undefined;
+    const prevSize = wasMeasured ? prev : this.estimateForType(this.sparseTypes.get(index) ?? 0);
+    if (this.typeAverages) {
+      const type = this.sparseTypes.get(index) ?? 0;
+      if (type < MAX_TYPE_STATS) {
+        while (this.typeStats.length <= type) {
+          this.typeStats.push({mean: 0, appliedMean: 0, num: 0, seeded: false});
+        }
+        const stats = this.typeStats[type];
+        if (wasMeasured && prevSize > 0) {
+          if (rounded <= 0) {
+            if (stats.num > 1) {
+              stats.mean = Math.max(0, (stats.mean * stats.num - prevSize) / (stats.num - 1));
+              stats.num--;
+            } else {
+              stats.num = 0;
+              stats.seeded = stats.mean > 0;
+            }
+          } else if (stats.num > 0) {
+            stats.mean = Math.max(0, stats.mean + (rounded - prevSize) / stats.num);
+          } else {
+            stats.num = 1;
+            stats.mean = rounded;
+          }
+        } else if (rounded > 0) {
+          stats.num++;
+          stats.mean += (rounded - stats.mean) / stats.num;
+        }
+      }
+    }
+    this.sparseMeasured.set(index, rounded);
+  }
+
+  private applyTypeMeansSparse(): boolean {
+    if (!this.typeAverages || this.typeStats.length === 0 || this.estimatesFrozen) return false;
+    let anyUpdated = false;
+    for (let type = 0; type < this.typeStats.length; type++) {
+      const stats = this.typeStats[type];
+      if (stats.num > 0 && Math.abs(stats.mean - stats.appliedMean) > typeMeanSweepBar(stats.appliedMean)) {
+        const oldEst = this.estimateForType(type);
+        stats.appliedMean = stats.mean;
+        const newEst = this.estimateForType(type);
+        if (newEst !== oldEst) anyUpdated = true;
+      }
+    }
+    if (anyUpdated) {
+      this.sparseDirty = true;
+      this.ensureSparseClean();
+      this.layoutVersion++;
+    }
+    return anyUpdated;
+  }
+
   setEstimatesFrozen(frozen: boolean): boolean {
     if (this.estimatesFrozen === frozen) return false;
     this.estimatesFrozen = frozen;
     if (frozen) return false;
-    return this.applyTypeMeans();
+    return this.sparseMode ? this.applyTypeMeansSparse() : this.applyTypeMeans();
   }
 
   resetScrollVelocity(): void {
@@ -539,10 +611,11 @@ export class LayoutCoreMirror {
     if (this.sparseMode) {
       const prev = this.sparseMeasured.get(index);
       if (prev !== undefined && Math.abs(prev - rounded) <= this.measurementEpsilon) return false;
-      this.sparseMeasured.set(index, rounded);
+      this.recordSparseMeasurement(index, rounded);
       this.sparseDirty = true;
       this.ensureSparseClean();
       this.layoutVersion++;
+      this.applyTypeMeansSparse();
       return true;
     }
     if (this.measured[index] !== 0 && Math.abs(this.sizes[index] - rounded) <= this.measurementEpsilon) {
@@ -566,13 +639,14 @@ export class LayoutCoreMirror {
         const rounded = Math.max(0, roundToOctave(pairs[i * 2 + 1] * scale));
         const prev = this.sparseMeasured.get(idx);
         if (prev !== undefined && Math.abs(prev - rounded) <= this.measurementEpsilon) continue;
-        this.sparseMeasured.set(idx, rounded);
+        this.recordSparseMeasurement(idx, rounded);
         changed = true;
       }
       if (changed) {
         this.sparseDirty = true;
         this.ensureSparseClean();
         this.layoutVersion++;
+        this.applyTypeMeansSparse();
       }
       return changed;
     }

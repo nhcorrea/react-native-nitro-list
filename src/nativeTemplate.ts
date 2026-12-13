@@ -437,7 +437,16 @@ export function packNativeTemplateChunk<T>(
 
   for (let i = 0; i < count; i++) {
     const idx = start + i;
-    const item = items[idx]!;
+    const item = items[idx];
+    if (item === undefined) {
+      tmplIds[i] = defTmpl;
+      for (let f = 0; f < F; f++) numVals[i * F + f] = Number.NaN;
+      for (let s = 0; s < S; s++) {
+        strOffs[i * S + s] = 0;
+        strLens[i * S + s] = -1;
+      }
+      continue;
+    }
     tmplIds[i] =
       getTemplateKey != null ? (tmplMap.get(getTemplateKey(item, idx)) ?? defTmpl) : defTmpl;
     const fields = extractFields(item, idx);

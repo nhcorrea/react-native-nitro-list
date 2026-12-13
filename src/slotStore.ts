@@ -1,3 +1,5 @@
+import {transformMoveIndex, type DataSourceOperation} from './dataSource';
+
 export const SLOT_DELTA_FLAG_ACTIVE = 1 << 0;
 export const SLOT_DELTA_FLAG_CREATED = 1 << 1;
 export const SLOT_DELTA_FLAG_ITEM_CHANGED = 1 << 2;
@@ -251,6 +253,125 @@ export class SlotStore {
         for (const listener of Array.from(set)) listener();
       }
     }
+  }
+
+  /**
+   * Transforms active slot indices directly from incremental `DataSourceOperation`s in O(activeSlots)
+   * without allocating or scanning an O(N) remap buffer.
+   */
+  applyMutations(
+    operations: readonly DataSourceOperation[],
+    newItemCount: number,
+    readItemOffset?: (index: number) => number,
+  ): number {
+    if (this.slotCount === 0 || operations.length === 0) return 0;
+    const touched = new Set<number>();
+    const invalidated = new Set<number>();
+
+    for (let opIdx = 0; opIdx < operations.length; opIdx++) {
+      const op = operations[opIdx];
+      if (op.type === 'reset') {
+        for (let slotId = 0; slotId < this.slotCount; slotId++) {
+          const prev = this.slots[slotId];
+          if (prev.active || prev.itemIndex >= 0) {
+            this.slots[slotId] = {
+              itemIndex: -1,
+              generation: prev.generation,
+              active: false,
+              revision: prev.revision + 1,
+              offset: Number.NaN,
+            };
+            touched.add(slotId);
+          }
+        }
+        continue;
+      }
+      if (op.type === 'splice') {
+        const delta = op.insertCount - op.deleteCount;
+        const delEnd = op.index + op.deleteCount;
+        for (let slotId = 0; slotId < this.slotCount; slotId++) {
+          const prev = this.slots[slotId];
+          if (!prev.active || prev.itemIndex < 0) continue;
+          if (prev.itemIndex >= op.index && prev.itemIndex < delEnd) {
+            this.slots[slotId] = {
+              itemIndex: -1,
+              generation: prev.generation,
+              active: false,
+              revision: prev.revision + 1,
+              offset: Number.NaN,
+            };
+          } else if (prev.itemIndex >= delEnd && delta !== 0) {
+            const nextIdx = prev.itemIndex + delta;
+            this.slots[slotId] = {
+              itemIndex: nextIdx >= 0 && nextIdx < newItemCount ? nextIdx : -1,
+              generation: prev.generation,
+              active: nextIdx >= 0 && nextIdx < newItemCount,
+              revision: prev.revision + 1,
+              offset: prev.offset,
+            };
+            if (nextIdx >= 0 && nextIdx < newItemCount) touched.add(slotId);
+          }
+        }
+      } else if (op.type === 'move') {
+        if (op.count <= 0 || op.from === op.to) continue;
+        for (let slotId = 0; slotId < this.slotCount; slotId++) {
+          const prev = this.slots[slotId];
+          if (!prev.active || prev.itemIndex < 0) continue;
+          const nextIdx = transformMoveIndex(prev.itemIndex, op.from, op.to, op.count);
+          if (nextIdx !== prev.itemIndex) {
+            this.slots[slotId] = {
+              itemIndex: nextIdx,
+              generation: prev.generation,
+              active: true,
+              revision: prev.revision + 1,
+              offset: prev.offset,
+            };
+            touched.add(slotId);
+          }
+        }
+      } else if (op.type === 'update') {
+        if (op.count <= 0) continue;
+        const start = op.index;
+        const end = op.index + op.count;
+        for (let slotId = 0; slotId < this.slotCount; slotId++) {
+          const prev = this.slots[slotId];
+          if (!prev.active || prev.itemIndex < start || prev.itemIndex >= end) continue;
+          invalidated.add(slotId);
+          touched.add(slotId);
+        }
+      }
+    }
+
+    const toNotify: number[] = [];
+    for (let slotId = 0; slotId < this.slotCount; slotId++) {
+      const cur = this.slots[slotId];
+      if (!cur.active || cur.itemIndex < 0 || cur.itemIndex >= newItemCount) continue;
+      const rawOffset = readItemOffset != null ? readItemOffset(cur.itemIndex) : cur.offset;
+      const nextOffset = Number.isFinite(rawOffset) ? rawOffset : cur.offset;
+      const offsetChanged =
+        Number.isFinite(nextOffset) &&
+        (!Number.isFinite(cur.offset) || Math.abs(nextOffset - cur.offset) > 0.5);
+      if (offsetChanged || invalidated.has(slotId) || touched.has(slotId)) {
+        this.slots[slotId] = {
+          itemIndex: cur.itemIndex,
+          generation: cur.generation,
+          active: true,
+          revision: cur.revision + 1,
+          offset: nextOffset,
+        };
+        toNotify.push(slotId);
+      }
+    }
+
+    let notified = 0;
+    for (let i = 0; i < toNotify.length; i++) {
+      const set = this.slotListeners.get(toNotify[i]);
+      if (set != null && set.size > 0) {
+        notified++;
+        for (const listener of Array.from(set)) listener();
+      }
+    }
+    return notified;
   }
 
   /**

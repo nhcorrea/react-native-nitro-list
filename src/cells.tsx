@@ -724,9 +724,13 @@ function buildCellElement(
   const hidden = i === build.hiddenIndex;
   const isLastItem = i === build.lastIndex;
   const columnLeft =
-    build.columnLayout != null ? `${(build.columnLayout.colOf[i] / build.resolvedColumns) * 100}%` : undefined;
+    build.resolvedColumns > 1
+      ? `${((build.columnLayout != null ? build.columnLayout.colOf[i] : i % build.resolvedColumns) / build.resolvedColumns) * 100}%`
+      : undefined;
   const columnWidth =
-    build.columnLayout != null ? `${(build.columnLayout.spans[i] / build.resolvedColumns) * 100}%` : undefined;
+    build.resolvedColumns > 1
+      ? `${((build.columnLayout != null ? build.columnLayout.spans[i] : 1) / build.resolvedColumns) * 100}%`
+      : undefined;
   const occupant = build.recycleItems ? reactKey : undefined;
   const previous = build.previous?.get(key);
   if (previous != null) {
@@ -1098,8 +1102,8 @@ export const NitroListCells = React.memo(function NitroListCells({
         metadata.geometry !== measurementGeometry
       ) {
         const itemKey = keyExtractor ? keyExtractor(item, i) : String(i);
-        const itemType = getItemType?.(item, i);
-        const explicitFixedSize = getFixedItemSize?.(item, i, itemType);
+        const itemType = item !== undefined ? getItemType?.(item, i) : undefined;
+        const explicitFixedSize = item !== undefined ? getFixedItemSize?.(item, i, itemType) : undefined;
         const typeKey = `${typeof itemType}:${itemType}`;
         metadata = {
           item,
@@ -1170,7 +1174,7 @@ export const NitroListCells = React.memo(function NitroListCells({
     : Platform.OS === 'android' && NitroListDevFlags.experimentalTranslatedCellOrigin
       ? [styles.cellOrigin, {top: 0, transform: [{translateY: origin}]}]
       : [styles.cellOrigin, {top: origin}];
-  const shifted = NitroListDevFlags.experimentalSlot01 && !flow && !horizontal && columnLayout == null &&
+  const shifted = NitroListDevFlags.experimentalSlot01 && !flow && !horizontal && columnLayout == null && resolvedColumns === 1 &&
     resolvedColumns === 1 && !(Platform.OS === 'android' && NitroListDevFlags.experimentalTranslatedCellOrigin);
   const build: CellBuildContext = {
     shared,

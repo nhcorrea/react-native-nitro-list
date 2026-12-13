@@ -13,8 +13,11 @@ export type {
   NativeTemplateTextNode,
 } from './nativeTemplate';
 export type {
+  DataSourceMutationBatch,
+  DataSourceOperation,
   NitroListAlwaysRenderConfig,
   NitroListAnchoredEndSpaceConfig,
+  NitroListDataSource,
   NitroListHandle,
   NitroListImagePrefetchConfig,
   NitroListItemLayout,

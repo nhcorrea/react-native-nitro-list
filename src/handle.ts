@@ -114,10 +114,13 @@ export function createNitroListHandle<T>(ctx: HandleCtx<T>): NitroListHandle {
         return {x: offset, y: 0, width: size, height: crossSize};
       }
       const columns = ctx.columnLayout;
+      const col =
+        columns != null ? columns.colOf[index] : ctx.resolvedColumns > 1 ? index % ctx.resolvedColumns : 0;
+      const span = columns != null ? columns.spans[index] : 1;
       return {
-        x: columns == null ? 0 : crossSize * columns.colOf[index] / ctx.resolvedColumns,
+        x: ctx.resolvedColumns <= 1 ? 0 : (crossSize * col) / ctx.resolvedColumns,
         y: offset,
-        width: columns == null ? crossSize : crossSize * columns.spans[index] / ctx.resolvedColumns,
+        width: ctx.resolvedColumns <= 1 ? crossSize : (crossSize * span) / ctx.resolvedColumns,
         height: size,
       };
     },

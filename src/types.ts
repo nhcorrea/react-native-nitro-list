@@ -11,6 +11,13 @@ import type {SharedValue} from 'react-native-reanimated';
 import type {ScrollHandlerProcessed} from 'react-native-reanimated';
 import type {ReanimatedScrollEvent as ScrollEvent} from 'react-native-reanimated/lib/typescript/hook/commonTypes';
 import type {NativeTemplateConfig} from './nativeTemplate';
+import type {
+  DataSourceMutationBatch,
+  DataSourceOperation,
+  NitroListDataSource,
+} from './dataSource';
+
+export type {DataSourceMutationBatch, DataSourceOperation, NitroListDataSource};
 
 
 export interface NitroListRangeChangeEvent {
@@ -163,7 +170,16 @@ export interface NitroListImagePrefetchConfig {
 }
 
 export interface NitroListProps<T> {
-  data: ReadonlyArray<T> | null | undefined;
+  /**
+   * Array of items to render. Mutually exclusive with `dataSource`.
+   */
+  data?: ReadonlyArray<T> | null | undefined;
+  /**
+   * Incremental sparse data source for 100k–1M+ item lists with O(log B) `splice`/`move`/`update`
+   * mutations and lazy item loading (`getItem(index)` may return `undefined`). Mutually exclusive
+   * with `data`.
+   */
+  dataSource?: NitroListDataSource<T> | null | undefined;
   renderItem: NitroListRenderItem<T>;
   estimatedItemSize: number;
   keyExtractor?: (item: T, index: number) => string;

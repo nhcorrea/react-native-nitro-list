@@ -1,4 +1,13 @@
 import {analyzeData} from './dataAnalysis';
+import {
+  createDataSourceArrayView,
+  packMutationOps,
+  SPARSE_LAYOUT_MIN_ITEMS,
+  transformIndexThroughOps,
+  validateDataSourceBatch,
+  type DataSourceMutationBatch,
+  type NitroListDataSource,
+} from './dataSource';
 import {hasCoherentInitialSample} from './firstViewport';
 import {InitialOverscanAdmission} from './initialOverscan';
 import {ResourcePreparationQueue} from './resourcePreparation';
@@ -178,8 +187,11 @@ import {
 } from './devWarnings';
 
 export type {
+  DataSourceMutationBatch,
+  DataSourceOperation,
   NitroListAlwaysRenderConfig,
   NitroListAnchoredEndSpaceConfig,
+  NitroListDataSource,
   NitroListHandle,
   NitroListImagePrefetchConfig,
   NitroListItemLayout,
@@ -437,9 +449,10 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   if (NITRO_LIST_PERF_COMPILED) NitroListPerfMonitor.recordOrchestratorRender();
   const {
     data,
+    dataSource,
     renderItem,
     estimatedItemSize,
-    keyExtractor,
+    keyExtractor: propKeyExtractor,
     getItemType,
     getFixedItemSize,
     autoFixedItemSizes,
@@ -526,8 +539,72 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       ? loadUiThread().defaultAnimatedRenderScrollComponent
       : defaultRenderScrollComponent);
 
-  const items = (data ?? EMPTY) as ReadonlyArray<T>;
+  const [dataSourceState, setDataSourceState] = useState<{
+    source: NitroListDataSource<T> | null;
+    revision: number;
+    length: number;
+    view: ReadonlyArray<T>;
+  }>(() => {
+    if (dataSource != null) {
+      const len = Math.max(0, Math.trunc(dataSource.getLength()));
+      const rev = dataSource.getRevision();
+      return {
+        source: dataSource,
+        revision: rev,
+        length: len,
+        view: createDataSourceArrayView(dataSource, len, rev),
+      };
+    }
+    return {source: null, revision: -1, length: 0, view: EMPTY as ReadonlyArray<T>};
+  });
+  if (IS_DEV && data != null && dataSource != null) {
+    warnDevOnce(
+      'data-and-dataSource-both',
+      'Both `data` and `dataSource` were passed to NitroList. Pass only one; `dataSource` takes precedence.',
+    );
+  }
+  const dataSourceLiveRef = useRef<{
+    source: NitroListDataSource<T> | null;
+    revision: number;
+    length: number;
+    view: ReadonlyArray<T>;
+  }>(dataSourceState);
+  let resolvedDataSourceView = dataSourceState.view;
+  if (dataSource != null) {
+    if (dataSourceLiveRef.current.source !== dataSource) {
+      const len = Math.max(0, Math.trunc(dataSource.getLength()));
+      const rev = dataSource.getRevision();
+      resolvedDataSourceView = createDataSourceArrayView(dataSource, len, rev);
+      dataSourceLiveRef.current = {source: dataSource, revision: rev, length: len, view: resolvedDataSourceView};
+    } else {
+      resolvedDataSourceView = dataSourceLiveRef.current.view;
+    }
+  } else if (dataSourceLiveRef.current.source != null) {
+    dataSourceLiveRef.current = {source: null, revision: -1, length: 0, view: EMPTY as ReadonlyArray<T>};
+  }
+  const dataSourceKeyExtractor = useMemo(
+    () =>
+      dataSource != null
+        ? (_item: T, index: number): string => dataSource.getKey(index)
+        : undefined,
+    [dataSource],
+  );
+  const keyExtractor = dataSourceKeyExtractor ?? propKeyExtractor;
+
+  const items = (dataSource != null ? resolvedDataSourceView : data ?? EMPTY) as ReadonlyArray<T>;
   const itemCount = items.length;
+  const sparseLayoutActive =
+    dataSource != null || (itemCount >= SPARSE_LAYOUT_MIN_ITEMS && overrideItemLayout == null);
+  const sparseLayoutActiveRef = useRef(sparseLayoutActive);
+  commitBindings.push(() => {
+    sparseLayoutActiveRef.current = sparseLayoutActive;
+  });
+  const sparseFixedResolvedRef = useRef<Set<number>>(new Set());
+  const mutationOpsCacheRef = useRef<Map<number, Int32Array<ArrayBuffer>>>(new Map());
+  const dataSourceCommittedRevRef = useRef<{source: NitroListDataSource<T> | null; revision: number}>({
+    source: null,
+    revision: Number.NaN,
+  });
   const renderItemChurnRef = useRef<RenderItemChurn>({last: undefined, streak: 0});
   if (IS_DEV) commitBindings.push(() => noteRenderItemIdentity(renderItemChurnRef.current, renderItem));
   if (IS_DEV) commitBindings.push(() => {
@@ -641,6 +718,9 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   } | null>(null);
   const columnLayout = useMemo(() => {
     if (resolvedColumns <= 1 || itemCount === 0) return null;
+    // Regular multi-column grids in sparse mode compute col = i % cols and span = 1 in O(1)
+    // without allocating O(N) spans/colOf/rowStarts arrays.
+    if (sparseLayoutActive && !hasItemLayoutOverride) return null;
     const cached = columnLayoutCacheRef.current;
     const reusable =
       NitroListDevFlags.dataAppendFastPath &&
@@ -1126,6 +1206,14 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       lastFixedPushRef.current = null;
       return;
     }
+    if (sparseLayoutActiveRef.current) {
+      const range = latestRangeRef.current;
+      const start = range.end >= range.start ? range.start : 0;
+      const end = range.end >= range.start ? range.end : Math.min(itemCount - 1, 31);
+      if (full) sparseFixedResolvedRef.current.clear();
+      materializeSparseWindowRef.current(start, end);
+      return;
+    }
     const last = lastFixedPushRef.current;
     const from =
       !full &&
@@ -1468,6 +1556,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       items,
       analysis: dataAnalysis,
       itemCount,
+      sparseMode: sparseLayoutActive,
       getItemType,
       columnLayout,
       engineRef: hybridRef,
@@ -1705,6 +1794,9 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         current.layoutVersion === next.layoutVersion
       ) {
         return;
+      }
+      if (sparseLayoutActiveRef.current && next.end >= next.start) {
+        materializeSparseWindowRef.current(next.start, next.end);
       }
       const coalesced = pendingCommitRef.current > commitCounterRef.current;
       rangeStateRef.current = next;
@@ -2062,23 +2154,63 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     let allRangeFixed = getFixedItemSize != null;
     let existingFixedSizeChanged = false;
     if (getFixedItemSize != null || autoFixedTypesRef.current.size > 0) {
-      for (let i = fixedFrom; i < itemCount; ++i) {
-        const size = resolveFixedSize(items[i], i, getItemType?.(items[i], i));
-        if (size == null || !Number.isFinite(size) || size < 0) {
-          allRangeFixed = false;
-          continue;
+      if (sparseLayoutActiveRef.current) {
+        if (reset) sparseFixedResolvedRef.current.clear();
+        const pushWindow = (lo: number, hi: number): void => {
+          const a = Math.max(0, lo);
+          const b = Math.min(itemCount - 1, hi);
+          for (let i = a; i <= b; ++i) {
+            if (sparseFixedResolvedRef.current.has(i)) continue;
+            const item = items[i];
+            if (item === undefined) {
+              allRangeFixed = false;
+              continue;
+            }
+            const size = resolveFixedSize(item, i, getItemType?.(item, i));
+            sparseFixedResolvedRef.current.add(i);
+            if (size == null || !Number.isFinite(size) || size < 0) {
+              allRangeFixed = false;
+              continue;
+            }
+            fixedData = growNativeFloat64Array(fixedData, (fixedCount + 1) * 2);
+            fixedData[fixedCount * 2] = i;
+            fixedData[fixedCount * 2 + 1] = size;
+            ++fixedCount;
+          }
+        };
+        if (itemCount > 0) {
+          pushWindow(0, Math.min(itemCount - 1, 31));
+          const initIdx = initialTargetRef.current?.index;
+          if (initIdx != null && initIdx >= 0 && initIdx < itemCount) {
+            pushWindow(initIdx - 16, initIdx + 16);
+          } else if (initialTargetRef.current?.endAligned) {
+            pushWindow(itemCount - 32, itemCount - 1);
+          }
         }
-        if (
-          previous != null &&
-          i < previous.length &&
-          Math.abs(size - readItemSize(i)) > MEASUREMENT_EPSILON_DP
-        ) {
-          existingFixedSizeChanged = true;
+      } else {
+        for (let i = fixedFrom; i < itemCount; ++i) {
+          const item = items[i];
+          if (item === undefined) {
+            allRangeFixed = false;
+            continue;
+          }
+          const size = resolveFixedSize(item, i, getItemType?.(item, i));
+          if (size == null || !Number.isFinite(size) || size < 0) {
+            allRangeFixed = false;
+            continue;
+          }
+          if (
+            previous != null &&
+            i < previous.length &&
+            Math.abs(size - readItemSize(i)) > MEASUREMENT_EPSILON_DP
+          ) {
+            existingFixedSizeChanged = true;
+          }
+          fixedData = growNativeFloat64Array(fixedData, (fixedCount + 1) * 2);
+          fixedData[fixedCount * 2] = i;
+          fixedData[fixedCount * 2 + 1] = size;
+          ++fixedCount;
         }
-        fixedData = growNativeFloat64Array(fixedData, (fixedCount + 1) * 2);
-        fixedData[fixedCount * 2] = i;
-        fixedData[fixedCount * 2 + 1] = size;
-        ++fixedCount;
       }
     }
     const carryFrom = reset || remap != null ? 0 : invalidateFrom;
@@ -2181,6 +2313,60 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     }
   };
 
+  const materializeSparseWindow = useStableCallback(
+    stableCallbacks,
+    (start: number, end: number) => {
+      if (!sparseLayoutActiveRef.current || hybridRef.current == null) return;
+      const count = itemCountRef.current;
+      if (count <= 0) return;
+      const lo = Math.max(0, Math.trunc(start));
+      const hi = Math.min(count - 1, Math.trunc(end));
+      if (lo > hi) return;
+      itemTypes.resolveTypesRange(lo, hi);
+      const autoFixed = autoFixedTypesRef.current;
+      if (getFixedItemSize == null && autoFixed.size === 0) return;
+      const activeItems = dataSource != null ? dataSourceLiveRef.current.view : items;
+      let added = 0;
+      for (let i = lo; i <= hi; i++) {
+        if (sparseFixedResolvedRef.current.has(i)) continue;
+        const item = activeItems[i];
+        if (item === undefined) continue;
+        const size = resolveFixedSize(item, i, getItemType?.(item, i));
+        sparseFixedResolvedRef.current.add(i);
+        if (size != null && Number.isFinite(size) && size >= 0) {
+          enqueueItemSize(i, size);
+          added++;
+        }
+      }
+      if (sparseFixedResolvedRef.current.size > 8192) sparseFixedResolvedRef.current.clear();
+      if (added > 0) flushPendingItemSizes();
+    },
+  );
+  const materializeSparseWindowRef = useRef(materializeSparseWindow);
+  commitBindings.push(() => {
+    materializeSparseWindowRef.current = materializeSparseWindow;
+  });
+
+  const applyFastArraySplice = useStableCallback(
+    stableCallbacks,
+    (op: {type: 'splice'; index: number; deleteCount: number; insertCount: number}): boolean => {
+      const engine = engineRef.current;
+      if (engine == null || !sparseLayoutActiveRef.current) return false;
+      const {buffer, opCount} = packMutationOps([op], itemCount, mutationOpsCacheRef.current);
+      if (opCount <= 0) return false;
+      sparseFixedResolvedRef.current.clear();
+      itemTypes.forgetSent();
+      invalidateLayoutCache();
+      engine.applyMutations(buffer.buffer, itemCount, ++nativeDataRevisionRef.current, -1);
+      if (nativeHostEligibleRef.current) {
+        slotStoreRef.current?.applyMutations([op], itemCount, readItemOffset);
+        lastDataRemappedRef.current = true;
+        lastInPlaceFixedUpdateRef.current = false;
+      }
+      return true;
+    },
+  );
+
   const previousItemsRef = useRef<ReadonlyArray<T>>(items);
   const previousDataVersionRef = useRef<unknown>(dataVersion);
   const previousDataKeyRef = useRef<string | number | undefined>(dataKey);
@@ -2194,6 +2380,8 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       items,
       dataVersion,
       dataKey,
+      isDataSource: dataSource != null,
+      applyFastSplice: applyFastArraySplice,
       keyExtractor,
       previousItemsRef,
       commitData: commitNativeData,
@@ -3480,6 +3668,9 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       }
       latestRangeRef.current = {start: rangeStart, end: rangeEnd};
       committedRangeRef.current = {start: rangeStart, end: rangeEnd, layoutVersion};
+      if (sparseLayoutActiveRef.current && rangeEnd >= rangeStart) {
+        materializeSparseWindowRef.current(rangeStart, rangeEnd);
+      }
       if (!userWantsJsScrollRef.current && rangeEnd >= rangeStart) {
         const rangeStartOff = readItemOffset(rangeStart) + effectivePaddingStartRef.current;
         const rangeEndOff = readItemOffset(rangeEnd) + effectivePaddingStartRef.current;
@@ -3610,6 +3801,9 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       }
       latestRangeRef.current = {start: rangeStart, end: rangeEnd};
       committedRangeRef.current = {start: rangeStart, end: rangeEnd, layoutVersion};
+      if (sparseLayoutActiveRef.current && rangeEnd >= rangeStart) {
+        materializeSparseWindowRef.current(rangeStart, rangeEnd);
+      }
       const totalSize = engine.getTotalSize();
       layout.setTotalSize(totalSize);
       store.set(
@@ -3685,6 +3879,9 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       }
       latestRangeRef.current = {start: rangeStart, end: rangeEnd};
       committedRangeRef.current = {start: rangeStart, end: rangeEnd, layoutVersion};
+      if (sparseLayoutActiveRef.current && rangeEnd >= rangeStart) {
+        materializeSparseWindowRef.current(rangeStart, rangeEnd);
+      }
       const totalSize = engine.getTotalSize();
       layout.setTotalSize(totalSize);
       store.set('containerSize', totalSize);
@@ -4186,6 +4383,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       nativeMeasurementRevisionRef.current = null;
       itemTypes.forgetSent();
     }
+    engine.setSparseMode(sparseLayoutActive);
     const dataKeyChanged = !first && !Object.is(layoutDataKeyRef.current, dataKey);
     if (dataKeyChanged) {
       layoutDataKeyRef.current = dataKey;
@@ -4197,16 +4395,35 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       estimateDriftStatsRef.current = null;
       itemTypes.forgetSent();
       itemTypes.forgetSeeds();
+      sparseFixedResolvedRef.current.clear();
       const nextTarget = resolveInitialTarget();
       initialTargetRef.current = nextTarget;
       setInitialRevealPending(nextTarget.settled === false);
     }
+    const alreadyCommittedDataSource =
+      !first &&
+      !dataKeyChanged &&
+      dataSource != null &&
+      dataSourceCommittedRevRef.current.source === dataSource &&
+      dataSourceCommittedRevRef.current.revision === dataSourceLiveRef.current.revision;
     const follows =
       !first && !dataKeyChanged && cellBridgeRef.current.followIndex >= 0 && stickToEndRef.current.wasAtEnd;
     stickImmediateRef.current = follows;
     inDataLayoutEffectRef.current = true;
     try {
-      onDataMaybeChanged();
+      if (alreadyCommittedDataSource) {
+        previousItemsRef.current = items;
+        previousDataVersionRef.current = dataVersion;
+        previousDataKeyRef.current = dataKey;
+      } else {
+        onDataMaybeChanged();
+        if (dataSource != null) {
+          dataSourceCommittedRevRef.current = {
+            source: dataSource,
+            revision: dataSourceLiveRef.current.revision,
+          };
+        }
+      }
       if (pendingSizesRef.current.count > 0) flushPendingItemSizes();
       store.set('dataItems', items as ReadonlyArray<unknown>);
     } finally {
@@ -4231,6 +4448,240 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   }, [items, dataVersion, dataKey, measurementRevision, itemCount, estimatedItemSize,
     effectiveDrawDistance, isHorizontal, resolvedColumns, columnLayout,
     onDataMaybeChanged, itemTypes, rearmMountedCells]);
+
+  // Incremental O(log B) subscription for `dataSource` mutations without O(N) diffing.
+  const applyDataSourceBatch = useStableCallback(
+    stableCallbacks,
+    (source: NitroListDataSource<T>, batch: DataSourceMutationBatch) => {
+      const engine = engineRef.current;
+      if (engine == null || dataSourceLiveRef.current.source !== source) return;
+      const prevLen = dataSourceLiveRef.current.length;
+      const prevRev = dataSourceLiveRef.current.revision;
+      const validated = validateDataSourceBatch(
+        batch,
+        prevRev,
+        prevLen,
+        source.getLength(),
+        source.getRevision(),
+      );
+      if (validated.valid && validated.operations.length === 0) {
+        dataSourceLiveRef.current.revision = validated.revision;
+        dataSourceCommittedRevRef.current = {source, revision: validated.revision};
+        return;
+      }
+
+      const nextLen = validated.length;
+      const nextRev = validated.revision;
+      const nextView = createDataSourceArrayView(source, nextLen, nextRev);
+      const {buffer, opCount} = packMutationOps(
+        validated.operations,
+        nextLen,
+        mutationOpsCacheRef.current,
+      );
+      if (opCount <= 0) return;
+
+      const mvcpAnchorBefore =
+        !validated.isReset && mvcpStateRef.current.enabled && mvcpResolvedRef.current.data
+          ? mvcpStateRef.current.anchor
+          : null;
+      const anchorIndexForEngine =
+        !nativeHostEligibleRef.current && mvcpAnchorBefore != null ? mvcpAnchorBefore.index : -1;
+
+      sparseFixedResolvedRef.current.clear();
+      itemTypes.forgetSent();
+      invalidateLayoutCache();
+      const anchorDeltaDp = engine.applyMutations(
+        buffer.buffer,
+        nextLen,
+        ++nativeDataRevisionRef.current,
+        anchorIndexForEngine,
+      );
+
+      dataSourceLiveRef.current = {source, revision: nextRev, length: nextLen, view: nextView};
+      dataSourceCommittedRevRef.current = {source, revision: nextRev};
+      itemCountRef.current = nextLen;
+      previousItemsRef.current = nextView;
+      if (nativeSlotsCtxRef.current != null) {
+        nativeSlotsCtxRef.current.items = nextView as ReadonlyArray<unknown>;
+        nativeSlotsCtxRef.current.itemCount = nextLen;
+      }
+      if (dataChangeCtxRef.current != null) {
+        dataChangeCtxRef.current.items = nextView;
+      }
+      if (itemTypesCtxRef.current != null) {
+        itemTypesCtxRef.current.items = nextView;
+        itemTypesCtxRef.current.itemCount = nextLen;
+      }
+      if (measurementCtxRef.current != null) {
+        measurementCtxRef.current.items = nextView;
+      }
+
+      const totalSize = engine.getTotalSize();
+      layout.setTotalSize(totalSize);
+      store.set(
+        'containerSize',
+        nextContainerSize(
+          store.get('containerSize'),
+          totalSize,
+          lastScrollOffsetRef.current - effectivePaddingStartRef.current,
+          mainViewportRef.current,
+        ),
+      );
+      updateAlignPadRef.current();
+
+      if (mvcpAnchorBefore != null) {
+        const nextAnchorIdx = transformIndexThroughOps(
+          mvcpAnchorBefore.index,
+          prevLen,
+          validated.operations,
+        );
+        if (nextAnchorIdx >= 0 && nextAnchorIdx < nextLen) {
+          const offsetAfter = readItemOffset(nextAnchorIdx);
+          mvcpStateRef.current.anchor = {
+            index: nextAnchorIdx,
+            key: source.getKey(nextAnchorIdx),
+            offset: offsetAfter,
+          };
+          if (!nativeHostEligibleRef.current && Math.abs(anchorDeltaDp) > MVCP_POSITION_EPSILON) {
+            applyMvcpCorrectionRef.current(anchorDeltaDp, false);
+          }
+        } else {
+          mvcpStateRef.current.anchor = null;
+        }
+      } else if (validated.isReset) {
+        mvcpStateRef.current.anchor = null;
+      }
+
+      viewableMapRef.current = new Map();
+      pendingMapRef.current = new Map();
+      isPrewarmingRangeRef.current = false;
+      lastPrewarmRangeRef.current = null;
+      cancelFlingPrewarm();
+      setPrewarmRangeTracked(null);
+      lastViewabilityEvalRef.current = {
+        offset: Number.NaN,
+        start: -1,
+        end: -2,
+        layoutVersion: -1,
+      };
+      if (viewabilityTimerRef.current != null) {
+        clearTimeout(viewabilityTimerRef.current);
+        viewabilityTimerRef.current = null;
+      }
+
+      const emptyFlipped = (prevLen === 0) !== (nextLen === 0);
+      if (nativeHostEligibleRef.current) {
+        const hostId = nativeHostIdRef.current;
+        if (nativeTemplateActiveRef.current && hostId > 0 && compiledNativeTemplate != null && nativeTemplate != null) {
+          const singleOp =
+            !validated.isReset && validated.operations.length === 1
+              ? validated.operations[0]
+              : null;
+          if (singleOp != null && singleOp.type === 'splice' && singleOp.index === 0) {
+            const delta = singleOp.insertCount - singleOp.deleteCount;
+            shiftNativeTemplateData(hostId, delta, nextLen);
+            if (singleOp.insertCount > 0) {
+              const packCount = Math.min(singleOp.insertCount, 1024);
+              const buf = packNativeTemplateChunk(
+                nextView,
+                0,
+                packCount,
+                compiledNativeTemplate,
+                nativeTemplate,
+              );
+              setNativeTemplateData(hostId, 0, packCount, nextLen, false, buf);
+            }
+          } else {
+            const packCount = Math.min(nextLen, 1024);
+            if (packCount > 0) {
+              const buf = packNativeTemplateChunk(
+                nextView,
+                0,
+                packCount,
+                compiledNativeTemplate,
+                nativeTemplate,
+              );
+              setNativeTemplateData(hostId, 0, packCount, nextLen, true, buf);
+            }
+          }
+          syncNativeHostNow(hostId);
+        } else {
+          slotStore.applyMutations(validated.operations, nextLen, readItemOffset);
+          if (hostId > 0) {
+            syncNativeHostNow(hostId);
+          }
+        }
+        if (emptyFlipped) {
+          setDataSourceState({source, revision: nextRev, length: nextLen, view: nextView});
+        }
+      } else {
+        // JS path (NitroListCells): re-arm invalidated cell measurements and refresh visible window.
+        for (const record of cellBridgeRef.current.cells) {
+          if (validated.isReset) {
+            record.rearm = true;
+            record.raw = -1;
+          } else if (record.identity != null) {
+            const curIdx = record.identity.index;
+            let invalidated = false;
+            for (const op of validated.operations) {
+              if (
+                op.type === 'update' &&
+                op.layout === 'invalidate' &&
+                curIdx >= op.index &&
+                curIdx < op.index + op.count
+              ) {
+                invalidated = true;
+                break;
+              }
+            }
+            const nextIdx = transformIndexThroughOps(curIdx, prevLen, validated.operations);
+            if (nextIdx < 0 || invalidated) {
+              record.rearm = true;
+              record.raw = -1;
+            }
+          }
+        }
+        store.set('dataItems', nextView as ReadonlyArray<unknown>);
+        applyScrollOffsetSync(lastScrollOffsetRef.current - effectivePaddingStartRef.current);
+        setDataSourceState({source, revision: nextRev, length: nextLen, view: nextView});
+      }
+
+      if (
+        maintainScrollAtEnd &&
+        stickToEndRef.current.wasAtEnd &&
+        nextLen > prevLen &&
+        !validated.isReset
+      ) {
+        const endAnimated =
+          typeof maintainScrollAtEnd === 'object' ? maintainScrollAtEnd.animated === true : false;
+        void scrollToEndPrecisely(endAnimated);
+      }
+      evaluateViewabilityRef.current();
+      checkEdgeCallbacksRef.current();
+    },
+  );
+
+  useEffect(() => {
+    if (dataSource == null) return;
+    // Catch-up if source mutated between render and effect subscription.
+    const liveRev = dataSource.getRevision();
+    const liveLen = Math.max(0, Math.trunc(dataSource.getLength()));
+    if (
+      liveRev !== dataSourceLiveRef.current.revision ||
+      liveLen !== dataSourceLiveRef.current.length
+    ) {
+      applyDataSourceBatch(dataSource, {
+        previousRevision: dataSourceLiveRef.current.revision,
+        revision: liveRev,
+        previousLength: dataSourceLiveRef.current.length,
+        length: liveLen,
+        operations: [{type: 'reset'}],
+      });
+    }
+    return dataSource.subscribe((batch) => {
+      applyDataSourceBatch(dataSource, batch);
+    });
+  }, [dataSource, applyDataSourceBatch]);
   // Sync slot/sticky/MVCP configuration AFTER engine creation & onDataMaybeChanged (remap/MVCP)!
   useLayoutEffect(syncNativeHostConfig, [
     syncNativeHostConfig,

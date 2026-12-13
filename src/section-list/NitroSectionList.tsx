@@ -51,6 +51,7 @@ export type NitroSectionListOnViewableItemsChanged<ItemT, SectionT> = (info: {
 
 type OmittedListProps =
   | 'data'
+  | 'dataSource'
   | 'renderItem'
   | 'keyExtractor'
   | 'getItemType'

@@ -91,9 +91,12 @@ const NitroListSlot = React.memo(function NitroListSlot({
   const itemIndex = slot.itemIndex;
   const validIndex = itemIndex >= 0 && itemIndex < ctx.itemCount;
   const item = validIndex ? ctx.items[itemIndex] : undefined;
-  const itemType = validIndex && ctx.getItemType != null ? ctx.getItemType(item, itemIndex) : undefined;
+  const itemType =
+    validIndex && item !== undefined && ctx.getItemType != null
+      ? ctx.getItemType(item, itemIndex)
+      : undefined;
   const fixedSize =
-    validIndex && ctx.getFixedItemSize != null
+    validIndex && item !== undefined && ctx.getFixedItemSize != null
       ? ctx.getFixedItemSize(item, itemIndex, itemType)
       : undefined;
   const measures = fixedSize == null;
@@ -155,12 +158,12 @@ const NitroListSlot = React.memo(function NitroListSlot({
   }, [slotId, ctxRef]);
 
   const columnLeft =
-    validIndex && ctx.columnLayout != null && ctx.resolvedColumns > 1
-      ? `${(ctx.columnLayout.colOf[itemIndex] / ctx.resolvedColumns) * 100}%`
+    validIndex && ctx.resolvedColumns > 1
+      ? `${((ctx.columnLayout != null ? ctx.columnLayout.colOf[itemIndex] : itemIndex % ctx.resolvedColumns) / ctx.resolvedColumns) * 100}%`
       : undefined;
   const columnWidth =
-    validIndex && ctx.columnLayout != null && ctx.resolvedColumns > 1
-      ? `${(ctx.columnLayout.spans[itemIndex] / ctx.resolvedColumns) * 100}%`
+    validIndex && ctx.resolvedColumns > 1
+      ? `${((ctx.columnLayout != null ? ctx.columnLayout.spans[itemIndex] : 1) / ctx.resolvedColumns) * 100}%`
       : undefined;
 
   const rawOffset = validIndex
