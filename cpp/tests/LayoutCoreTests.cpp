@@ -1900,6 +1900,56 @@ static void testLazyTypeMeansDifferential() {
   }
 }
 
+static void testZeroSamplesDoNotCollapseEstimate() {
+  LayoutCore core;
+  core.setTypeAverages(true);
+  core.setLazyTypeMeans(true);
+  core.setEstimate(100.0);
+  core.setItemCount(1000);
+  std::vector<uint16_t> types(1000, 1);
+  core.setItemTypes(types.data(), 1000);
+
+  // Measure four zero-height items: exact 0 preserved on measured items,
+  // but unmeasured items must retain the positive estimate (100), not collapse to 0.
+  for (int32_t i = 0; i < 4; ++i) {
+    core.setItemSize(i, 0.0);
+  }
+  for (int32_t i = 0; i < 4; ++i) {
+    CHECK_EQ_F(core.getSize(i), 0.0f);
+  }
+  CHECK_EQ_F(core.getSize(4), 100.0f);
+  CHECK_EQ_F(core.getSize(999), 100.0f);
+  CHECK_EQ_F(core.getTotalSize(), 99600.0f);
+
+  // Positive samples drive the type mean without being diluted by zero-height rows.
+  core.setItemSize(4, 80.0);
+  core.setItemSize(5, 120.0);
+  CHECK_EQ_F(core.getSize(0), 0.0f);
+  CHECK_EQ_F(core.getSize(4), 80.0f);
+  CHECK_EQ_F(core.getSize(5), 120.0f);
+  CHECK_EQ_F(core.getSize(6), 100.0f);
+
+  // Shrinking one positive sample to 0 updates positiveSum exactly to the remaining positive sample.
+  core.setItemSize(4, 0.0);
+  CHECK_EQ_F(core.getSize(4), 0.0f);
+  CHECK_EQ_F(core.getSize(6), 120.0f);
+
+  // Distinct items added and shrunk to 0 maintain exact positiveSum with no floating-point drift.
+  for (int32_t i = 10; i < 510; ++i) {
+    core.setItemSize(i, 72.5);
+  }
+  for (int32_t i = 10; i < 510; ++i) {
+    core.setItemSize(i, 0.0);
+  }
+  // Only item 5 (120.0) remains positive; unmeasured rows converge back to exact 120.0.
+  CHECK_EQ_F(core.getSize(6), 120.0f);
+
+  // Shrinking the last positive sample to 0 must never collapse unmeasured rows to 0.
+  core.setItemSize(5, 0.0);
+  CHECK_EQ_F(core.getSize(5), 0.0f);
+  CHECK(core.getSize(6) > 0.0f);
+}
+
 int main(int argc, char** argv) {
   if (argc >= 3 && std::strcmp(argv[1], "--dump-json") == 0) {
     return runReplay(argv[2]);
@@ -1951,6 +2001,7 @@ int main(int argc, char** argv) {
   testOversizedAndNonFiniteSizesAreRejected();
   testEstimateRejectsNonFiniteAndNegative();
   testFootprintCountsFrozenObservations();
+  testZeroSamplesDoNotCollapseEstimate();
   if (failures == 0) {
     std::printf("OK — all LayoutCore tests passed\n");
     return 0;

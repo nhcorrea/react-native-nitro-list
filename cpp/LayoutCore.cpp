@@ -625,6 +625,7 @@ bool LayoutCore::seedTypeMeans(const double* pairs, int32_t pairCount, double sc
       continue;
     }
     stats.mean = mean;
+    stats.positiveSum = 0.0;
     stats.appliedMean = mean;
     stats.seeded = true;
     anySeeded = true;
@@ -1351,18 +1352,27 @@ void LayoutCore::updateTypeMeanLocked(int32_t index, bool wasMeasured, float pre
   if (wasMeasured && prevSize > 0.0f) {
     if (newSize <= 0.0f) {
       if (stats.num > 1) {
-        stats.mean = (stats.mean * stats.num - prevSize) / (stats.num - 1);
+        stats.positiveSum = std::max(0.0, stats.positiveSum - static_cast<double>(prevSize));
+        stats.num--;
+        stats.mean = stats.positiveSum / static_cast<double>(stats.num);
+      } else {
+        stats.positiveSum = 0.0;
+        stats.num = 0;
+        stats.seeded = stats.mean > 0.0;
       }
-      if (stats.num > 0) stats.num--;
-      if (stats.num == 0) stats.seeded = stats.mean > 0.0;
     } else if (stats.num > 0) {
-      stats.mean += (static_cast<double>(newSize) - static_cast<double>(prevSize)) /
-                    static_cast<double>(stats.num);
+      stats.positiveSum = std::max(
+          0.0, stats.positiveSum - static_cast<double>(prevSize) + static_cast<double>(newSize));
+      stats.mean = stats.positiveSum / static_cast<double>(stats.num);
+    } else {
+      stats.positiveSum = static_cast<double>(newSize);
+      stats.num = 1;
+      stats.mean = stats.positiveSum;
     }
   } else if (newSize > 0.0f) {
-    stats.mean = (stats.mean * static_cast<double>(stats.num) + static_cast<double>(newSize)) /
-                 static_cast<double>(stats.num + 1);
+    stats.positiveSum += static_cast<double>(newSize);
     stats.num++;
+    stats.mean = stats.positiveSum / static_cast<double>(stats.num);
   }
 }
 
@@ -1370,6 +1380,7 @@ void LayoutCore::resetTypeObservationsLocked(bool resetApplied) {
   for (TypeStats& stats : typeStats_) {
     stats.seeded = stats.mean > 0.0;
     stats.num = 0;
+    stats.positiveSum = 0.0;
     if (resetApplied) stats.appliedMean = stats.mean;
   }
 }

@@ -103,6 +103,7 @@ export interface ScrollHandlersCtx {
   seedTypeMeansFromCache: () => void;
   setPrewarmRangeTracked: (next: RangeState | null) => void;
   setEngineViewport: (width: number, height: number) => void;
+  remeasureHiddenCells?: () => void;
   updateSticky: (offset: number) => void;
   userOnScrollRef: Ref<
     ((e: NativeSyntheticEvent<NativeScrollEvent>) => void) | undefined
@@ -300,10 +301,15 @@ export function createScrollHandlers(ctx: ScrollHandlersCtx): ScrollHandlersApi 
 
   const handleOuterLayout = (e: LayoutChangeEvent): void => {
     const {width, height} = e.nativeEvent.layout;
+    const prev = ctx.viewportSizeRef.current;
+    const wasHidden = prev.width <= 0 || prev.height <= 0;
     ctx.viewportSizeRef.current = {width, height};
     ctx.mainViewportRef.current = ctx.isHorizontalRef.current ? width : height;
     ctx.crossViewportRef.current = ctx.isHorizontalRef.current ? height : width;
     ctx.setEngineViewport(width, height);
+    if (wasHidden && width > 0 && height > 0) {
+      ctx.remeasureHiddenCells?.();
+    }
     ctx.seedTypeMeansFromCache();
     ctx.updateAlignPadRef.current();
     ctx.updateEndSpaceRef.current();

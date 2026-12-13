@@ -271,6 +271,7 @@ struct IosSlotRecord {
   BOOL _transformsDirty;
   BOOL _needsPacing;
   BOOL _suppressVelocity;
+  BOOL _viewportWasHidden;
   int32_t _pendingAwaitingGenCount;
   double _mvcpMomentumShift;
   double _lastOffset;
@@ -1053,6 +1054,21 @@ struct IosSlotRecord {
       }
     }
 
+    const BOOL viewportHidden =
+        sv == nil || sv.bounds.size.width <= 0.0 || sv.bounds.size.height <= 0.0;
+    if (viewportHidden) {
+      _viewportWasHidden = YES;
+    } else if (_viewportWasHidden) {
+      _viewportWasHidden = NO;
+      for (auto& kv : _slotViews) {
+        if (kv.second.lastMeasuredSize <= 0.0) {
+          kv.second.zeroMeasureFrames = 0;
+          kv.second.lastMeasuredGen = 0;
+        }
+      }
+      _preDrawDirty = YES;
+    }
+
     const BOOL fullPass = _preDrawDirty || _transformsDirty;
     std::vector<int32_t> sizeIds;
     std::vector<double> sizeVals;
@@ -1092,7 +1108,7 @@ struct IosSlotRecord {
         continue;
       }
       if (it->second.appliedGen != expectedGen) newlyReadyCount++;
-      if (!measures) continue;
+      if (!measures || viewportHidden) continue;
       const double measured = _horizontal ? view.bounds.size.width : view.bounds.size.height;
       if (measured > 0.0) {
         it->second.zeroMeasureFrames = 0;

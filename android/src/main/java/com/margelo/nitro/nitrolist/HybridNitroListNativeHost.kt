@@ -331,6 +331,7 @@ private object NativeHostManager {
     var suppressVelocityUpdate = false
     var preDrawDirty = true
     var transformsDirty = true
+    var viewportWasHidden = false
     var cachedSlotCount = 0
     var pendingAwaitingGenCount = 0
     var pendingContentSize = false
@@ -1169,6 +1170,20 @@ private object NativeHostManager {
         val capacity = maxOf(offsetsBuf.size, maxSlotIndex + 16)
         ensureSlotCapacity(capacity)
 
+        val viewportHidden = sv.width <= 0 || sv.height <= 0
+        if (viewportHidden) {
+          viewportWasHidden = true
+        } else if (viewportWasHidden) {
+          viewportWasHidden = false
+          for (s in 0 until slotBindings.size) {
+            val b = slotBindings[s]
+            if (b != null && b.lastMeasuredPx <= 0) {
+              b.lastMeasuredGen = -1
+            }
+          }
+          preDrawDirty = true
+        }
+
         val fullPass = preDrawDirty || transformsDirty
         var slotCount = cachedSlotCount
         if (transformsDirty || slotCount == 0) {
@@ -1226,7 +1241,7 @@ private object NativeHostManager {
           if (seenGen != expectedGen) continue
           if (binding.appliedGen != expectedGen) newlyReadyCount++
           val measures = metaBuf[s * 3 + 2] != 0
-          if (!measures) continue
+          if (!measures || viewportHidden) continue
           val measuredPx = if (horizontal) view.width else view.height
           // Key by (seenGen, measuredPx) so recycled items with identical height to the prior item ALWAYS report!
           if (measuredPx > 0 && (seenGen != binding.lastMeasuredGen || measuredPx != binding.lastMeasuredPx)) {

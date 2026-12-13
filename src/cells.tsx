@@ -38,6 +38,7 @@ export type CellBridge = {
   cells: Set<CellRecord>;
   onLayoutSettled: () => void;
   onAutoFixedMismatch: (index: number, sizeDp: number, identity?: MeasurementIdentity) => void;
+  isListHidden?: () => boolean;
   renderedLayout?: {ranges: ReadonlyArray<{start: number; end: number}>; tops: number[]} | null;
 };
 
@@ -53,6 +54,7 @@ export type CellRecord = {
   rearm: boolean;
   awaiting: boolean;
   laidOut: boolean;
+  hiddenZero: boolean;
   occupant: string | undefined;
   host: View | null;
   attachHost: (view: View | null) => void;
@@ -71,6 +73,7 @@ export function createCellRecord(): CellRecord {
     rearm: false,
     awaiting: false,
     laidOut: false,
+    hiddenZero: false,
     occupant: undefined,
     host: null,
     attachHost: () => {},
@@ -129,14 +132,43 @@ type MeasurableHost = {
   ) => void;
 };
 
-export function measureHostSize(view: View | null, horizontal: boolean): number | null {
+export function measureHostSize(
+  view: View | null,
+  horizontal: boolean,
+  isListHidden?: () => boolean,
+  onHiddenZero?: () => void,
+): number | null {
   const host = view as unknown as MeasurableHost | null;
   if (host == null || typeof host.measureLayout !== 'function') return null;
   let size: number | null = null;
   host.measureLayout(host, (_x, _y, width, height) => {
+    if (width === 0 && height === 0 && isListHidden?.()) {
+      onHiddenZero?.();
+      size = null;
+      return;
+    }
     size = horizontal ? width : height;
   });
   return size;
+}
+
+export function remeasureHiddenCells(
+  cellBridge: CellBridge,
+  enqueueItemSize: (index: number, sizeDp: number, identity?: MeasurementIdentity) => void,
+): void {
+  for (const record of cellBridge.cells) {
+    if (!record.hiddenZero) continue;
+    record.hiddenZero = false;
+    const identity = record.identity;
+    if (identity == null || !identity.active || !record.measures) continue;
+    const raw = measureHostSize(record.host, record.horizontal, cellBridge.isListHidden);
+    if (raw != null && raw >= 0) {
+      applyCellSize(record, cellBridge, enqueueItemSize, raw);
+    } else if (record.raw < 0) {
+      record.rearm = true;
+      record.laidOut = false;
+    }
+  }
 }
 
 function createCellLayoutHandler(
@@ -146,6 +178,11 @@ function createCellLayoutHandler(
 ): (e: LayoutChangeEvent) => void {
   return (e) => {
     const layout = e.nativeEvent.layout;
+    if (layout.width === 0 && layout.height === 0 && cellBridge.isListHidden?.()) {
+      record.hiddenZero = true;
+      return;
+    }
+    record.hiddenZero = false;
     applyCellSize(record, cellBridge, enqueueItemSize, record.horizontal ? layout.width : layout.height);
   };
 }
@@ -1494,8 +1531,16 @@ export const NitroListItemContainer = React.memo(function NitroListItemContainer
       (reused || previous !== identity || !record.laidOut) &&
       identity.geometry === identity.revision.geometry
     ) {
-      const raw = measureHostSize(record.host, horizontal);
-      if (raw != null && raw >= 0) applyCellSize(record, cellBridge, enqueueItemSize, raw);
+      let sawHiddenZero = false;
+      const raw = measureHostSize(record.host, horizontal, cellBridge.isListHidden, () => {
+        sawHiddenZero = true;
+      });
+      if (raw != null && raw >= 0) {
+        record.hiddenZero = false;
+        applyCellSize(record, cellBridge, enqueueItemSize, raw);
+      } else if (sawHiddenZero) {
+        record.hiddenZero = true;
+      }
     }
     const waits = measures && !record.laidOut;
     if (waits !== record.awaiting) {

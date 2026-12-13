@@ -99,6 +99,7 @@ private:
 
   struct TypeStats {
     double mean = 0.0;
+    double positiveSum = 0.0;
     double appliedMean = 0.0;
     int32_t num = 0;
     bool seeded = false;

@@ -74,6 +74,7 @@ import {
   MvcpAdjustAnchorSlot,
   NitroListCells,
   markCellSupplied,
+  remeasureHiddenCells,
   resupplyCellSize,
   type CellBridge,
   type ItemsAreEqualFn,
@@ -1012,8 +1013,16 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   const notifyLayoutSettled = useStableCallback(stableCallbacks, () => {
     flushWaiters(layoutSettleWaitersRef.current);
   });
+  const isListHidden = useStableCallback(stableCallbacks, (): boolean => {
+    const vp = viewportSizeRef.current;
+    return vp.width <= 0 || vp.height <= 0;
+  });
+  const handleRemeasureHiddenCells = useStableCallback(stableCallbacks, (): void => {
+    remeasureHiddenCells(cellBridgeRef.current, enqueueItemSize);
+  });
   commitBindings.push(() => {
     cellBridgeRef.current.onLayoutSettled = notifyLayoutSettled;
+    cellBridgeRef.current.isListHidden = isListHidden;
   });
 
   const measurementCtxRef = useRef<{
@@ -2876,6 +2885,14 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   const measuredConstraintsRef = useRef({cross: 0, fontScale: PixelRatio.getFontScale()});
   const setEngineViewport = useStableCallback(stableCallbacks, (width: number, height: number) => {
     const cross = isHorizontalRef.current ? height : width;
+    if (width <= 0 || height <= 0) {
+      // List is collapsed/hidden (e.g. inactive tab or display: 'none'). Keep previous
+      // cross-axis constraints and measured sizes intact so revealing at the same width
+      // does not wipe measurements; rotation while hidden is still detected on reveal.
+      hybridRef.current?.setViewport(width, height);
+      if (NITRO_LIST_PERF_COMPILED && hybridRef.current) NitroListPerfMonitor.recordJsiCall();
+      return;
+    }
     const fontScale = PixelRatio.getFontScale();
     const previous = measuredConstraintsRef.current;
     if (previous.cross > 0 && (previous.cross !== cross || previous.fontScale !== fontScale)) {
@@ -2961,6 +2978,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       seedTypeMeansFromCache,
       setPrewarmRangeTracked,
       setEngineViewport,
+      remeasureHiddenCells: handleRemeasureHiddenCells,
       updateSticky,
       userOnScrollRef,
       scrollRhythmEligible:
