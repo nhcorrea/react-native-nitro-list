@@ -8,6 +8,7 @@ export type {
   NativeTemplateFieldValue,
   NativeTemplateFontWeight,
   NativeTemplateImageNode,
+  NativeTemplateIosTextRenderer,
   NativeTemplateNode,
   NativeTemplateResizeMode,
   NativeTemplateTextNode,

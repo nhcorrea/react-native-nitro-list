@@ -3,6 +3,7 @@
 package com.margelo.nitro.nitrolist
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -21,12 +22,18 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.core.widget.TextViewCompat
+import com.facebook.cache.common.CacheKey
+import com.facebook.cache.common.SimpleCacheKey
+import com.facebook.common.references.CloseableReference
+import com.facebook.common.references.ResourceReleaser
 import com.facebook.drawee.backends.pipeline.Fresco
 import com.facebook.drawee.drawable.ScalingUtils
 import com.facebook.drawee.generic.GenericDraweeHierarchyBuilder
 import com.facebook.drawee.generic.RoundingParams
 import com.facebook.drawee.view.GenericDraweeView
+import com.facebook.imagepipeline.bitmaps.PlatformBitmapFactory
 import com.facebook.imagepipeline.common.ResizeOptions
+import com.facebook.imagepipeline.request.BasePostprocessor
 import com.facebook.imagepipeline.request.ImageRequest
 import com.facebook.imagepipeline.request.ImageRequestBuilder
 import com.facebook.react.R
@@ -84,6 +91,46 @@ internal class NativeTemplateEngine {
         else -> -1
       }
     }
+
+    private object HardwareBitmapReleaser : ResourceReleaser<Bitmap> {
+      override fun release(value: Bitmap) {
+        if (!value.isRecycled) {
+          value.recycle()
+        }
+      }
+    }
+
+    private object HardwareBitmapPostprocessor : BasePostprocessor() {
+      private val cacheKey = SimpleCacheKey("nitro_list_hw_bitmap_v1")
+
+      override fun getName(): String = "NitroListHardwareBitmapPostprocessor"
+
+      override fun getPostprocessorCacheKey(): CacheKey = cacheKey
+
+      override fun process(
+        sourceBitmap: Bitmap,
+        bitmapFactory: PlatformBitmapFactory,
+      ): CloseableReference<Bitmap> {
+        if (
+          Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+          !sourceBitmap.isRecycled &&
+          sourceBitmap.config != Bitmap.Config.HARDWARE &&
+          max(sourceBitmap.width, sourceBitmap.height) >= 128 &&
+          sourceBitmap.width <= 4096 &&
+          sourceBitmap.height <= 4096
+        ) {
+          val hw = try {
+            sourceBitmap.copy(Bitmap.Config.HARDWARE, false)
+          } catch (_: Throwable) {
+            null
+          }
+          if (hw != null) {
+            return CloseableReference.of(hw, HardwareBitmapReleaser)
+          }
+        }
+        return bitmapFactory.createBitmap(sourceBitmap)
+      }
+    }
   }
 
   // ---- Compiled Schema AST ----
@@ -94,6 +141,8 @@ internal class NativeTemplateEngine {
     val hasBg: Boolean,
     val bgColorField: Int,
     val borderRadiusDp: Float,
+    val borderWidthDp: Float,
+    val borderColor: Int,
     val borderBottomWidthDp: Float,
     val borderBottomColor: Int,
     val padL: Float,
@@ -106,6 +155,8 @@ internal class NativeTemplateEngine {
     val widthDp: Float,
     val heightDp: Float,
     val maxWidthPercent: Float,
+    val flex: Float,
+    val flexShrink: Float,
     val alignItems: Int,
     val alignSelf: Int,
     val alignSelfField: Int,
@@ -124,6 +175,7 @@ internal class NativeTemplateEngine {
     val aspectRatio: Float,
     val aspectRatioField: Int,
     val resizeMode: Int,
+    val androidHardwareBitmap: Boolean,
     val children: Array<NodeSpec>,
   )
 
@@ -134,8 +186,16 @@ internal class NativeTemplateEngine {
     val nativeIdPrefix: String,
     val testIdFieldIdx: Int,
     val imageFieldIndices: IntArray,
+    val hwImageFieldIndices: IntArray,
     val roots: Array<NodeSpec>,
-  )
+  ) {
+    fun isHwImageField(fieldIdx: Int): Boolean {
+      for (i in hwImageFieldIndices.indices) {
+        if (hwImageFieldIndices[i] == fieldIdx) return true
+      }
+      return false
+    }
+  }
 
   // ---- Compact Binary Data Store (supports chunked 100k+ datasets with O(1) lookup) ----
 
@@ -240,6 +300,7 @@ internal class NativeTemplateEngine {
       context: Context,
       resizeW: Int,
       resizeH: Int,
+      hardwareBitmap: Boolean = false,
     ): ImageRequest? {
       val off = getStringOffset(localIdx, fieldIdx)
       if (off < 0) return null
@@ -247,12 +308,16 @@ internal class NativeTemplateEngine {
       // image share ONE Fresco bitmap-cache key (zero redundant bitmap decodes!).
       val maxDim = max(resizeW, resizeH)
       val bucket = if (maxDim > 0) ((maxDim + 63) and 63.inv()) else 0
-      val key = (off.toLong() shl 32) or (bucket.toLong() and 0xFFFFFFFFL)
+      val useHw = hardwareBitmap && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && bucket >= 128
+      val key = (off.toLong() shl 32) or ((bucket.toLong() and 0x7FFFFFFFL) shl 1) or (if (useHw) 1L else 0L)
       requestCache[key]?.let { return it }
       val uri = getResolvedUri(localIdx, fieldIdx, context) ?: return null
       val builder = ImageRequestBuilder.newBuilderWithSource(uri)
       if (bucket > 0) {
         builder.setResizeOptions(ResizeOptions(bucket, bucket))
+      }
+      if (useHw) {
+        builder.setPostprocessor(HardwareBitmapPostprocessor)
       }
       val req = builder.build()
       if (requestCache.size < 256) {
@@ -403,11 +468,15 @@ internal class NativeTemplateEngine {
     val fixedWidthPx: Int,
     val fixedHeightPx: Int,
     val maxWidthPercent: Float,
+    val flex: Float,
+    val flexShrink: Float,
     val alignItems: Int,
     var alignSelf: Int,
     bgColor: Int,
     hasBg: Boolean,
     borderRadiusPx: Float,
+    borderWidthPx: Int,
+    borderColor: Int,
     val borderBottomPx: Int,
     borderBottomColor: Int,
   ) : ViewGroup(context) {
@@ -417,11 +486,14 @@ internal class NativeTemplateEngine {
     private var borderPaint: Paint? = null
 
     init {
-      if (hasBg || borderRadiusPx > 0f) {
+      if (hasBg || borderRadiusPx > 0f || borderWidthPx > 0) {
         val gd = GradientDrawable()
         gd.setColor(bgColor)
         if (borderRadiusPx > 0f) {
           gd.cornerRadius = borderRadiusPx
+        }
+        if (borderWidthPx > 0) {
+          gd.setStroke(borderWidthPx, borderColor)
         }
         bgDrawable = gd
         background = gd
@@ -466,31 +538,99 @@ internal class NativeTemplateEngine {
       val childCount = childCount
 
       if (isRow) {
-        var usedW = 0
-        var maxH = 0
         var visibleCount = 0
+        var totalFlex = 0f
+        var totalShrink = 0f
         for (i in 0 until childCount) {
           val child = getChildAt(i)
           if (child.visibility == View.GONE) continue
-          if (visibleCount > 0) usedW += gapPx
           visibleCount++
-          val remW = max(0, innerW - usedW)
-          val cSpecW = when {
-            child is NitroTemplateImageView && child.fixedWidthPx > 0 ->
-              MeasureSpec.makeMeasureSpec(child.fixedWidthPx, MeasureSpec.EXACTLY)
-            child is NitroTemplateBox && child.fixedWidthPx > 0 ->
-              MeasureSpec.makeMeasureSpec(child.fixedWidthPx, MeasureSpec.EXACTLY)
-            else -> MeasureSpec.makeMeasureSpec(remW, MeasureSpec.AT_MOST)
+          val fx = childFlex(child)
+          val fsr = childFlexShrink(child)
+          if (fx > 0f) totalFlex += fx
+          if (fsr > 0f) totalShrink += fsr
+        }
+
+        val cSpecH = if (fixedHeightPx > 0) {
+          MeasureSpec.makeMeasureSpec(max(0, fixedHeightPx - padT - padB), MeasureSpec.AT_MOST)
+        } else {
+          MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        }
+
+        var usedW = 0
+        var maxH = 0
+        if (totalFlex <= 0f && totalShrink <= 0f) {
+          var seen = 0
+          for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            if (child.visibility == View.GONE) continue
+            if (seen > 0) usedW += gapPx
+            seen++
+            val remW = max(0, innerW - usedW)
+            val cSpecW = when {
+              child is NitroTemplateImageView && child.fixedWidthPx > 0 ->
+                MeasureSpec.makeMeasureSpec(child.fixedWidthPx, MeasureSpec.EXACTLY)
+              child is NitroTemplateBox && child.fixedWidthPx > 0 ->
+                MeasureSpec.makeMeasureSpec(child.fixedWidthPx, MeasureSpec.EXACTLY)
+              else -> MeasureSpec.makeMeasureSpec(remW, MeasureSpec.AT_MOST)
+            }
+            child.measure(cSpecW, cSpecH)
+            usedW += child.measuredWidth
+            val ch = child.measuredHeight + childMarginV(child)
+            if (ch > maxH) maxH = ch
           }
-          val cSpecH = if (fixedHeightPx > 0) {
-            MeasureSpec.makeMeasureSpec(max(0, fixedHeightPx - padT - padB), MeasureSpec.AT_MOST)
-          } else {
-            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        } else {
+          val totalGap = if (visibleCount > 1) gapPx * (visibleCount - 1) else 0
+          val availNoGap = max(0, innerW - totalGap)
+          var nonFlexW = 0
+          for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            if (child.visibility == View.GONE || childFlex(child) > 0f) continue
+            val cSpecW = when {
+              child is NitroTemplateImageView && child.fixedWidthPx > 0 ->
+                MeasureSpec.makeMeasureSpec(child.fixedWidthPx, MeasureSpec.EXACTLY)
+              child is NitroTemplateBox && child.fixedWidthPx > 0 ->
+                MeasureSpec.makeMeasureSpec(child.fixedWidthPx, MeasureSpec.EXACTLY)
+              else -> MeasureSpec.makeMeasureSpec(availNoGap, MeasureSpec.AT_MOST)
+            }
+            child.measure(cSpecW, cSpecH)
+            nonFlexW += child.measuredWidth
           }
-          child.measure(cSpecW, cSpecH)
-          usedW += child.measuredWidth
-          val ch = child.measuredHeight + childMarginV(child)
-          if (ch > maxH) maxH = ch
+
+          if (totalFlex > 0f) {
+            val remForFlex = max(0, innerW - totalGap - nonFlexW)
+            for (i in 0 until childCount) {
+              val child = getChildAt(i)
+              if (child.visibility == View.GONE) continue
+              val fx = childFlex(child)
+              if (fx <= 0f) continue
+              val allocW = (remForFlex * (fx / totalFlex)).toInt().coerceAtLeast(0)
+              child.measure(MeasureSpec.makeMeasureSpec(allocW, MeasureSpec.EXACTLY), cSpecH)
+            }
+          } else if (totalShrink > 0f && nonFlexW + totalGap > innerW) {
+            val overflow = (nonFlexW + totalGap) - innerW
+            for (i in 0 until childCount) {
+              val child = getChildAt(i)
+              if (child.visibility == View.GONE) continue
+              val fsr = childFlexShrink(child)
+              if (fsr <= 0f) continue
+              val cut = (overflow * (fsr / totalShrink)).toInt()
+              val shrunkW = max(0, child.measuredWidth - cut)
+              val mode = if (child is NitroTemplateBox) MeasureSpec.EXACTLY else MeasureSpec.AT_MOST
+              child.measure(MeasureSpec.makeMeasureSpec(shrunkW, mode), cSpecH)
+            }
+          }
+
+          var seen = 0
+          for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            if (child.visibility == View.GONE) continue
+            if (seen > 0) usedW += gapPx
+            seen++
+            usedW += child.measuredWidth
+            val ch = child.measuredHeight + childMarginV(child)
+            if (ch > maxH) maxH = ch
+          }
         }
         val finalW = if (fixedWidthPx > 0) fixedWidthPx else if (wMode == MeasureSpec.EXACTLY && maxWidthPercent <= 0f) wSize else min(targetW, padL + usedW + padR)
         val finalH = if (fixedHeightPx > 0) fixedHeightPx else padT + maxH + padB
@@ -562,6 +702,20 @@ internal class NativeTemplateEngine {
 
     private fun childMarginV(child: View): Int = childMarginTop(child) + childMarginBottom(child)
 
+    private fun childFlex(child: View): Float = when (child) {
+      is NitroTemplateBox -> child.flex
+      is NitroTemplateImageView -> child.flex
+      is NitroTemplateTextView -> child.flex
+      else -> 0f
+    }
+
+    private fun childFlexShrink(child: View): Float = when (child) {
+      is NitroTemplateBox -> child.flexShrink
+      is NitroTemplateImageView -> child.flexShrink
+      is NitroTemplateTextView -> child.flexShrink
+      else -> 0f
+    }
+
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
       val innerW = max(0, (r - l) - padL - padR)
       val innerH = max(0, (b - t) - padT - padB)
@@ -612,6 +766,8 @@ internal class NativeTemplateEngine {
     context: Context,
     val marginTopPx: Int,
     val marginBottomPx: Int,
+    val flex: Float,
+    val flexShrink: Float,
   ) : TextView(context) {
     var boundChunkId = -1
     var boundTextOffset = -1
@@ -626,7 +782,11 @@ internal class NativeTemplateEngine {
     var dynamicAspectRatio: Float,
     val marginTopPx: Int,
     val marginBottomPx: Int,
+    val flex: Float,
+    val flexShrink: Float,
     borderRadiusPx: Float,
+    borderWidthPx: Float,
+    borderColor: Int,
     bgColor: Int,
     resizeMode: Int,
   ) : GenericDraweeView(
@@ -641,8 +801,12 @@ internal class NativeTemplateEngine {
       if (bgColor != Color.TRANSPARENT) {
         placeholderImage = ColorDrawable(bgColor)
       }
-      if (borderRadiusPx > 0f) {
-        roundingParams = RoundingParams.fromCornersRadius(borderRadiusPx)
+      if (borderRadiusPx > 0f || borderWidthPx > 0f) {
+        val rp = if (borderRadiusPx > 0f) RoundingParams.fromCornersRadius(borderRadiusPx) else RoundingParams()
+        if (borderWidthPx > 0f) {
+          rp.setBorder(borderColor, borderWidthPx)
+        }
+        roundingParams = rp
       }
     }.build(),
   ) {
@@ -666,7 +830,13 @@ internal class NativeTemplateEngine {
 
   internal sealed class NodeBinding {
     class TextBind(val view: NitroTemplateTextView, val textField: Int, val colorField: Int) : NodeBinding()
-    class ImageBind(val view: NitroTemplateImageView, val uriField: Int, val aspectField: Int, val fallbackAspect: Float) : NodeBinding()
+    class ImageBind(
+      val view: NitroTemplateImageView,
+      val uriField: Int,
+      val aspectField: Int,
+      val fallbackAspect: Float,
+      val hardwareBitmap: Boolean,
+    ) : NodeBinding()
     class BoxBind(val view: NitroTemplateBox, val bgColorField: Int, val alignSelfField: Int) : NodeBinding()
     class VisibleBind(val view: View, val visibleField: Int) : NodeBinding()
   }
@@ -1134,8 +1304,20 @@ internal class NativeTemplateEngine {
       for (f in imgFields) {
         val off = chunk.getStringOffset(local, f)
         if (off < 0 || !chunk.markPrefetched(off)) continue
-        val req = chunk.getImageRequest(local, f, context, targetW, targetW) ?: continue
-        if (!pipeline.isInBitmapMemoryCache(req.sourceUri)) {
+        val req = chunk.getImageRequest(
+          localIdx = local,
+          fieldIdx = f,
+          context = context,
+          resizeW = targetW,
+          resizeH = targetW,
+          hardwareBitmap = curSchema.isHwImageField(f),
+        ) ?: continue
+        val inCache = try {
+          pipeline.isInBitmapMemoryCache(req)
+        } catch (_: Throwable) {
+          pipeline.isInBitmapMemoryCache(req.sourceUri)
+        }
+        if (!inCache) {
           pipeline.prefetchToBitmapCache(req, null)
         }
       }
@@ -1218,19 +1400,44 @@ internal class NativeTemplateEngine {
               if (iv.boundUriOffset != -1) {
                 iv.controller = null
                 iv.boundUriOffset = -1
+                iv.boundChunkId = -1
               }
             } else {
               val bucket = (max(reqW, reqH) + 63) and 63.inv()
               if (iv.boundChunkId != chunk.chunkId || iv.boundUriOffset != off || iv.boundResizeW != bucket) {
-                val req = chunk.getImageRequest(localIdx, b.uriField, context, bucket, bucket)
+                val req = chunk.getImageRequest(
+                  localIdx = localIdx,
+                  fieldIdx = b.uriField,
+                  context = context,
+                  resizeW = bucket,
+                  resizeH = bucket,
+                  hardwareBitmap = b.hardwareBitmap,
+                )
                 if (req != null) {
+                  val inMemCache = try {
+                    Fresco.getImagePipeline().isInBitmapMemoryCache(req)
+                  } catch (_: Throwable) {
+                    false
+                  }
+                  val prevController = if (inMemCache) {
+                    iv.controller
+                  } else {
+                    // Immediately clear stale recycled bitmap before kicking off async decode/fetch
+                    // so the recycled cell shows its placeholder/backgroundColor instead of the old image.
+                    iv.controller = null
+                    null
+                  }
                   iv.controller = Fresco.newDraweeControllerBuilder()
                     .setImageRequest(req)
-                    .setOldController(iv.controller)
+                    .setOldController(prevController)
                     .build()
                   iv.boundChunkId = chunk.chunkId
                   iv.boundUriOffset = off
                   iv.boundResizeW = bucket
+                } else if (iv.boundUriOffset != -1) {
+                  iv.controller = null
+                  iv.boundUriOffset = -1
+                  iv.boundChunkId = -1
                 }
               }
             }
@@ -1294,11 +1501,15 @@ internal class NativeTemplateEngine {
           fixedWidthPx = if (spec.widthDp > 0f) (spec.widthDp * density).roundToInt() else -1,
           fixedHeightPx = if (spec.heightDp > 0f) (spec.heightDp * density).roundToInt() else -1,
           maxWidthPercent = spec.maxWidthPercent,
+          flex = spec.flex,
+          flexShrink = spec.flexShrink,
           alignItems = spec.alignItems,
           alignSelf = spec.alignSelf,
           bgColor = spec.bgColor,
           hasBg = spec.hasBg,
           borderRadiusPx = spec.borderRadiusDp * density,
+          borderWidthPx = if (spec.borderWidthDp > 0f) max(1, (spec.borderWidthDp * density).roundToInt()) else 0,
+          borderColor = spec.borderColor,
           borderBottomPx = if (spec.borderBottomWidthDp > 0f) max(1, (spec.borderBottomWidthDp * density).roundToInt()) else 0,
           borderBottomColor = spec.borderBottomColor,
         )
@@ -1315,6 +1526,8 @@ internal class NativeTemplateEngine {
           context = context,
           marginTopPx = (spec.marginTopDp * density).roundToInt(),
           marginBottomPx = (spec.marginBottomDp * density).roundToInt(),
+          flex = spec.flex,
+          flexShrink = spec.flexShrink,
         )
         tv.includeFontPadding = false
         tv.gravity = Gravity.START or Gravity.TOP
@@ -1354,7 +1567,11 @@ internal class NativeTemplateEngine {
           dynamicAspectRatio = spec.aspectRatio,
           marginTopPx = (spec.marginTopDp * density).roundToInt(),
           marginBottomPx = (spec.marginBottomDp * density).roundToInt(),
+          flex = spec.flex,
+          flexShrink = spec.flexShrink,
           borderRadiusPx = spec.borderRadiusDp * density,
+          borderWidthPx = if (spec.borderWidthDp > 0f) max(1f, spec.borderWidthDp * density) else 0f,
+          borderColor = spec.borderColor,
           bgColor = spec.bgColor,
           resizeMode = spec.resizeMode,
         )
@@ -1367,7 +1584,15 @@ internal class NativeTemplateEngine {
           iv.setImageURI(uri)
         }
         if (spec.uriField >= 0 || spec.aspectRatioField >= 0) {
-          bindings.add(NodeBinding.ImageBind(iv, spec.uriField, spec.aspectRatioField, spec.aspectRatio))
+          bindings.add(
+            NodeBinding.ImageBind(
+              view = iv,
+              uriField = spec.uriField,
+              aspectField = spec.aspectRatioField,
+              fallbackAspect = spec.aspectRatio,
+              hardwareBitmap = spec.androidHardwareBitmap,
+            ),
+          )
         }
         iv
       }
@@ -1396,11 +1621,17 @@ internal class NativeTemplateEngine {
     } else {
       IntArray(0)
     }
+    val hwImgArr = root.optJSONArray("hwImgFs")
+    val hwImgFs = if (hwImgArr != null) {
+      IntArray(hwImgArr.length()) { hwImgArr.getInt(it) }
+    } else {
+      IntArray(0)
+    }
     val tmplsArr = root.getJSONArray("tmpls")
     val roots = Array(tmplsArr.length()) { i ->
       parseNode(tmplsArr.getJSONObject(i).getJSONObject("root"))
     }
-    return TemplateSchema(ns, nn, nidF, nidP, tidF, imgFs, roots)
+    return TemplateSchema(ns, nn, nidF, nidP, tidF, imgFs, hwImgFs, roots)
   }
 
   private fun parseNode(obj: JSONObject): NodeSpec {
@@ -1413,6 +1644,7 @@ internal class NativeTemplateEngine {
     val hasBg = obj.has("bg")
     val bgColor = if (hasBg) parseColorCached(obj.optString("bg")) else Color.TRANSPARENT
     val textColor = if (obj.has("col")) parseColorCached(obj.optString("col")) else Color.BLACK
+    val borderColor = if (obj.has("bc")) parseColorCached(obj.optString("bc")) else Color.TRANSPARENT
     val bbc = if (obj.has("bbc")) parseColorCached(obj.optString("bbc")) else Color.TRANSPARENT
 
     return NodeSpec(
@@ -1421,6 +1653,8 @@ internal class NativeTemplateEngine {
       hasBg = hasBg,
       bgColorField = obj.optInt("bgF", -1),
       borderRadiusDp = obj.optDouble("br", 0.0).toFloat(),
+      borderWidthDp = obj.optDouble("bw", 0.0).toFloat(),
+      borderColor = borderColor,
       borderBottomWidthDp = obj.optDouble("bbw", 0.0).toFloat(),
       borderBottomColor = bbc,
       padL = obj.optDouble("pl", 0.0).toFloat(),
@@ -1433,6 +1667,8 @@ internal class NativeTemplateEngine {
       widthDp = obj.optDouble("w", -1.0).toFloat(),
       heightDp = obj.optDouble("h", -1.0).toFloat(),
       maxWidthPercent = obj.optDouble("mwp", -1.0).toFloat(),
+      flex = obj.optDouble("fx", 0.0).toFloat(),
+      flexShrink = obj.optDouble("fsr", 0.0).toFloat(),
       alignItems = obj.optInt("ai", ALIGN_STRETCH),
       alignSelf = obj.optInt("as", -1),
       alignSelfField = obj.optInt("asF", -1),
@@ -1451,6 +1687,7 @@ internal class NativeTemplateEngine {
       aspectRatio = obj.optDouble("ar", 0.0).toFloat(),
       aspectRatioField = obj.optInt("arF", -1),
       resizeMode = obj.optInt("rm", 0),
+      androidHardwareBitmap = obj.optInt("ahb", 0) != 0,
       children = children,
     )
   }

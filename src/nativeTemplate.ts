@@ -5,6 +5,7 @@ import {NitroModules} from './nitroModules';
 export type NativeTemplateAlign = 'flex-start' | 'center' | 'flex-end' | 'stretch';
 export type NativeTemplateFontWeight = 'normal' | '500' | '600' | '700' | 'bold';
 export type NativeTemplateResizeMode = 'cover' | 'contain' | 'stretch';
+export type NativeTemplateIosTextRenderer = 'label' | 'core-text';
 
 export interface NativeTemplateBoxNode {
   type: 'column' | 'row' | 'box';
@@ -12,6 +13,8 @@ export interface NativeTemplateBoxNode {
   backgroundColor?: string;
   backgroundColorField?: string;
   borderRadius?: number;
+  borderWidth?: number;
+  borderColor?: string;
   borderBottomWidth?: number;
   borderBottomColor?: string;
   padding?: number;
@@ -23,6 +26,8 @@ export interface NativeTemplateBoxNode {
   width?: number;
   height?: number;
   maxWidthPercent?: number;
+  flex?: number;
+  flexShrink?: number;
   alignItems?: NativeTemplateAlign;
   alignSelf?: NativeTemplateAlign;
   alignSelfField?: string;
@@ -42,6 +47,14 @@ export interface NativeTemplateTextNode {
   color?: string;
   colorField?: string;
   maxLines?: number;
+  /**
+   * iOS-only single-line text renderer. When set to `'core-text'` alongside `maxLines: 1`,
+   * shapes and draws the line via CoreText (`CTLine`) in a lightweight `CALayer`, bypassing
+   * `UILabel`/TextKit overhead. Ignored on Android and when `maxLines !== 1`.
+   */
+  iosRenderer?: NativeTemplateIosTextRenderer;
+  flex?: number;
+  flexShrink?: number;
   marginTop?: number;
   marginBottom?: number;
   visibleField?: string;
@@ -58,8 +71,18 @@ export interface NativeTemplateImageNode {
   aspectRatio?: number;
   aspectRatioField?: string;
   borderRadius?: number;
+  borderWidth?: number;
+  borderColor?: string;
   backgroundColor?: string;
   resizeMode?: NativeTemplateResizeMode;
+  /**
+   * Android-only opt-in (API 29+, images >= 128px): copies decoded Fresco bitmaps into
+   * `Bitmap.Config.HARDWARE` GPU buffers to avoid duplicate Java/native heap backing stores.
+   * Ignored on iOS and below Android 10.
+   */
+  androidHardwareBitmap?: boolean;
+  flex?: number;
+  flexShrink?: number;
   marginTop?: number;
   marginBottom?: number;
   visibleField?: string;
@@ -111,6 +134,8 @@ interface WireNode {
   bg?: string;
   bgF?: number;
   br?: number;
+  bw?: number;
+  bc?: string;
   bbw?: number;
   bbc?: string;
   pl?: number;
@@ -123,6 +148,8 @@ interface WireNode {
   w?: number;
   h?: number;
   mwp?: number;
+  fx?: number;
+  fsr?: number;
   ai?: number;
   as?: number;
   asF?: number;
@@ -136,11 +163,13 @@ interface WireNode {
   col?: string;
   colF?: number;
   ml?: number;
+  ir?: number;
   uri?: string;
   uriF?: number;
   ar?: number;
   arF?: number;
   rm?: number;
+  ahb?: number;
   ch?: WireNode[];
 }
 
@@ -213,6 +242,7 @@ export function compileNativeTemplate<T>(config: NativeTemplateConfig<T>): Compi
   const numberFields: string[] = [];
   const numberFieldMap = new Map<string, number>();
   const imageFieldSet = new Set<number>();
+  const hwImageFieldSet = new Set<number>();
 
   const strIdx = (name: string | undefined): number | undefined => {
     if (!name) return undefined;
@@ -240,6 +270,8 @@ export function compileNativeTemplate<T>(config: NativeTemplateConfig<T>): Compi
     const out: WireNode = {t: node.type};
     if (node.marginTop != null) out.mt = node.marginTop;
     if (node.marginBottom != null) out.mb = node.marginBottom;
+    if (node.flex != null && node.flex > 0) out.fx = node.flex;
+    if (node.flexShrink != null && node.flexShrink > 0) out.fsr = node.flexShrink;
     if (node.visibleField != null) out.visF = numIdx(node.visibleField);
     if (node.pressAction != null) out.act = node.pressAction;
 
@@ -247,6 +279,8 @@ export function compileNativeTemplate<T>(config: NativeTemplateConfig<T>): Compi
       if (node.backgroundColor != null) out.bg = node.backgroundColor;
       if (node.backgroundColorField != null) out.bgF = strIdx(node.backgroundColorField);
       if (node.borderRadius != null) out.br = node.borderRadius;
+      if (node.borderWidth != null && node.borderWidth > 0) out.bw = node.borderWidth;
+      if (node.borderColor != null) out.bc = node.borderColor;
       if (node.borderBottomWidth != null) out.bbw = node.borderBottomWidth;
       if (node.borderBottomColor != null) out.bbc = node.borderBottomColor;
       const p = node.padding ?? 0;
@@ -280,21 +314,28 @@ export function compileNativeTemplate<T>(config: NativeTemplateConfig<T>): Compi
       if (node.color != null) out.col = node.color;
       if (node.colorField != null) out.colF = strIdx(node.colorField);
       if (node.maxLines != null) out.ml = node.maxLines;
+      if (node.iosRenderer === 'core-text' && node.maxLines === 1) out.ir = 1;
     } else if (node.type === 'image') {
       if (node.uri != null) out.uri = node.uri;
       if (node.uriField != null) {
         const idx = strIdx(node.uriField)!;
         out.uriF = idx;
         imageFieldSet.add(idx);
+        if (node.androidHardwareBitmap === true) {
+          hwImageFieldSet.add(idx);
+        }
       }
       if (node.width != null) out.w = node.width;
       if (node.height != null) out.h = node.height;
       if (node.aspectRatio != null) out.ar = node.aspectRatio;
       if (node.aspectRatioField != null) out.arF = numIdx(node.aspectRatioField);
       if (node.borderRadius != null) out.br = node.borderRadius;
+      if (node.borderWidth != null && node.borderWidth > 0) out.bw = node.borderWidth;
+      if (node.borderColor != null) out.bc = node.borderColor;
       if (node.backgroundColor != null) out.bg = node.backgroundColor;
       const rm = encodeResizeMode(node.resizeMode);
       if (rm !== undefined) out.rm = rm;
+      if (node.androidHardwareBitmap === true) out.ahb = 1;
     }
     return out;
   };
@@ -318,6 +359,7 @@ export function compileNativeTemplate<T>(config: NativeTemplateConfig<T>): Compi
     nidP: config.nativeIdPrefix ?? '',
     tidF: testIdFieldIdx,
     imgFs: Array.from(imageFieldSet),
+    ...(hwImageFieldSet.size > 0 ? {hwImgFs: Array.from(hwImageFieldSet)} : {}),
     tmpls: wireTemplates,
   });
 

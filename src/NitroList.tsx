@@ -3994,23 +3994,25 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     (reqStart: number, reqCount: number) => {
       const hostId = nativeHostIdRef.current;
       const compiled = compiledNativeTemplate;
+      const liveItems = dataSource != null ? dataSourceLiveRef.current.view : items;
+      const liveCount = itemCountRef.current;
       if (
         !nativeTemplateActive ||
         hostId <= 0 ||
         compiled == null ||
         nativeTemplate == null ||
-        itemCount <= 0
+        liveCount <= 0
       ) {
         return;
       }
-      const start = Math.max(0, Math.min(itemCount - 1, Math.trunc(reqStart)));
+      const start = Math.max(0, Math.min(liveCount - 1, Math.trunc(reqStart)));
       const count = Math.min(
-        itemCount - start,
+        liveCount - start,
         Math.max(1, Math.min(2048, Math.trunc(reqCount))),
       );
       if (count <= 0) return;
-      const buf = packNativeTemplateChunk(items, start, count, compiled, nativeTemplate);
-      setNativeTemplateData(hostId, start, count, itemCount, false, buf);
+      const buf = packNativeTemplateChunk(liveItems, start, count, compiled, nativeTemplate);
+      setNativeTemplateData(hostId, start, count, liveCount, false, buf);
     },
   );
 
@@ -4019,23 +4021,27 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     (centerIndex: number) => {
       const hostId = nativeHostIdRef.current;
       const compiled = compiledNativeTemplate;
+      const liveItems = dataSource != null ? dataSourceLiveRef.current.view : items;
+      const liveCount = itemCountRef.current;
       if (
         !nativeTemplateActive ||
         hostId <= 0 ||
         compiled == null ||
         nativeTemplate == null ||
-        itemCount <= 0
+        liveCount <= 0
       ) {
         return;
       }
       const range = packedNativeRangeRef.current;
-      if (centerIndex < range.headEnd || centerIndex >= range.tailStart) return;
+      if (dataSource == null && (centerIndex < range.headEnd || centerIndex >= range.tailStart)) {
+        return;
+      }
       const start = Math.max(0, centerIndex - 512);
-      const end = Math.min(itemCount, centerIndex + 512);
+      const end = Math.min(liveCount, centerIndex + 512);
       const count = end - start;
       if (count <= 0) return;
-      const buf = packNativeTemplateChunk(items, start, count, compiled, nativeTemplate);
-      setNativeTemplateData(hostId, start, count, itemCount, false, buf);
+      const buf = packNativeTemplateChunk(liveItems, start, count, compiled, nativeTemplate);
+      setNativeTemplateData(hostId, start, count, liveCount, false, buf);
     },
   );
   const packNativeTemplateAroundIndexRef = useRef(packNativeTemplateAroundIndex);
@@ -4627,17 +4633,32 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
               );
               setNativeTemplateData(hostId, 0, packCount, nextLen, false, buf);
             }
-          } else {
-            const packCount = Math.min(nextLen, 1024);
-            if (packCount > 0) {
+          } else if (singleOp != null && singleOp.type === 'update') {
+            const updStart = Math.max(0, Math.min(nextLen - 1, singleOp.index));
+            const updCount = Math.min(nextLen - updStart, Math.max(1, Math.min(2048, singleOp.count)));
+            if (updCount > 0) {
               const buf = packNativeTemplateChunk(
                 nextView,
-                0,
-                packCount,
+                updStart,
+                updCount,
                 compiledNativeTemplate,
                 nativeTemplate,
               );
-              setNativeTemplateData(hostId, 0, packCount, nextLen, true, buf);
+              setNativeTemplateData(hostId, updStart, updCount, nextLen, false, buf);
+            }
+          } else {
+            const anchorCenter = Math.max(0, Math.min(nextLen - 1, latestRangeRef.current.start));
+            const winStart = nextLen <= 1024 ? 0 : Math.max(0, anchorCenter - 256);
+            const winCount = Math.min(nextLen - winStart, 1024);
+            if (winCount > 0) {
+              const buf = packNativeTemplateChunk(
+                nextView,
+                winStart,
+                winCount,
+                compiledNativeTemplate,
+                nativeTemplate,
+              );
+              setNativeTemplateData(hostId, winStart, winCount, nextLen, true, buf);
             }
           }
           syncNativeHostNow(hostId);

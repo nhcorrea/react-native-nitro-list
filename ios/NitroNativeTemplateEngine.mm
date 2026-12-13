@@ -1,5 +1,6 @@
 #import "NitroNativeTemplateEngine.h"
 
+#import <CoreText/CoreText.h>
 #import <QuartzCore/QuartzCore.h>
 
 #include <algorithm>
@@ -199,6 +200,8 @@ struct NodeSpec {
   bool hasBg = false;
   int32_t bgColorField = -1;
   CGFloat borderRadius = 0.0;
+  CGFloat borderWidth = 0.0;
+  UIColor* borderColor = nil;
   CGFloat borderBottomWidth = 0.0;
   UIColor* borderBottomColor = nil;
   CGFloat padL = 0.0;
@@ -211,6 +214,8 @@ struct NodeSpec {
   CGFloat width = -1.0;
   CGFloat height = -1.0;
   CGFloat maxWidthPercent = -1.0;
+  CGFloat flex = 0.0;
+  CGFloat flexShrink = 0.0;
   int32_t alignItems = kAlignStretch;
   int32_t alignSelf = -1;
   int32_t alignSelfField = -1;
@@ -224,6 +229,7 @@ struct NodeSpec {
   UIColor* textColor = nil;
   int32_t textColorField = -1;
   int32_t maxLines = 0;
+  int32_t iosRenderer = 0;
   NSString* staticUri = nil;
   int32_t uriField = -1;
   CGFloat aspectRatio = 0.0;
@@ -254,6 +260,12 @@ NodeSpec parseNodeSpec(NSDictionary* obj) {
   }
   if (obj[@"bgF"] != nil) s.bgColorField = [obj[@"bgF"] intValue];
   if (obj[@"br"] != nil) s.borderRadius = [obj[@"br"] doubleValue];
+  if (obj[@"bw"] != nil) s.borderWidth = [obj[@"bw"] doubleValue];
+  if ([obj[@"bc"] isKindOfClass:[NSString class]]) {
+    s.borderColor = parseColorCached(obj[@"bc"]);
+  } else {
+    s.borderColor = UIColor.clearColor;
+  }
   if (obj[@"bbw"] != nil) s.borderBottomWidth = [obj[@"bbw"] doubleValue];
   if ([obj[@"bbc"] isKindOfClass:[NSString class]]) {
     s.borderBottomColor = parseColorCached(obj[@"bbc"]);
@@ -270,6 +282,8 @@ NodeSpec parseNodeSpec(NSDictionary* obj) {
   if (obj[@"w"] != nil) s.width = [obj[@"w"] doubleValue];
   if (obj[@"h"] != nil) s.height = [obj[@"h"] doubleValue];
   if (obj[@"mwp"] != nil) s.maxWidthPercent = [obj[@"mwp"] doubleValue];
+  if (obj[@"fx"] != nil) s.flex = [obj[@"fx"] doubleValue];
+  if (obj[@"fsr"] != nil) s.flexShrink = [obj[@"fsr"] doubleValue];
   if (obj[@"ai"] != nil) s.alignItems = [obj[@"ai"] intValue];
   if (obj[@"as"] != nil) s.alignSelf = [obj[@"as"] intValue];
   if (obj[@"asF"] != nil) s.alignSelfField = [obj[@"asF"] intValue];
@@ -289,6 +303,7 @@ NodeSpec parseNodeSpec(NSDictionary* obj) {
   }
   if (obj[@"colF"] != nil) s.textColorField = [obj[@"colF"] intValue];
   if (obj[@"ml"] != nil) s.maxLines = [obj[@"ml"] intValue];
+  if (obj[@"ir"] != nil) s.iosRenderer = [obj[@"ir"] intValue];
   if ([obj[@"uri"] isKindOfClass:[NSString class]]) s.staticUri = obj[@"uri"];
   if (obj[@"uriF"] != nil) s.uriField = [obj[@"uriF"] intValue];
   if (obj[@"ar"] != nil) s.aspectRatio = [obj[@"ar"] doubleValue];
@@ -549,9 +564,19 @@ private:
 @protocol NLTemplateLayoutNode <NSObject>
 @property(nonatomic, assign) CGFloat nlMarginTop;
 @property(nonatomic, assign) CGFloat nlMarginBottom;
+@property(nonatomic, assign) CGFloat nlFlex;
+@property(nonatomic, assign) CGFloat nlFlexShrink;
 @property(nonatomic, assign) CGSize nlMeasuredSize;
 - (CGSize)nlMeasureForMaxWidth:(CGFloat)maxWidth exactWidth:(BOOL)exactWidth;
 - (void)nlLayoutInRect:(CGRect)rect;
+@end
+
+@protocol NLTemplateTextNode <NLTemplateLayoutNode>
+@property(nonatomic, assign) int32_t boundChunkId;
+@property(nonatomic, assign) int32_t boundTextOffset;
+@property(nonatomic, assign) int32_t boundColorOffset;
+@property(nonatomic, strong) UIColor* textColor;
+- (void)nlSetTextString:(NSString*)text;
 @end
 
 @interface NLTemplateTapTarget : NSObject
@@ -572,9 +597,11 @@ private:
 }
 @end
 
-@interface NLTemplateLabel : UILabel <NLTemplateLayoutNode>
+@interface NLTemplateLabel : UILabel <NLTemplateTextNode>
 @property(nonatomic, assign) CGFloat nlMarginTop;
 @property(nonatomic, assign) CGFloat nlMarginBottom;
+@property(nonatomic, assign) CGFloat nlFlex;
+@property(nonatomic, assign) CGFloat nlFlexShrink;
 @property(nonatomic, assign) CGSize nlMeasuredSize;
 @property(nonatomic, assign) CGFloat nlLineHeight;
 @property(nonatomic, assign) int32_t boundChunkId;
@@ -630,9 +657,267 @@ private:
 
 @end
 
+// ---- Single-Line CoreText Layer Renderer (opt-in via iosRenderer: 'core-text') ----
+
+@interface NLTemplateTextLineLayer : CALayer
+@property(nonatomic, assign) CGFloat ascent;
+@property(nonatomic, assign) CGFloat descent;
+@property(nonatomic, assign) CGFloat contentHeight;
+@property(nonatomic, assign) CGFloat bottomOverhang;
+- (void)setCTLine:(nullable CTLineRef)line;
+@end
+
+@implementation NLTemplateTextLineLayer {
+  CTLineRef _line;
+}
+
+- (void)dealloc {
+  if (_line != NULL) {
+    CFRelease(_line);
+    _line = NULL;
+  }
+}
+
+- (void)setCTLine:(nullable CTLineRef)line {
+  if (_line == line) return;
+  if (_line != NULL) {
+    CFRelease(_line);
+    _line = NULL;
+  }
+  if (line != NULL) {
+    _line = (CTLineRef)CFRetain(line);
+  }
+  [self setNeedsDisplay];
+}
+
+- (void)drawInContext:(CGContextRef)ctx {
+  if (_line == NULL) return;
+  CGContextSaveGState(ctx);
+  CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
+  CGContextTranslateCTM(ctx, 0.0, self.bounds.size.height);
+  CGContextScaleCTM(ctx, 1.0, -1.0);
+  const CGFloat lineH = _ascent + _descent;
+  const CGFloat baselineFromViewBottom =
+      std::floor((_contentHeight - lineH) * 0.5 + _descent);
+  const CGFloat baselineY = _bottomOverhang + baselineFromViewBottom;
+  CGContextSetTextPosition(ctx, 0.0, baselineY);
+  CTLineDraw(_line, ctx);
+  CGContextRestoreGState(ctx);
+}
+
+@end
+
+@interface NLTemplateCoreTextView : UIView <NLTemplateTextNode>
+@property(nonatomic, assign) CGFloat nlMarginTop;
+@property(nonatomic, assign) CGFloat nlMarginBottom;
+@property(nonatomic, assign) CGFloat nlFlex;
+@property(nonatomic, assign) CGFloat nlFlexShrink;
+@property(nonatomic, assign) CGSize nlMeasuredSize;
+@property(nonatomic, assign) CGFloat nlLineHeight;
+@property(nonatomic, strong) UIFont* font;
+@property(nonatomic, strong) UIColor* textColor;
+@property(nonatomic, assign) int32_t boundChunkId;
+@property(nonatomic, assign) int32_t boundTextOffset;
+@property(nonatomic, assign) int32_t boundColorOffset;
+- (void)nlSetTextString:(NSString*)text;
+@end
+
+@implementation NLTemplateCoreTextView {
+  NSString* _text;
+  CTLineRef _fullLine;
+  CTLineRef _drawnLine;
+  CGFloat _ascent;
+  CGFloat _descent;
+  CGFloat _leading;
+  CGFloat _intrinsicWidth;
+  CGFloat _glyphMinY;
+  CGFloat _glyphMaxY;
+  CGFloat _drawnMaxWidth;
+  BOOL _lineDirty;
+  NLTemplateTextLineLayer* _lineLayer;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    _boundChunkId = -1;
+    _boundTextOffset = -1;
+    _boundColorOffset = -1;
+    _drawnMaxWidth = -1.0;
+    _lineDirty = YES;
+    _font = [UIFont systemFontOfSize:14.0];
+    _textColor = UIColor.blackColor;
+    _text = @"";
+    self.backgroundColor = UIColor.clearColor;
+    self.opaque = NO;
+    self.clipsToBounds = NO;
+    self.isAccessibilityElement = YES;
+    self.accessibilityTraits = UIAccessibilityTraitStaticText;
+
+    _lineLayer = [[NLTemplateTextLineLayer alloc] init];
+    _lineLayer.opaque = NO;
+    _lineLayer.actions = @{
+      @"bounds": NSNull.null,
+      @"position": NSNull.null,
+      @"contents": NSNull.null,
+    };
+    [self.layer addSublayer:_lineLayer];
+  }
+  return self;
+}
+
+- (void)dealloc {
+  if (_fullLine != NULL) {
+    CFRelease(_fullLine);
+    _fullLine = NULL;
+  }
+  if (_drawnLine != NULL) {
+    CFRelease(_drawnLine);
+    _drawnLine = NULL;
+  }
+}
+
+- (void)invalidateLines {
+  if (_fullLine != NULL) {
+    CFRelease(_fullLine);
+    _fullLine = NULL;
+  }
+  if (_drawnLine != NULL) {
+    CFRelease(_drawnLine);
+    _drawnLine = NULL;
+  }
+  _drawnMaxWidth = -1.0;
+  _lineDirty = YES;
+}
+
+- (void)setFont:(UIFont*)font {
+  UIFont* next = font != nil ? font : [UIFont systemFontOfSize:14.0];
+  if (_font == next || [_font isEqual:next]) return;
+  _font = next;
+  [self invalidateLines];
+}
+
+- (void)setTextColor:(UIColor*)textColor {
+  UIColor* next = textColor != nil ? textColor : UIColor.blackColor;
+  if (_textColor == next || [_textColor isEqual:next]) return;
+  _textColor = next;
+  [self invalidateLines];
+}
+
+- (void)nlSetTextString:(NSString*)text {
+  NSString* safe = text != nil ? text : @"";
+  _text = [safe copy];
+  self.accessibilityLabel = _text;
+  [self invalidateLines];
+}
+
+- (void)ensureFullLine {
+  if (!_lineDirty && _fullLine != NULL) return;
+  _lineDirty = NO;
+  if (_fullLine != NULL) {
+    CFRelease(_fullLine);
+    _fullLine = NULL;
+  }
+  if (_text.length == 0) {
+    _ascent = _font.ascender;
+    _descent = -_font.descender;
+    _leading = std::max<CGFloat>(0.0, _font.leading);
+    _intrinsicWidth = 0.0;
+    _glyphMinY = -_descent;
+    _glyphMaxY = _ascent;
+    return;
+  }
+  NSDictionary* attrs = @{
+    NSFontAttributeName: _font,
+    NSForegroundColorAttributeName: _textColor,
+  };
+  NSAttributedString* attrStr = [[NSAttributedString alloc] initWithString:_text attributes:attrs];
+  _fullLine = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)attrStr);
+  _ascent = 0.0;
+  _descent = 0.0;
+  _leading = 0.0;
+  _intrinsicWidth =
+      static_cast<CGFloat>(CTLineGetTypographicBounds(_fullLine, &_ascent, &_descent, &_leading));
+  const CGRect glyphRect =
+      CTLineGetBoundsWithOptions(_fullLine, kCTLineBoundsUseGlyphPathBounds);
+  _glyphMinY = CGRectIsEmpty(glyphRect) ? -_descent : CGRectGetMinY(glyphRect);
+  _glyphMaxY = CGRectIsEmpty(glyphRect) ? _ascent : CGRectGetMaxY(glyphRect);
+}
+
+- (void)ensureDrawnLineForWidth:(CGFloat)avail {
+  if (!_lineDirty && _drawnMaxWidth >= 0.0 && std::abs(_drawnMaxWidth - avail) < 0.25) {
+    return;
+  }
+  [self ensureFullLine];
+  if (_drawnLine != NULL) {
+    CFRelease(_drawnLine);
+    _drawnLine = NULL;
+  }
+  _drawnMaxWidth = avail;
+  if (_fullLine == NULL) {
+    [_lineLayer setCTLine:NULL];
+    return;
+  }
+  if (_intrinsicWidth > avail + 0.5 && avail > 0.0) {
+    NSDictionary* attrs = @{
+      NSFontAttributeName: _font,
+      NSForegroundColorAttributeName: _textColor,
+    };
+    NSAttributedString* tokenStr = [[NSAttributedString alloc] initWithString:@"\u2026"
+                                                                   attributes:attrs];
+    CTLineRef tokenLine =
+        CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)tokenStr);
+    _drawnLine = CTLineCreateTruncatedLine(_fullLine, avail, kCTLineTruncationEnd, tokenLine);
+    if (tokenLine != NULL) CFRelease(tokenLine);
+    if (_drawnLine == NULL) {
+      _drawnLine = (CTLineRef)CFRetain(_fullLine);
+    }
+  } else {
+    _drawnLine = (CTLineRef)CFRetain(_fullLine);
+  }
+  [_lineLayer setCTLine:_drawnLine];
+}
+
+- (CGSize)nlMeasureForMaxWidth:(CGFloat)maxWidth exactWidth:(BOOL)exactWidth {
+  const CGFloat avail = std::max<CGFloat>(0.0, maxWidth);
+  [self ensureDrawnLineForWidth:avail];
+  const CGFloat rawH = std::ceil(_ascent + _descent + std::max<CGFloat>(0.0, _leading));
+  const CGFloat h = _nlLineHeight > 0.0 ? std::ceil(_nlLineHeight) : rawH;
+  const CGFloat w = exactWidth ? avail : std::min(avail, std::ceil(_intrinsicWidth));
+  _nlMeasuredSize = CGSizeMake(w, h);
+  return _nlMeasuredSize;
+}
+
+- (void)nlLayoutInRect:(CGRect)rect {
+  self.frame = rect;
+  const CGFloat scale =
+      self.traitCollection.displayScale > 0.0 ? self.traitCollection.displayScale : UIScreen.mainScreen.scale;
+  const CGFloat lineH = _ascent + _descent;
+  const CGFloat baselineFromBottom = std::floor((rect.size.height - lineH) * 0.5 + _descent);
+  const CGFloat topExceed = std::max<CGFloat>(0.0, (baselineFromBottom + _glyphMaxY) - rect.size.height);
+  const CGFloat bottomExceed = std::max<CGFloat>(0.0, -(baselineFromBottom + _glyphMinY));
+  const CGFloat topOverhang = topExceed > 0.0 ? std::ceil(topExceed * scale) / scale : 0.0;
+  const CGFloat bottomOverhang = bottomExceed > 0.0 ? std::ceil(bottomExceed * scale) / scale : 0.0;
+
+  _lineLayer.contentsScale = scale;
+  _lineLayer.ascent = _ascent;
+  _lineLayer.descent = _descent;
+  _lineLayer.contentHeight = rect.size.height;
+  _lineLayer.bottomOverhang = bottomOverhang;
+  const CGRect layerFrame = CGRectMake(
+      0.0, -topOverhang, rect.size.width, rect.size.height + topOverhang + bottomOverhang);
+  if (!CGRectEqualToRect(_lineLayer.frame, layerFrame)) {
+    _lineLayer.frame = layerFrame;
+    [_lineLayer setNeedsDisplay];
+  }
+}
+
+@end
+
 @interface NLTemplateImageView : UIImageView <NLTemplateLayoutNode>
 @property(nonatomic, assign) CGFloat nlMarginTop;
 @property(nonatomic, assign) CGFloat nlMarginBottom;
+@property(nonatomic, assign) CGFloat nlFlex;
+@property(nonatomic, assign) CGFloat nlFlexShrink;
 @property(nonatomic, assign) CGSize nlMeasuredSize;
 @property(nonatomic, assign) CGFloat fixedWidth;
 @property(nonatomic, assign) CGFloat fixedHeight;
@@ -698,6 +983,8 @@ private:
 @interface NLTemplateBoxView : UIView <NLTemplateLayoutNode>
 @property(nonatomic, assign) CGFloat nlMarginTop;
 @property(nonatomic, assign) CGFloat nlMarginBottom;
+@property(nonatomic, assign) CGFloat nlFlex;
+@property(nonatomic, assign) CGFloat nlFlexShrink;
 @property(nonatomic, assign) CGSize nlMeasuredSize;
 @property(nonatomic, assign) BOOL isRow;
 @property(nonatomic, assign) CGFloat gap;
@@ -727,34 +1014,109 @@ private:
   NSArray<UIView*>* subs = self.subviews;
 
   if (_isRow) {
-    CGFloat usedW = 0.0;
-    CGFloat maxH = 0.0;
     int visibleCount = 0;
+    CGFloat totalFlex = 0.0;
+    CGFloat totalShrink = 0.0;
     for (UIView* child in subs) {
       if (child.hidden || ![child conformsToProtocol:@protocol(NLTemplateLayoutNode)]) continue;
       id<NLTemplateLayoutNode> node = (id<NLTemplateLayoutNode>)child;
-      if (visibleCount > 0) usedW += _gap;
       visibleCount++;
-      const CGFloat remW = std::max<CGFloat>(0.0, innerW - usedW);
-      BOOL childExact = NO;
-      CGFloat childMax = remW;
-      if ([child isKindOfClass:[NLTemplateImageView class]]) {
-        NLTemplateImageView* iv = (NLTemplateImageView*)child;
-        if (iv.fixedWidth > 0.0) {
-          childMax = iv.fixedWidth;
-          childExact = YES;
+      if (node.nlFlex > 0.0) totalFlex += node.nlFlex;
+      if (node.nlFlexShrink > 0.0) totalShrink += node.nlFlexShrink;
+    }
+
+    CGFloat usedW = 0.0;
+    CGFloat maxH = 0.0;
+    if (totalFlex <= 0.0 && totalShrink <= 0.0) {
+      int seen = 0;
+      for (UIView* child in subs) {
+        if (child.hidden || ![child conformsToProtocol:@protocol(NLTemplateLayoutNode)]) continue;
+        id<NLTemplateLayoutNode> node = (id<NLTemplateLayoutNode>)child;
+        if (seen > 0) usedW += _gap;
+        seen++;
+        const CGFloat remW = std::max<CGFloat>(0.0, innerW - usedW);
+        BOOL childExact = NO;
+        CGFloat childMax = remW;
+        if ([child isKindOfClass:[NLTemplateImageView class]]) {
+          NLTemplateImageView* iv = (NLTemplateImageView*)child;
+          if (iv.fixedWidth > 0.0) {
+            childMax = iv.fixedWidth;
+            childExact = YES;
+          }
+        } else if ([child isKindOfClass:[NLTemplateBoxView class]]) {
+          NLTemplateBoxView* box = (NLTemplateBoxView*)child;
+          if (box.fixedWidth > 0.0) {
+            childMax = box.fixedWidth;
+            childExact = YES;
+          }
         }
-      } else if ([child isKindOfClass:[NLTemplateBoxView class]]) {
-        NLTemplateBoxView* box = (NLTemplateBoxView*)child;
-        if (box.fixedWidth > 0.0) {
-          childMax = box.fixedWidth;
-          childExact = YES;
+        const CGSize cs = [node nlMeasureForMaxWidth:childMax exactWidth:childExact];
+        usedW += cs.width;
+        const CGFloat ch = cs.height + node.nlMarginTop + node.nlMarginBottom;
+        if (ch > maxH) maxH = ch;
+      }
+    } else {
+      const CGFloat totalGap = visibleCount > 1 ? _gap * static_cast<CGFloat>(visibleCount - 1) : 0.0;
+      const CGFloat availNoGap = std::max<CGFloat>(0.0, innerW - totalGap);
+      CGFloat nonFlexW = 0.0;
+      // Pass 1: measure non-flex children first so flex/shrink children receive exact remaining width.
+      for (UIView* child in subs) {
+        if (child.hidden || ![child conformsToProtocol:@protocol(NLTemplateLayoutNode)]) continue;
+        id<NLTemplateLayoutNode> node = (id<NLTemplateLayoutNode>)child;
+        if (node.nlFlex > 0.0) continue;
+        BOOL childExact = NO;
+        CGFloat childMax = availNoGap;
+        if ([child isKindOfClass:[NLTemplateImageView class]]) {
+          NLTemplateImageView* iv = (NLTemplateImageView*)child;
+          if (iv.fixedWidth > 0.0) {
+            childMax = iv.fixedWidth;
+            childExact = YES;
+          }
+        } else if ([child isKindOfClass:[NLTemplateBoxView class]]) {
+          NLTemplateBoxView* box = (NLTemplateBoxView*)child;
+          if (box.fixedWidth > 0.0) {
+            childMax = box.fixedWidth;
+            childExact = YES;
+          }
+        }
+        const CGSize cs = [node nlMeasureForMaxWidth:childMax exactWidth:childExact];
+        nonFlexW += cs.width;
+      }
+
+      if (totalFlex > 0.0) {
+        const CGFloat remForFlex = std::max<CGFloat>(0.0, innerW - totalGap - nonFlexW);
+        for (UIView* child in subs) {
+          if (child.hidden || ![child conformsToProtocol:@protocol(NLTemplateLayoutNode)]) continue;
+          id<NLTemplateLayoutNode> node = (id<NLTemplateLayoutNode>)child;
+          if (node.nlFlex <= 0.0) continue;
+          const CGFloat allocW = std::floor(remForFlex * (node.nlFlex / totalFlex));
+          [node nlMeasureForMaxWidth:allocW exactWidth:YES];
+        }
+      } else if (totalShrink > 0.0 && nonFlexW + totalGap > innerW) {
+        const CGFloat overflow = (nonFlexW + totalGap) - innerW;
+        for (UIView* child in subs) {
+          if (child.hidden || ![child conformsToProtocol:@protocol(NLTemplateLayoutNode)]) continue;
+          id<NLTemplateLayoutNode> node = (id<NLTemplateLayoutNode>)child;
+          if (node.nlFlexShrink <= 0.0) continue;
+          const CGFloat curW = node.nlMeasuredSize.width;
+          const CGFloat cut = overflow * (node.nlFlexShrink / totalShrink);
+          const CGFloat shrunkW = std::max<CGFloat>(0.0, std::floor(curW - cut));
+          const BOOL exact = [child isKindOfClass:[NLTemplateBoxView class]];
+          [node nlMeasureForMaxWidth:shrunkW exactWidth:exact];
         }
       }
-      const CGSize cs = [node nlMeasureForMaxWidth:childMax exactWidth:childExact];
-      usedW += cs.width;
-      const CGFloat ch = cs.height + node.nlMarginTop + node.nlMarginBottom;
-      if (ch > maxH) maxH = ch;
+
+      int seen = 0;
+      for (UIView* child in subs) {
+        if (child.hidden || ![child conformsToProtocol:@protocol(NLTemplateLayoutNode)]) continue;
+        id<NLTemplateLayoutNode> node = (id<NLTemplateLayoutNode>)child;
+        if (seen > 0) usedW += _gap;
+        seen++;
+        const CGSize cs = node.nlMeasuredSize;
+        usedW += cs.width;
+        const CGFloat ch = cs.height + node.nlMarginTop + node.nlMarginBottom;
+        if (ch > maxH) maxH = ch;
+      }
     }
     const CGFloat finalW = _fixedWidth > 0.0
                                ? _fixedWidth
@@ -1086,6 +1448,11 @@ struct PooledCell {
       box.layer.cornerRadius = spec.borderRadius;
       box.clipsToBounds = YES;
     }
+    if (spec.borderWidth > 0.0) {
+      box.layer.borderWidth = spec.borderWidth;
+      box.layer.borderColor =
+          (spec.borderColor != nil ? spec.borderColor : UIColor.clearColor).CGColor;
+    }
     if (spec.borderBottomWidth > 0.0) {
       CALayer* border = [CALayer layer];
       border.backgroundColor = spec.borderBottomColor.CGColor;
@@ -1102,22 +1469,41 @@ struct PooledCell {
     }
     view = box;
   } else if (spec.type == "text") {
-    NLTemplateLabel* lbl = [[NLTemplateLabel alloc] initWithFrame:CGRectZero];
-    lbl.nlMarginTop = spec.marginTop;
-    lbl.nlMarginBottom = spec.marginBottom;
-    lbl.nlLineHeight = spec.lineHeight;
-    lbl.font = [UIFont systemFontOfSize:spec.fontSize > 0.0 ? spec.fontSize : 14.0
-                                 weight:fontWeightFromInt(spec.fontWeight)];
-    lbl.textColor = spec.textColor != nil ? spec.textColor : UIColor.blackColor;
-    lbl.numberOfLines = spec.maxLines > 0 ? spec.maxLines : 0;
-    if (spec.staticText != nil) {
-      [lbl nlSetTextString:spec.staticText];
+    UIFont* font = [UIFont systemFontOfSize:spec.fontSize > 0.0 ? spec.fontSize : 14.0
+                                     weight:fontWeightFromInt(spec.fontWeight)];
+    UIColor* color = spec.textColor != nil ? spec.textColor : UIColor.blackColor;
+    if (spec.iosRenderer == 1 && spec.maxLines == 1) {
+      NLTemplateCoreTextView* ct = [[NLTemplateCoreTextView alloc] initWithFrame:CGRectZero];
+      ct.nlMarginTop = spec.marginTop;
+      ct.nlMarginBottom = spec.marginBottom;
+      ct.nlLineHeight = spec.lineHeight;
+      ct.font = font;
+      ct.textColor = color;
+      if (spec.staticText != nil) {
+        [ct nlSetTextString:spec.staticText];
+      }
+      if (spec.textField >= 0 || spec.textColorField >= 0) {
+        cell->bindings.push_back(
+            NodeBinding{BindingKind::Text, ct, spec.textField, spec.textColorField, 0.0});
+      }
+      view = ct;
+    } else {
+      NLTemplateLabel* lbl = [[NLTemplateLabel alloc] initWithFrame:CGRectZero];
+      lbl.nlMarginTop = spec.marginTop;
+      lbl.nlMarginBottom = spec.marginBottom;
+      lbl.nlLineHeight = spec.lineHeight;
+      lbl.font = font;
+      lbl.textColor = color;
+      lbl.numberOfLines = spec.maxLines > 0 ? spec.maxLines : 0;
+      if (spec.staticText != nil) {
+        [lbl nlSetTextString:spec.staticText];
+      }
+      if (spec.textField >= 0 || spec.textColorField >= 0) {
+        cell->bindings.push_back(
+            NodeBinding{BindingKind::Text, lbl, spec.textField, spec.textColorField, 0.0});
+      }
+      view = lbl;
     }
-    if (spec.textField >= 0 || spec.textColorField >= 0) {
-      cell->bindings.push_back(
-          NodeBinding{BindingKind::Text, lbl, spec.textField, spec.textColorField, 0.0});
-    }
-    view = lbl;
   } else if (spec.type == "image") {
     NLTemplateImageView* iv = [[NLTemplateImageView alloc] initWithFrame:CGRectZero];
     iv.nlMarginTop = spec.marginTop;
@@ -1133,6 +1519,11 @@ struct PooledCell {
       iv.layer.cornerRadius = spec.borderRadius;
       iv.clipsToBounds = YES;
     }
+    if (spec.borderWidth > 0.0) {
+      iv.layer.borderWidth = spec.borderWidth;
+      iv.layer.borderColor =
+          (spec.borderColor != nil ? spec.borderColor : UIColor.clearColor).CGColor;
+    }
     if (spec.staticUri != nil && spec.staticUri.length > 0) {
       [iv nlLoadUri:spec.staticUri];
     }
@@ -1145,6 +1536,9 @@ struct PooledCell {
     NLTemplateBoxView* fallback = [[NLTemplateBoxView alloc] initWithFrame:CGRectZero];
     view = fallback;
   }
+
+  view.nlFlex = spec.flex;
+  view.nlFlexShrink = spec.flexShrink;
 
   if (spec.visibleField >= 0) {
     cell->bindings.push_back(NodeBinding{BindingKind::Visible, view, spec.visibleField, -1, 0.0});
@@ -1199,7 +1593,7 @@ struct PooledCell {
         break;
       }
       case BindingKind::Text: {
-        NLTemplateLabel* lbl = (NLTemplateLabel*)b.view;
+        id<NLTemplateTextNode> lbl = (id<NLTemplateTextNode>)b.view;
         if (b.fieldB >= 0) {
           const int32_t cOff = chunk->getStringOffset(localIdx, b.fieldB);
           if (cOff >= 0 && (lbl.boundChunkId != chunk->chunkId || lbl.boundColorOffset != cOff)) {
