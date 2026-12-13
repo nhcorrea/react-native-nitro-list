@@ -24,10 +24,12 @@ export interface DataChangeCtx<T> {
   analysis: DataAnalysis;
   items: ReadonlyArray<T>;
   dataVersion: unknown;
+  dataKey?: string | number;
   keyExtractor?: (item: T, index: number) => string;
   itemsAreEqual?: (previous: T, next: T, index: number) => boolean;
   previousItemsRef: Ref<ReadonlyArray<T>>;
   previousDataVersionRef: Ref<unknown>;
+  previousDataKeyRef?: Ref<string | number | undefined>;
   dataJustChangedRef: Ref<boolean>;
   engineRef: Ref<NitroListEngine | null>;
   mvcpStateRef: Ref<{
@@ -82,13 +84,19 @@ export function createDataChangeHandler<T>(ctx: DataChangeCtx<T>): () => void {
     return remapBuffer;
   };
   return function onDataMaybeChanged(): void {
-    const versionChanged = !Object.is(ctx.previousDataVersionRef.current, ctx.dataVersion);
+    const dataKeyChanged =
+      ctx.previousDataKeyRef != null && !Object.is(ctx.previousDataKeyRef.current, ctx.dataKey);
+    const versionChanged =
+      !Object.is(ctx.previousDataVersionRef.current, ctx.dataVersion) || dataKeyChanged;
     let committed = false;
     if (ctx.previousItemsRef.current !== ctx.items || versionChanged) {
       ctx.dataJustChangedRef.current = true;
       const prevItems = ctx.previousItemsRef.current;
       ctx.previousItemsRef.current = ctx.items;
       ctx.previousDataVersionRef.current = ctx.dataVersion;
+      if (ctx.previousDataKeyRef != null) {
+        ctx.previousDataKeyRef.current = ctx.dataKey;
+      }
       const keysChanged = ctx.analysis.keysChanged;
       if (versionChanged || keysChanged) {
         if (!versionChanged) {

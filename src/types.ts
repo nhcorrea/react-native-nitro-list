@@ -40,6 +40,8 @@ export type NitroListScrollToIndexParams = {
   animated?: boolean;
   viewPosition?: number;
   viewOffset?: number;
+  /** Alignment fallback when the target item is larger than the viewport. */
+  viewPositionFallback?: 'start' | 'end';
 };
 
 export type NitroListItemLayout = {
@@ -170,6 +172,12 @@ export interface NitroListProps<T> {
   autoFixedItemSizes?: boolean;
   itemsAreEqual?: (prev: T, next: T, index: number) => boolean;
   dataVersion?: unknown;
+  /**
+   * Logical dataset identity (e.g. conversationId or feed tab). Changing `dataKey` resets
+   * measurements, scroll anchors, and initial scroll target without unmounting the list or
+   * detaching the native host pool.
+   */
+  dataKey?: string | number;
   drawDistance?: number;
   recycleItems?: boolean;
   prepareItem?: NitroListPrepareItem<T>;

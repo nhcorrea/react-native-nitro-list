@@ -206,6 +206,7 @@ const NitroListSlot = React.memo(function NitroListSlot({
       isLastItem={itemIndex === ctx.itemCount - 1}
       renderMode={renderMode}
       itemsAreEqual={ctx.itemsAreEqual}
+      itemTypeLabel={itemType != null ? String(itemType) : undefined}
     />
   ) : null;
 

@@ -17,6 +17,7 @@ export interface ScrollToIndexParams {
   animated?: boolean;
   viewPosition?: number;
   viewOffset?: number;
+  viewPositionFallback?: 'start' | 'end';
 }
 
 type ScrollRequest = ScrollToIndexParams & {resolveViewOffset?: () => number};
@@ -77,6 +78,7 @@ export interface ScrollToIndexApi {
     index: number,
     viewPosition: number,
     viewOffset: number,
+    viewPositionFallback?: 'start' | 'end',
   ) => number | null;
   computeStartScrollOffset: (finalOffset: number, lastAbsoluteScrollOffset: number) => number;
   converge: (params: ScrollToIndexParams, releaseEstimates?: () => void) => Promise<void>;
@@ -97,14 +99,24 @@ export function createScrollToIndex(ctx: ScrollToIndexCtx): ScrollToIndexApi {
     index: number,
     viewPosition: number,
     viewOffset: number,
+    viewPositionFallback?: 'start' | 'end',
   ): number | null => {
     if (index < 0 || index >= ctx.itemCount) return null;
     ctx.ensureLayout(index);
     const top = ctx.readItemOffset(index);
     const itemH = ctx.readItemSize(index);
     const viewportH = ctx.mainViewportRef.current;
+    const effectiveViewPosition =
+      viewPositionFallback != null && viewportH > 0 && itemH > viewportH
+        ? viewPositionFallback === 'end'
+          ? 1
+          : 0
+        : viewPosition;
     const target =
-      ctx.effectivePaddingStartRef.current + top - viewPosition * (viewportH - itemH) + viewOffset;
+      ctx.effectivePaddingStartRef.current +
+      top -
+      effectiveViewPosition * (viewportH - itemH) +
+      viewOffset;
     return ctx.clampScrollOffset(target);
   };
 
@@ -125,6 +137,7 @@ export function createScrollToIndex(ctx: ScrollToIndexCtx): ScrollToIndexApi {
     animated = false,
     viewPosition = 0,
     viewOffset = 0,
+    viewPositionFallback,
     resolveViewOffset,
   }: ScrollRequest, releaseEstimates?: () => void): Promise<void> => {
     if (index < 0 || index >= ctx.itemCount) return;
@@ -150,7 +163,12 @@ export function createScrollToIndex(ctx: ScrollToIndexCtx): ScrollToIndexApi {
     devMark('ready');
 
     const destination = () =>
-      computeIndexScrollOffset(index, viewPosition, resolveViewOffset?.() ?? viewOffset);
+      computeIndexScrollOffset(
+        index,
+        viewPosition,
+        resolveViewOffset?.() ?? viewOffset,
+        viewPositionFallback,
+      );
     let finalOffset = destination();
     if (finalOffset == null) return;
     let commandedOffset = finalOffset;

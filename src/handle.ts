@@ -75,8 +75,15 @@ export function createNitroListHandle<T>(ctx: HandleCtx<T>): NitroListHandle {
       animated = false,
       viewPosition = 0,
       viewOffset = 0,
+      viewPositionFallback,
     }: NitroListScrollToIndexParams) {
-      return ctx.scrollToIndexPrecisely({index, animated, viewPosition, viewOffset});
+      return ctx.scrollToIndexPrecisely({
+        index,
+        animated,
+        viewPosition,
+        viewOffset,
+        viewPositionFallback,
+      });
     },
     scrollToEnd(animated = false) {
       ctx.isPrewarmingRangeRef.current = false;

@@ -445,6 +445,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     autoFixedItemSizes,
     itemsAreEqual,
     dataVersion,
+    dataKey,
     horizontal,
     numColumns,
     overrideItemLayout,
@@ -542,11 +543,23 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   const hasFixedItemSize = getFixedItemSize != null;
   const hasItemLayoutOverride = overrideItemLayout != null;
   const hasSeparator = ItemSeparatorComponent != null;
-  const analyzedCommitRef = useRef({items, dataVersion});
-  const dataAnalysis = useMemo(() => analyzeData(analyzedCommitRef.current.items, items,
-    !Object.is(analyzedCommitRef.current.dataVersion, dataVersion), keyExtractor),
-    [items, dataVersion, hasKeyExtractor]);
-  commitBindings.push(() => { analyzedCommitRef.current = {items, dataVersion}; });
+  const effectiveCellDataVersion =
+    dataKey !== undefined ? `${String(dataKey)}\0${String(dataVersion ?? '')}` : dataVersion;
+  const analyzedCommitRef = useRef({items, dataVersion, dataKey});
+  const dataAnalysis = useMemo(
+    () =>
+      analyzeData(
+        analyzedCommitRef.current.items,
+        items,
+        !Object.is(analyzedCommitRef.current.dataVersion, dataVersion) ||
+          !Object.is(analyzedCommitRef.current.dataKey, dataKey),
+        keyExtractor,
+      ),
+    [items, dataVersion, dataKey, hasKeyExtractor],
+  );
+  commitBindings.push(() => {
+    analyzedCommitRef.current = {items, dataVersion, dataKey};
+  });
   const storeRef = useRef<ListStore | null>(null);
   if (storeRef.current == null) {
     storeRef.current = new ListStore({
@@ -696,6 +709,33 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     effectivePaddingStartRef.current = paddingStart + headerSize + alignPadRef.current;
   });
 
+  const resolveInitialTarget = () => {
+    if (initialScrollAtEnd === true) {
+      return {
+        offset: paddingStart + itemCount * estimatedItemSize,
+        index: itemCount > 0 ? itemCount - 1 : null,
+        settled: false,
+        endAligned: true,
+      };
+    }
+    if (initialScrollOffset != null && initialScrollOffset > 0) {
+      return {
+        offset: initialScrollOffset,
+        index: null,
+        settled: false,
+        endAligned: false,
+      };
+    }
+    if (initialScrollIndex != null && initialScrollIndex > 0) {
+      return {
+        offset: paddingStart + initialScrollIndex * estimatedItemSize,
+        index: initialScrollIndex,
+        settled: false,
+        endAligned: false,
+      };
+    }
+    return {offset: 0, index: null, settled: true, endAligned: false};
+  };
   const initialTargetRef = useRef<{
     offset: number;
     index: number | null;
@@ -703,30 +743,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     endAligned: boolean;
   } | null>(null);
   if (initialTargetRef.current === null) {
-    if (initialScrollAtEnd === true) {
-      initialTargetRef.current = {
-        offset: paddingStart + itemCount * estimatedItemSize,
-        index: itemCount > 0 ? itemCount - 1 : null,
-        settled: false,
-        endAligned: true,
-      };
-    } else if (initialScrollOffset != null && initialScrollOffset > 0) {
-      initialTargetRef.current = {
-        offset: initialScrollOffset,
-        index: null,
-        settled: false,
-        endAligned: false,
-      };
-    } else if (initialScrollIndex != null && initialScrollIndex > 0) {
-      initialTargetRef.current = {
-        offset: paddingStart + initialScrollIndex * estimatedItemSize,
-        index: initialScrollIndex,
-        settled: false,
-        endAligned: false,
-      };
-    } else {
-      initialTargetRef.current = {offset: 0, index: null, settled: true, endAligned: false};
-    }
+    initialTargetRef.current = resolveInitialTarget();
   }
   const [initialRevealPending, setInitialRevealPending] = useState(
     () => initialTargetRef.current?.settled === false,
@@ -2166,6 +2183,8 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
 
   const previousItemsRef = useRef<ReadonlyArray<T>>(items);
   const previousDataVersionRef = useRef<unknown>(dataVersion);
+  const previousDataKeyRef = useRef<string | number | undefined>(dataKey);
+  const layoutDataKeyRef = useRef<string | number | undefined>(dataKey);
   const dataChangeCtxRef = useRef<DataChangeCtx<T> | null>(null);
   if (dataChangeCtxRef.current == null) {
     dataChangeCtxRef.current = {} as DataChangeCtx<T>;
@@ -2174,12 +2193,14 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     Object.assign(dataChangeCtxRef.current!, {
       items,
       dataVersion,
+      dataKey,
       keyExtractor,
       previousItemsRef,
       commitData: commitNativeData,
       analysis: dataAnalysis,
       itemsAreEqual,
       previousDataVersionRef,
+      previousDataKeyRef,
       dataJustChangedRef,
       engineRef: hybridRef,
       mvcpStateRef,
@@ -3390,7 +3411,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     nativeSlotsCtxRef.current = {
       items: items as ReadonlyArray<unknown>,
       itemCount,
-      dataVersion,
+      dataVersion: effectiveCellDataVersion,
       horizontal: isHorizontal,
       resolvedColumns,
       columnLayout,
@@ -3415,7 +3436,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     Object.assign(nativeSlotsCtxRef.current!, {
       items: items as ReadonlyArray<unknown>,
       itemCount,
-      dataVersion,
+      dataVersion: effectiveCellDataVersion,
       horizontal: isHorizontal,
       resolvedColumns,
       columnLayout,
@@ -4165,7 +4186,23 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       nativeMeasurementRevisionRef.current = null;
       itemTypes.forgetSent();
     }
-    const follows = !first && cellBridgeRef.current.followIndex >= 0 && stickToEndRef.current.wasAtEnd;
+    const dataKeyChanged = !first && !Object.is(layoutDataKeyRef.current, dataKey);
+    if (dataKeyChanged) {
+      layoutDataKeyRef.current = dataKey;
+      beginScrollCommand();
+      cancelPendingStickToEnd();
+      cancelFlingPrewarm();
+      measurement.cancelPending();
+      mvcpStateRef.current.anchor = null;
+      estimateDriftStatsRef.current = null;
+      itemTypes.forgetSent();
+      itemTypes.forgetSeeds();
+      const nextTarget = resolveInitialTarget();
+      initialTargetRef.current = nextTarget;
+      setInitialRevealPending(nextTarget.settled === false);
+    }
+    const follows =
+      !first && !dataKeyChanged && cellBridgeRef.current.followIndex >= 0 && stickToEndRef.current.wasAtEnd;
     stickImmediateRef.current = follows;
     inDataLayoutEffectRef.current = true;
     try {
@@ -4179,9 +4216,19 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     if (first) {
       attachEngineRef.current(engine);
       rearmMountedCells(0);
+    } else if (dataKeyChanged) {
+      const target = initialTargetRef.current;
+      if (target == null || target.settled) {
+        scrollToAbsoluteOffset(0, false);
+        applyScrollOffsetSync(0 - effectivePaddingStartRef.current);
+      } else {
+        applyScrollOffsetSync(Math.max(0, target.offset - effectivePaddingStartRef.current));
+        settleInitialTargetRef.current();
+      }
+      rearmMountedCells(0);
     }
     itemTypes.seedTypeMeans();
-  }, [items, dataVersion, measurementRevision, itemCount, estimatedItemSize,
+  }, [items, dataVersion, dataKey, measurementRevision, itemCount, estimatedItemSize,
     effectiveDrawDistance, isHorizontal, resolvedColumns, columnLayout,
     onDataMaybeChanged, itemTypes, rearmMountedCells]);
   // Sync slot/sticky/MVCP configuration AFTER engine creation & onDataMaybeChanged (remap/MVCP)!
@@ -4190,6 +4237,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     nativeHostEligible,
     items,
     dataVersion,
+    dataKey,
     itemCount,
     effectiveDrawDistance,
     mainAxisGap,
@@ -4307,7 +4355,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
                   ? FIRST_PAINT_ITEMS
                   : 0
               }
-              dataVersion={dataVersion}
+              dataVersion={effectiveCellDataVersion}
               measurementRevision={measurementRevision}
               measurementGeometry={measurementGeometry}
               store={store}

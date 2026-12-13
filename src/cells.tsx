@@ -9,7 +9,13 @@ import {findNodeHandle, PixelRatio, Platform, StyleSheet, TextInput, View, type 
 
 import {NitroListDevFlags} from './devFlags';
 import {markMomentumPublication} from './transitionDiagnostics';
-import {checkDuplicateKeyDev, countNewKeysDev, maybeWarnRecycleItemsUnset, warnDevOnce} from './devWarnings';
+import {
+  checkDuplicateKeyDev,
+  countNewKeysDev,
+  maybeWarnRecycleItemsUnset,
+  maybeWarnSlowCellRender,
+  warnDevOnce,
+} from './devWarnings';
 import {ListStore, useStoreValue, useStoreValues, type RangeState} from './listStore';
 import {MVCP_ANCHOR_BASES} from './mvcp';
 import type {MeasurementIdentity, MeasurementRevision} from './measurementIdentity';
@@ -1409,6 +1415,7 @@ export interface NitroListCellContentProps {
   isLastItem: boolean;
   renderMode: NitroListRenderMode;
   itemsAreEqual?: ItemsAreEqualFn;
+  itemTypeLabel?: string;
 }
 
 export function areCellContentPropsEqual(
@@ -1433,13 +1440,22 @@ export const NitroListCellContent = React.memo(function NitroListCellContent({
   SeparatorComponent,
   isLastItem,
   renderMode,
+  itemTypeLabel,
 }: NitroListCellContentProps) {
   if (NITRO_LIST_PERF_COMPILED) {
     NitroListPerfMonitor.recordItemContentRender();
   }
+  const start = IS_DEV ? (globalThis.performance?.now?.() ?? Date.now()) : 0;
+  const rendered = renderItem({item, index, target: 'Cell', renderMode});
+  if (IS_DEV) {
+    const elapsed = (globalThis.performance?.now?.() ?? Date.now()) - start;
+    if (elapsed > 8.333) {
+      maybeWarnSlowCellRender(itemTypeLabel ?? '', index, elapsed);
+    }
+  }
   return (
     <>
-      {renderItem({item, index, target: 'Cell', renderMode})}
+      {rendered}
       {SeparatorComponent != null && !isLastItem ? <SeparatorComponent leadingItem={item} /> : null}
     </>
   );
