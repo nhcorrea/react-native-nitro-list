@@ -72,6 +72,12 @@ h4,
 
 .site-title {
   font-weight: 700;
+  gap: 0.65rem;
+}
+
+.site-title img {
+  height: 1.55rem;
+  width: auto;
 }
 
 /* Tables with crisp telemetry alignment */

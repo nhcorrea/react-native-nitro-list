@@ -1,32 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
-  <rect width="40" height="40" rx="9" fill="#09090b" />
-  <rect x="0.75" y="0.75" width="38.5" height="38.5" rx="8.25" stroke="#27272a" stroke-width="1.5" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#09090b" />
+  <rect x="1" y="1" width="62" height="62" rx="13" stroke="#27272a" stroke-width="2" />
 
-  <path
-    d="M18.4 11.8L12.0 12.6M21.6 11.8L28.0 12.6M18.3 14.9L12.0 14.5M21.7 14.9L28.0 14.5M17.6 26.2L11.8 26.5M22.4 26.2L28.2 26.5M18.4 29.4L11.8 29.1M21.6 29.4L28.2 29.1"
-    stroke="#52525b"
-    stroke-width="1.4"
-    stroke-linecap="round"
-  />
-
-  <rect x="7.8" y="10.4" width="4.2" height="6.6" rx="1.3" fill="#27272a" stroke="#d4d4d8" stroke-width="1.1" />
-  <rect x="28.0" y="10.4" width="4.2" height="6.6" rx="1.3" fill="#27272a" stroke="#d4d4d8" stroke-width="1.1" />
-  <rect x="7.2" y="23.8" width="4.8" height="7.4" rx="1.4" fill="#27272a" stroke="#d4d4d8" stroke-width="1.1" />
-  <rect x="28.0" y="23.8" width="4.8" height="7.4" rx="1.4" fill="#27272a" stroke="#d4d4d8" stroke-width="1.1" />
-
-  <path
-    d="M7.6 6.6L17.6 5.6L20 4.6L22.4 5.6L32.4 6.6V9.1L22.4 8.3H17.6L7.6 9.1V6.6Z"
-    fill="#e11d2e"
-  />
-  <path
-    d="M20 4.0C21.1 4.0 21.6 7.4 21.8 14.5C23.5 15.1 24.9 16.5 24.9 19.0C24.9 22.3 23.1 25.5 21.7 29.0L21.0 32.8H19.0L18.3 29.0C16.9 25.5 15.1 22.3 15.1 19.0C15.1 16.5 16.5 15.1 18.2 14.5C18.4 7.4 18.9 4.0 20 4.0Z"
-    fill="#e11d2e"
-  />
-
-  <rect x="18.2" y="16.4" width="3.6" height="5.8" rx="1.8" fill="#09090b" />
-  <circle cx="20" cy="19.2" r="1.3" fill="#f4f4f5" />
-
-  <rect x="10.4" y="32.9" width="19.2" height="3.1" rx="0.7" fill="#e11d2e" />
-  <rect x="9.6" y="32.2" width="1.8" height="4.4" rx="0.5" fill="#ff3b47" />
-  <rect x="28.6" y="32.2" width="1.8" height="4.4" rx="0.5" fill="#ff3b47" />
+  <!-- Centered front-facing F1 emblem scaled for 16px-32px favicon legibility -->
+  <g transform="translate(5, 17.5) scale(0.0486)">
+    <g>
+      <path fill="#3f3f48" d="M374,29 H393 V144 H374 Z M718,29 H737 V144 H718 Z" />
+      <path fill="#e11d2e" d="M393,29 H718 V69 H393 Z" />
+      <path fill="#3f3f48" d="M393,69 H718 V88 H393 Z" />
+    </g>
+    <path
+      fill="#e11d2e"
+      d="M555.5,0 C575,0 587,14 593,41 L604,90 C608,104 622,110 648,116 L678,138 H433 L463,116 C489,110 503,104 507,90 L518,41 C524,14 536,0 555.5,0 Z"
+    />
+    <path
+      fill="#09090b"
+      d="M555.5,14 C567,14 573,24 576,42 L594,104 C602,109 616,115 628,132 H483 C495,115 509,109 517,104 L535,42 C538,24 544,14 555.5,14 Z"
+    />
+    <path fill="#99151b" d="M432,138 L304,152 C282,155 271,173 271,200 V248 L302,315 H432 Z" />
+    <path fill="#e11d2e" d="M679,138 L807,152 C829,155 840,173 840,200 V248 L809,315 H679 Z" />
+    <rect x="69" y="169" width="176" height="235" rx="28" fill="#27272e" stroke="#71717a" stroke-width="14" />
+    <rect x="866" y="169" width="176" height="235" rx="28" fill="#27272e" stroke="#71717a" stroke-width="14" />
+    <path
+      fill="#27272e"
+      stroke="#71717a"
+      stroke-width="10"
+      d="M69,375 L96,385 L60,428 V454 L44,482 L120,492 L362,502 L555.5,552 L749,502 L991,492 L1067,482 L1051,454 V428 L1015,385 L1042,375 L1110,420 V536 H1070 L1048,514 H990 L724,522 L555.5,556 L387,522 L121,514 H63 L41,536 H1 V420 Z"
+    />
+    <path fill="#e11d2e" d="M100,382 H352 L436,466 H410 L344,428 H64 Z" />
+    <path fill="#e11d2e" d="M1011,382 H759 L675,466 H701 L767,428 H1047 Z" />
+    <path
+      fill="#e11d2e"
+      d="M82,452 H353 L472,494 L555.5,514 L639,494 L758,452 H1029 L1061,478 L749,502 L555.5,548 L362,502 L50,478 Z"
+    />
+    <polygon fill="#99151b" points="432,136 555.5,126 555.5,515 432,328" />
+    <polygon fill="#e11d2e" points="555.5,126 679,136 679,328 555.5,515" />
+    <polygon fill="#ffffff" points="586,128 644,134 555.5,442 555.5,240" />
+  </g>
 </svg>

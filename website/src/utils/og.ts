@@ -130,12 +130,11 @@ export async function renderOgPng({
             children: [
               satoriEl('img', {
                 src: logoSrc,
-                width: 44,
+                width: 84,
                 height: 44,
                 style: {
-                  width: '44px',
+                  width: '84px',
                   height: '44px',
-                  borderRadius: '10px',
                 },
               }),
               satoriEl('div', {
