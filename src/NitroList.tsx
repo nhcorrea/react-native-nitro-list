@@ -1695,6 +1695,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     const gesture = gestureEstimatesRef.current;
     if (gesture.fallback != null) clearTimeout(gesture.fallback);
     gesture.fallback = null;
+    flushDeferredSlotOffsetsRef.current();
     if (!gesture.held) return;
     gesture.held = false;
     scheduleIdleReserveRef.current();
@@ -1703,6 +1704,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       // C++ setEstimatesFrozen(false) computes & atomically queues the exact native MVCP shift
       // under stateMutex using the true native scroll offset, preventing stale-offset jumps.
       releaseEstimateFreeze();
+      flushDeferredSlotOffsetsRef.current();
       syncNativeHostNow(nativeHostIdRef.current);
       return;
     }
@@ -3653,10 +3655,57 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   const lastDataRemappedRef = useRef(false);
   const lastInPlaceFixedUpdateRef = useRef(false);
   const pendingOffsetSyncRef = useRef(false);
+  const pendingSlotOffsetSyncRef = useRef(false);
+  const slotOffsetSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isNativeActivelyScrolling = (velocityDpS?: number): boolean => {
+    const activity = scrollActivityRef.current;
+    if (activity.dragging || activity.momentum) return true;
+    const vel = velocityDpS ?? scrollVelocityRef.current.velocity;
+    return Number.isFinite(vel) && Math.abs(vel) > 30;
+  };
+  const flushDeferredSlotOffsets = useStableCallback(stableCallbacks, () => {
+    if (slotOffsetSettleTimerRef.current != null) {
+      clearTimeout(slotOffsetSettleTimerRef.current);
+      slotOffsetSettleTimerRef.current = null;
+    }
+    if (!pendingSlotOffsetSyncRef.current) return;
+    pendingSlotOffsetSyncRef.current = false;
+    if (nativeHostEligibleRef.current && !nativeTemplateActiveRef.current) {
+      invalidateLayoutCache();
+      slotStore.syncActiveSlotOffsets(readItemOffset, itemCountRef.current);
+    }
+  });
+  const flushDeferredSlotOffsetsRef = useRef(flushDeferredSlotOffsets);
+  commitBindings.push(() => {
+    flushDeferredSlotOffsetsRef.current = flushDeferredSlotOffsets;
+  });
+  const clearSlotOffsetSettleTimer = useStableCallback(stableCallbacks, () => {
+    if (slotOffsetSettleTimerRef.current != null) {
+      clearTimeout(slotOffsetSettleTimerRef.current);
+      slotOffsetSettleTimerRef.current = null;
+    }
+  });
+  useEffect(() => clearSlotOffsetSettleTimer, [clearSlotOffsetSettleTimer]);
+  const scheduleSlotOffsetSettleSync = useStableCallback(stableCallbacks, () => {
+    pendingSlotOffsetSyncRef.current = true;
+    if (slotOffsetSettleTimerRef.current != null) {
+      clearTimeout(slotOffsetSettleTimerRef.current);
+    }
+    slotOffsetSettleTimerRef.current = setTimeout(() => {
+      slotOffsetSettleTimerRef.current = null;
+      scrollVelocityRef.current.velocity = 0;
+      if (!scrollActivityRef.current.dragging && !scrollActivityRef.current.momentum) {
+        flushDeferredSlotOffsetsRef.current();
+      }
+    }, 140);
+  });
   const scheduleOffsetSync = useStableCallback(stableCallbacks, () => {
     if (pendingOffsetSyncRef.current) return;
     const hostId = nativeHostIdRef.current;
     if (hostId <= 0) return;
+    // On Android, slot view OnLayoutChangeListener already measures & repositions synchronously
+    // during performLayout(); skip extra JSI syncNow wakes while actively scrolling.
+    if (Platform.OS === 'android' && isNativeActivelyScrolling()) return;
     pendingOffsetSyncRef.current = true;
     syncNativeHostNow(hostId);
     queueMicrotask(() => {
@@ -3755,7 +3804,12 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       layout.setTotalSize(totalSize);
       slotStore.applyNativeDeltas(slotCount, deltas, 0, undefined, readItemOffset, urgent);
       if (layoutVersionChanged) {
-        slotStore.syncActiveSlotOffsets(readItemOffset, itemCount);
+        if (!rangeJumped && isNativeActivelyScrolling(velocityDpS)) {
+          scheduleSlotOffsetSettleSync();
+        } else {
+          pendingSlotOffsetSyncRef.current = false;
+          slotStore.syncActiveSlotOffsets(readItemOffset, itemCount);
+        }
       }
       latestRangeRef.current = {start: rangeStart, end: rangeEnd};
       committedRangeRef.current = {start: rangeStart, end: rangeEnd, layoutVersion};
@@ -3796,11 +3850,21 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
           imagePrefetchConfig,
         );
       }
-      updateAlignPadRef.current();
-      evaluateViewabilityRef.current();
-      checkEdgeCallbacksRef.current();
-      emitFirstVisibleRef.current();
-      settleInitialTargetRef.current();
+      if (alignItemsAtEnd) {
+        updateAlignPadRef.current();
+      }
+      if (onViewableItemsChanged != null) {
+        evaluateViewabilityRef.current();
+      }
+      if (onEndReached != null || onStartReached != null || maintainEdgeEnabled) {
+        checkEdgeCallbacksRef.current();
+      }
+      if (onFirstVisibleItemChangedRef.current != null) {
+        emitFirstVisibleRef.current();
+      }
+      if (initialTargetRef.current != null && !initialTargetRef.current.settled) {
+        settleInitialTargetRef.current();
+      }
     };
   });
   const handleNativeSlotRebindsRef = useRef<NativeSlotRebindsFn | null>(null);
@@ -4009,7 +4073,12 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
               lastScrollOffsetRef.current = Math.max(0, lastScrollOffsetRef.current + anchorShift);
             }
           }
-          slotStore.syncActiveSlotOffsets(readItemOffset, itemCountRef.current);
+          if (isNativeActivelyScrolling()) {
+            scheduleSlotOffsetSettleSync();
+          } else {
+            pendingSlotOffsetSyncRef.current = false;
+            slotStore.syncActiveSlotOffsets(readItemOffset, itemCountRef.current);
+          }
         }
       } else {
         layout.setTotalSize(totalSize);

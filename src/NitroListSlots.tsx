@@ -60,6 +60,10 @@ interface NitroListSlotProps {
   ctxRef: {current: NitroListSlotsSharedContext};
 }
 
+const NOOP_UNSUB = () => {};
+const NOOP_SUBSCRIBE = () => NOOP_UNSUB;
+const READ_NORMAL_MODE = (): NitroListRenderMode => 'normal';
+
 const NitroListSlot = React.memo(function NitroListSlot({
   slotId,
   slotStore,
@@ -73,16 +77,20 @@ const NitroListSlot = React.memo(function NitroListSlot({
   const slot = useSyncExternalStore(subscribeSlot, readSlot, readSlot);
 
   const ctx = ctxRef.current;
+  const adaptive = ctx.adaptiveRenderMode;
   const subscribeRenderMode = useCallback(
-    (listener: () => void) =>
-      ctx.adaptiveRenderMode ? ctx.store.subscribe('renderMode', listener) : () => {},
-    [ctx.adaptiveRenderMode, ctx.store],
+    (listener: () => void) => ctx.store.subscribe('renderMode', listener),
+    [ctx.store],
   );
   const readRenderMode = useCallback(
-    (): NitroListRenderMode => (ctx.adaptiveRenderMode ? ctx.store.get('renderMode') : 'normal'),
-    [ctx.adaptiveRenderMode, ctx.store],
+    (): NitroListRenderMode => ctx.store.get('renderMode'),
+    [ctx.store],
   );
-  const renderMode = useSyncExternalStore(subscribeRenderMode, readRenderMode, readRenderMode);
+  const renderMode = useSyncExternalStore(
+    adaptive ? subscribeRenderMode : NOOP_SUBSCRIBE,
+    adaptive ? readRenderMode : READ_NORMAL_MODE,
+    READ_NORMAL_MODE,
+  );
 
   if (NITRO_LIST_PERF_COMPILED) {
     NitroListPerfMonitor.recordItemRender();
@@ -213,19 +221,21 @@ const NitroListSlot = React.memo(function NitroListSlot({
     />
   ) : null;
 
+  const gridGapStyle = useMemo(
+    () =>
+      ctx.crossAxisGap > 0
+        ? {paddingLeft: ctx.crossAxisGap / 2, paddingRight: ctx.crossAxisGap / 2}
+        : undefined,
+    [ctx.crossAxisGap],
+  );
+
   // Grid cells with crossAxisGap > 0 keep an inner padding wrapper so absolute-positioned user
   // children are never shifted by crossAxisGap / 2. All single-column & zero-gap cells render
   // 1 SINGLE <View> (50% fewer native views and Yoga nodes!).
-  if (columnLeft != null && columnWidth != null && ctx.crossAxisGap > 0) {
+  if (columnLeft != null && columnWidth != null && gridGapStyle != null) {
     return (
       <View ref={attachSlotView} collapsable={false} nativeID={nativeId} style={slotStyle}>
-        <View
-          style={{
-            paddingLeft: ctx.crossAxisGap / 2,
-            paddingRight: ctx.crossAxisGap / 2,
-          }}>
-          {content}
-        </View>
+        <View style={gridGapStyle}>{content}</View>
       </View>
     );
   }

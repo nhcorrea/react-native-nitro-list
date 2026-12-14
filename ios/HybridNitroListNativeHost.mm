@@ -293,6 +293,10 @@ struct IosSlotRecord {
   double _lastReportedTotal;
   int32_t _lastReportedVersion;
   int32_t _lastStickyIndex;
+  double _jsxReportedContainerPt;
+  BOOL _jsxDeferredContentSize;
+  double _jsxDeferredTotalPt;
+  int32_t _jsxDeferredVersion;
   std::vector<double> _offsetsBuf;
   std::vector<int32_t> _metaBuf;
   CFRunLoopObserverRef _beforeWaitingObserver;
@@ -326,6 +330,10 @@ struct IosSlotRecord {
     _lastReportedTotal = -1.0;
     _lastReportedVersion = -1;
     _lastStickyIndex = -1;
+    _jsxReportedContainerPt = 0.0;
+    _jsxDeferredContentSize = NO;
+    _jsxDeferredTotalPt = 0.0;
+    _jsxDeferredVersion = -1;
     _scrollProxy = [[NLScrollObserverProxy alloc] init];
     _scrollProxy.target = self;
     _templateEngine = [[NLNativeTemplateEngine alloc] init];
@@ -891,6 +899,15 @@ struct IosSlotRecord {
     }
     _lastReportedTotal = res.totalSizeDp;
     _lastReportedVersion = res.layoutVersion;
+    if (vpPt > 0.0 && res.totalSizeDp > 0.0) {
+      const double curOffPt = _horizontal ? sv.contentOffset.x : sv.contentOffset.y;
+      const BOOL nearEnd =
+          (curOffPt + vpPt * 3.0) >= std::min(_jsxReportedContainerPt, res.totalSizeDp);
+      _jsxReportedContainerPt =
+          (nearEnd || _jsxReportedContainerPt <= 0.0)
+              ? std::max(res.totalSizeDp, res.totalSizeDp + std::max(vpPt * 2.0, res.totalSizeDp * 0.1))
+              : std::max(_jsxReportedContainerPt, res.totalSizeDp);
+    }
     _onSlotRebinds(static_cast<double>(res.slotCount),
                    static_cast<double>(res.rangeStart),
                    static_cast<double>(res.rangeEnd),
@@ -1065,9 +1082,21 @@ struct IosSlotRecord {
     if (sv != nil) {
       if (_inMomentum && !sv.isDecelerating) {
         _inMomentum = NO;
+        _lastVelocity = 0.0;
         [self foldMomentumMvcpShift];
         if (auto st = EngineRegistry::instance().find(_engineId)) {
           st->onNativeMomentumEnd(_horizontal ? sv.contentOffset.x : sv.contentOffset.y);
+        }
+        if (_jsxDeferredContentSize && _onContentSize) {
+          _jsxDeferredContentSize = NO;
+          if (_jsxDeferredTotalPt > 0.0 &&
+              (std::abs(_jsxDeferredTotalPt - _lastReportedTotal) > 0.5 ||
+               _jsxDeferredVersion != _lastReportedVersion)) {
+            _lastReportedTotal = _jsxDeferredTotalPt;
+            _lastReportedVersion = _jsxDeferredVersion;
+            _jsxReportedContainerPt = std::max(_jsxReportedContainerPt, _jsxDeferredTotalPt);
+            _onContentSize(_jsxDeferredTotalPt, static_cast<double>(_jsxDeferredVersion));
+          }
         }
       } else if (!_inMomentum && std::abs(_mvcpMomentumShift) >= 0.25) {
         [self foldMomentumMvcpShift];
@@ -1226,9 +1255,31 @@ struct IosSlotRecord {
         if (_onContentSize &&
             (std::abs(szRes.totalSizeDp - _lastReportedTotal) > 0.5 ||
              szRes.layoutVersion != _lastReportedVersion)) {
-          _lastReportedTotal = szRes.totalSizeDp;
-          _lastReportedVersion = szRes.layoutVersion;
-          _onContentSize(szRes.totalSizeDp, static_cast<double>(szRes.layoutVersion));
+          const double curOffPt = sv != nil ? (_horizontal ? sv.contentOffset.x : sv.contentOffset.y) : 0.0;
+          const double curVpPt = sv != nil ? (_horizontal ? sv.bounds.size.width : sv.bounds.size.height) : 0.0;
+          const BOOL activelyScrolling =
+              _inMomentum || (sv != nil && (sv.isDragging || sv.isDecelerating)) ||
+              std::abs(_lastVelocity) > 30.0;
+          const BOOL nearEnd =
+              curVpPt > 0.0 && (curOffPt + curVpPt * 3.0) >= std::min(_jsxReportedContainerPt, szRes.totalSizeDp);
+          const BOOL exceedsHeadroom =
+              _jsxReportedContainerPt <= 0.0 || szRes.totalSizeDp > _jsxReportedContainerPt;
+          if (activelyScrolling && !exceedsHeadroom && !nearEnd) {
+            _jsxDeferredContentSize = YES;
+            _jsxDeferredTotalPt = szRes.totalSizeDp;
+            _jsxDeferredVersion = szRes.layoutVersion;
+          } else {
+            _jsxDeferredContentSize = NO;
+            if (curVpPt > 0.0 && szRes.totalSizeDp > 0.0) {
+              _jsxReportedContainerPt =
+                  (nearEnd || !activelyScrolling)
+                      ? szRes.totalSizeDp
+                      : szRes.totalSizeDp + std::max(curVpPt * 2.0, szRes.totalSizeDp * 0.1);
+            }
+            _lastReportedTotal = szRes.totalSizeDp;
+            _lastReportedVersion = szRes.layoutVersion;
+            _onContentSize(szRes.totalSizeDp, static_cast<double>(szRes.layoutVersion));
+          }
         }
       }
     }
@@ -1278,6 +1329,7 @@ struct IosSlotRecord {
       if (!active) {
         if (it->second.appliedVisible != 0) {
           if (!view.hidden) view.hidden = YES;
+          if (!view.accessibilityElementsHidden) view.accessibilityElementsHidden = YES;
           it->second.appliedVisible = 0;
         }
         continue;
@@ -1357,6 +1409,7 @@ struct IosSlotRecord {
       }
       if (it->second.appliedVisible != 1) {
         if (view.hidden) view.hidden = NO;
+        if (view.accessibilityElementsHidden) view.accessibilityElementsHidden = NO;
         it->second.appliedVisible = 1;
       }
       if (_preventBlankingMaxHoldMs > 0.0) {

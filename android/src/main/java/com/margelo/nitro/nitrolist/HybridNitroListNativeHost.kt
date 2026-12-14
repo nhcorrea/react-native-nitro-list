@@ -1,6 +1,8 @@
 package com.margelo.nitro.nitrolist
 
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.View
@@ -368,6 +370,50 @@ private object NativeHostManager {
     var lastReportedTotalSize = -1.0
     var lastReportedVersion = -1
     var lastStickyIndex = -1
+    var jsxReportedContainerDp = 0.0
+    var jsxDeferredContentSize = false
+    var jsxDeferredTotalDp = 0.0
+    var jsxDeferredVersion = -1
+    var idleSettleScheduled = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val idleSettleRunnable: Runnable = Runnable {
+      idleSettleScheduled = false
+      if (detached) return@Runnable
+      val sv = resolveScrollView()
+      if (sv != null && detectMomentum(sv)) return@Runnable
+      if (jsxDeferredContentSize && lastScrollTimeMs >= 0L) {
+        val elapsed = SystemClock.uptimeMillis() - lastScrollTimeMs
+        if (elapsed < 110L) {
+          scheduleIdleSettle(120L - elapsed)
+          return@Runnable
+        }
+      }
+      lastVelocityDpS = 0.0
+      flushDeferredJsxContentSize()
+    }
+
+    fun scheduleIdleSettle(delayMs: Long = 120L) {
+      if (idleSettleScheduled || detached) return
+      idleSettleScheduled = true
+      mainHandler.postDelayed(idleSettleRunnable, maxOf(16L, delayMs))
+    }
+
+    fun flushDeferredJsxContentSize() {
+      if (idleSettleScheduled) {
+        mainHandler.removeCallbacks(idleSettleRunnable)
+        idleSettleScheduled = false
+      }
+      if (!jsxDeferredContentSize) return
+      jsxDeferredContentSize = false
+      val total = jsxDeferredTotalDp
+      val ver = jsxDeferredVersion
+      if (total > 0.0 && (abs(total - lastReportedTotalSize) > 0.5 || ver != lastReportedVersion)) {
+        lastReportedTotalSize = total
+        lastReportedVersion = ver
+        jsxReportedContainerDp = maxOf(jsxReportedContainerDp, total)
+        onContentSize(total, ver.toDouble())
+      }
+    }
 
     // Coalesced pending slot registrations (JSI thread -> UI thread, 0 per-slot allocations)
     private val regLock = Any()
@@ -755,6 +801,12 @@ private object NativeHostManager {
         Choreographer.getInstance().removeFrameCallback(pacingCallback)
         pacingScheduled = false
       }
+      if (idleSettleScheduled) {
+        mainHandler.removeCallbacks(idleSettleRunnable)
+        idleSettleScheduled = false
+      }
+      jsxDeferredContentSize = false
+      jsxReportedContainerDp = 0.0
       for (i in 0..maxSlotIndex) {
         slotArray[i]?.let { detachSlotBinding(it) }
         slotArray[i] = null
@@ -838,8 +890,12 @@ private object NativeHostManager {
         // Momentum just settled — fold any accumulated MVCP momentum shift atomically.
         foldMomentumMvcpShift(sv, density)
         NativeHostBridge.nativeOnMomentumEnd(engineId, (if (horizontal) sv.scrollX else sv.scrollY) / density)
+        flushDeferredJsxContentSize()
       }
       inMomentum = nowMomentum
+      if (jsxDeferredContentSize && !inMomentum) {
+        scheduleIdleSettle(120L)
+      }
 
       // Supersonic animated jump guard (>2 viewports per single scroll step during momentum,
       // e.g. 100k animated return flight): immune to 1ms clock jitter on normal 14,000 dp/s flings!
@@ -992,6 +1048,15 @@ private object NativeHostManager {
         }
         lastReportedTotalSize = totalSizeDp
         lastReportedVersion = layoutVersion
+        if (vpDp > 0.0 && totalSizeDp > 0.0) {
+          val nearEnd = (offsetDp + vpDp * 3.0) >= minOf(jsxReportedContainerDp, totalSizeDp)
+          val padded = if (nearEnd || jsxReportedContainerDp <= 0.0) {
+            maxOf(totalSizeDp, totalSizeDp + maxOf(vpDp * 2.0, totalSizeDp * 0.1))
+          } else {
+            maxOf(jsxReportedContainerDp, totalSizeDp)
+          }
+          jsxReportedContainerDp = padded
+        }
         onSlotRebinds(
           slotCount.toDouble(),
           rangeStart.toDouble(),
@@ -1193,6 +1258,8 @@ private object NativeHostManager {
             NativeHostBridge.nativeOnMomentumEnd(engineId, (if (horizontal) sv.scrollX else sv.scrollY) / density)
           }
           inMomentum = false
+          lastVelocityDpS = 0.0
+          flushDeferredJsxContentSize()
         } else if (!inMomentum && abs(mvcpMomentumShiftPx) >= 0.5) {
           val density = PixelUtil.getDisplayMetricDensity().toDouble()
           if (density > 0.0) {
@@ -1353,17 +1420,40 @@ private object NativeHostManager {
             )
             cachedSlotCount = slotCount
             applyDrainedMvcpShift(sv, density)
-            // Notify JS when totalSizeDp or layoutVersion changed; coalesce during performLayout().
+            // Notify JS immediately when idle, near end, or exceeding container headroom; during
+            // active mid-list drag/fling defer until scroll settles to avoid 20-35 slot layout storms!
             if (abs(totalSizeDp - lastReportedTotalSize) > 0.5 || layoutVersion != lastReportedVersion) {
-              if (fromLayout) {
-                pendingContentSize = true
-                pendingContentSizeTotal = totalSizeDp
-                pendingContentSizeVersion = layoutVersion
+              val offsetDpNow = (if (horizontal) sv.scrollX else sv.scrollY).toDouble() / density
+              val vpDpNow = (if (horizontal) sv.width else sv.height).toDouble() / density
+              val activelyScrolling = inMomentum || abs(lastVelocityDpS) > 30.0
+              val nearEnd = vpDpNow > 0.0 && (offsetDpNow + vpDpNow * 3.0) >= minOf(jsxReportedContainerDp, totalSizeDp)
+              val exceedsHeadroom = jsxReportedContainerDp <= 0.0 || totalSizeDp > jsxReportedContainerDp
+              if (activelyScrolling && !exceedsHeadroom && !nearEnd) {
+                jsxDeferredContentSize = true
+                jsxDeferredTotalDp = totalSizeDp
+                jsxDeferredVersion = layoutVersion
+                if (!inMomentum) {
+                  scheduleIdleSettle(120L)
+                }
               } else {
-                pendingContentSize = false
-                lastReportedTotalSize = totalSizeDp
-                lastReportedVersion = layoutVersion
-                onContentSize(totalSizeDp, layoutVersion.toDouble())
+                jsxDeferredContentSize = false
+                if (vpDpNow > 0.0 && totalSizeDp > 0.0) {
+                  jsxReportedContainerDp = if (nearEnd || !activelyScrolling) {
+                    totalSizeDp
+                  } else {
+                    totalSizeDp + maxOf(vpDpNow * 2.0, totalSizeDp * 0.1)
+                  }
+                }
+                if (fromLayout) {
+                  pendingContentSize = true
+                  pendingContentSizeTotal = totalSizeDp
+                  pendingContentSizeVersion = layoutVersion
+                } else {
+                  pendingContentSize = false
+                  lastReportedTotalSize = totalSizeDp
+                  lastReportedVersion = layoutVersion
+                  onContentSize(totalSizeDp, layoutVersion.toDouble())
+                }
               }
             }
           }
@@ -1415,6 +1505,9 @@ private object NativeHostManager {
           if (!active) {
             if (binding.appliedVisible != View.INVISIBLE) {
               if (view.visibility != View.INVISIBLE) view.visibility = View.INVISIBLE
+              if (view.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
+                view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+              }
               binding.appliedVisible = View.INVISIBLE
             }
             continue
@@ -1492,6 +1585,9 @@ private object NativeHostManager {
           }
           if (binding.appliedVisible != View.VISIBLE) {
             if (view.visibility != View.VISIBLE) view.visibility = View.VISIBLE
+            if (view.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_AUTO) {
+              view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            }
             binding.appliedVisible = View.VISIBLE
           }
           if (trackBlankBoundary) {
@@ -1635,6 +1731,8 @@ private object NativeHostManager {
       }
       session.preDrawDirty = true
       session.transformsDirty = true
+      session.jsxReportedContainerDp = 0.0
+      session.jsxDeferredContentSize = false
       val sv = session.resolveScrollView() ?: return@runOnUiThread
       session.handleScrollChange(sv, sv.scrollX, sv.scrollY)
       session.runPreDraw()
@@ -1647,6 +1745,8 @@ private object NativeHostManager {
       if (session.detached) return@runOnUiThread
       session.preDrawDirty = true
       session.transformsDirty = true
+      session.jsxReportedContainerDp = 0.0
+      session.jsxDeferredContentSize = false
       val sv = session.resolveScrollView() ?: return@runOnUiThread
       if (!NativeHostBridge.nativeIsPrewarmActive(session.engineId)) {
         session.handleScrollChange(sv, sv.scrollX, sv.scrollY)
