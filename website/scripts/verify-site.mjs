@@ -120,6 +120,11 @@ if (homeHtml) {
     'application/ld+json',
     'SoftwareSourceCode',
     'nitro-hero-stage',
+    'data-hero-canvas',
+    'data-hero-toggle',
+    'data-hero-speed',
+    'data-hero-sector',
+    '<noscript>',
     'C++ lists for React Native.',
     'nl-editorial-grid',
   ]) {
@@ -134,19 +139,56 @@ if (homeHtml) {
   }
 }
 
-// Verify built CSS bundles have transitioned away from the old gold/emerald palette
+// Verify built CSS & JS bundles under dist/_astro/
 const astroDir = join(distDir, '_astro');
+let heroScriptBundle = null;
+let heroScriptBytes = 0;
+
 if (existsSync(astroDir)) {
   for (const entry of readdirSync(astroDir)) {
-    if (!entry.endsWith('.css')) continue;
-    const css = readFileSync(join(astroDir, entry), 'utf8');
-    for (const oldColor of ['#eab308', '#fde047', '#10b981', '#047857']) {
-      if (css.toLowerCase().includes(oldColor)) {
-        fail(`dist/_astro/${entry} still contains legacy color ${oldColor}`);
+    const fullPath = join(astroDir, entry);
+    if (entry.endsWith('.css')) {
+      const css = readFileSync(fullPath, 'utf8');
+      for (const oldColor of ['#eab308', '#fde047', '#10b981', '#047857']) {
+        if (css.toLowerCase().includes(oldColor)) {
+          fail(`dist/_astro/${entry} still contains legacy color ${oldColor}`);
+        }
+      }
+    } else if (entry.endsWith('.js') && entry.includes('HeroStage')) {
+      heroScriptBundle = entry;
+      heroScriptBytes = statSync(fullPath).size;
+      if (heroScriptBytes > 15360) {
+        fail(`dist/_astro/${entry} is too large (${heroScriptBytes} B > 15360 B)`);
       }
     }
   }
 }
+
+if (!heroScriptBundle) {
+  fail('Expected dedicated HeroStage JS chunk under dist/_astro/');
+} else if (homeHtml && !homeHtml.includes(heroScriptBundle)) {
+  fail(`dist/index.html does not reference HeroStage chunk ${heroScriptBundle}`);
+}
+
+// Ensure zero trademarked names exist anywhere in website/src or built dist HTML/JS
+const ipTerms = ['senna', 'ayrton', 'mclaren', 'marlboro', 'interlagos'];
+function scanForForbiddenTerms(dir) {
+  for (const entry of readdirSync(dir)) {
+    const fullPath = join(dir, entry);
+    if (statSync(fullPath).isDirectory()) {
+      scanForForbiddenTerms(fullPath);
+    } else if (/\.(astro|ts|tsx|js|mjs|mdx|md|html|css|svg)$/.test(entry)) {
+      const lower = readFileSync(fullPath, 'utf8').toLowerCase();
+      for (const term of ipTerms) {
+        if (lower.includes(term)) {
+          fail(`Forbidden trademarked term "${term}" found in ${relative(websiteRoot, fullPath)}`);
+        }
+      }
+    }
+  }
+}
+scanForForbiddenTerms(join(websiteRoot, 'src'));
+scanForForbiddenTerms(distDir);
 
 const docSlugs = discoverDocSlugs(docsContentDir);
 if (docSlugs.length === 0) {
@@ -201,6 +243,9 @@ for (const slug of docSlugs) {
         fail(`dist/${htmlRel} is missing "${token}"`);
       }
     }
+    if (html.includes('data-hero-canvas') || (heroScriptBundle && html.includes(heroScriptBundle))) {
+      fail(`dist/${htmlRel} unexpectedly includes HeroStage canvas or script`);
+    }
   }
 
   const mdRel = `${slug}.md`;
@@ -225,6 +270,7 @@ if (failures.length > 0) {
 
 console.log(
   `Website verification OK — ${docSlugs.length} doc pages, ${docSlugs.length + 1} OG PNGs, ` +
+    `hero JS ${heroScriptBundle} (${heroScriptBytes} B), ` +
     `llms.txt (${llmsTxt.length} B), llms-small.txt (${llmsSmallTxt.length} B), ` +
     `llms-full.txt (${llmsFullTxt.length} B)`
 );

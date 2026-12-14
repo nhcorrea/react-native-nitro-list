@@ -1,58 +1,47 @@
 ---
-// Reserved fixed-height telemetry stage for Step 2's lightweight Senna-inspired Hero animation.
+import { HERO_STATIC_ASCII } from '../scripts/heroTelemetryCore';
 ---
 
 <div
   id="nitro-hero-stage"
   class="nl-hero-stage"
-  aria-label="NitroList telemetry hero stage"
+  role="region"
+  aria-label="NitroList open-wheel telemetry stream"
 >
   <div class="nl-stage-top">
     <span class="nl-stage-live">
       <span class="nl-stage-dot" aria-hidden="true"></span>
       NITRO ENGINE
     </span>
-    <span>O(LOG N) LAYOUT</span>
+    <span class="nl-stage-metrics">
+      <span data-hero-speed>328 KM/H</span> · <span data-hero-sector>S2</span>
+    </span>
   </div>
 
-  <div class="nl-stage-center">
-    <svg
-      class="nl-stage-car"
-      viewBox="0 0 80 80"
-      fill="none"
-      aria-hidden="true"
-    >
-      <!-- Technical wireframe top-down F1 chassis placeholder for Step 2 animation -->
-      <path
-        d="M37.2 25.2L25.2 26.6M42.8 25.2L54.8 26.6M37 30.4L25.2 29.8M43 30.4L54.8 29.8M35.6 51.6L25 52.4M44.4 51.6L55 52.4M37.2 57.2L25 56.6M42.8 57.2L55 56.6"
-        stroke="currentColor"
-        stroke-opacity="0.35"
-        stroke-width="1.8"
-        stroke-linecap="round"
-      />
-      <rect x="18.2" y="22.4" width="7.4" height="11.6" rx="2.4" fill="#18181b" stroke="#71717a" stroke-width="1.4" />
-      <rect x="54.4" y="22.4" width="7.4" height="11.6" rx="2.4" fill="#18181b" stroke="#71717a" stroke-width="1.4" />
-      <rect x="17.0" y="47.8" width="8.6" height="13.2" rx="2.6" fill="#18181b" stroke="#71717a" stroke-width="1.4" />
-      <rect x="54.4" y="47.8" width="8.6" height="13.2" rx="2.6" fill="#18181b" stroke="#71717a" stroke-width="1.4" />
-      <path
-        d="M17.6 15.2L35.6 13.6L40 11.8L44.4 13.6L62.4 15.2V19.4L44.4 18.0H35.6L17.6 19.4V15.2Z"
-        fill="#e11d2e"
-      />
-      <path
-        d="M40 10.6C41.8 10.6 42.8 16.0 43.2 29.6C46.2 30.6 48.8 33.0 48.8 37.6C48.8 43.6 45.6 49.6 43.0 56.4L41.8 63.6H38.2L37.0 56.4C34.4 49.6 31.2 43.6 31.2 37.6C31.2 33.0 33.8 30.6 36.8 29.6C37.2 16.0 38.2 10.6 40 10.6Z"
-        fill="#e11d2e"
-      />
-      <rect x="36.8" y="33.2" width="6.4" height="10.8" rx="3.2" fill="#09090b" />
-      <circle cx="40" cy="38.4" r="2.3" fill="#f4f4f5" />
-      <rect x="22.8" y="63.8" width="34.4" height="5.6" rx="1.2" fill="#e11d2e" />
-      <rect x="21.6" y="62.6" width="3.0" height="7.8" rx="1.0" fill="#ff3b47" />
-      <rect x="55.4" y="62.6" width="3.0" height="7.8" rx="1.0" fill="#ff3b47" />
-    </svg>
-    <span class="nl-stage-caption">0.0% blank frames · 0 px scrollToIndex error</span>
+  <div class="nl-stage-canvas-wrap">
+    <canvas data-hero-canvas class="nl-stage-canvas" aria-hidden="true"></canvas>
+    <noscript>
+      <pre class="nl-stage-noscript">{HERO_STATIC_ASCII}</pre>
+    </noscript>
   </div>
 
   <div class="nl-stage-bottom">
-    <span>UI THREAD HOST</span>
-    <span>SLOTPOOL C++</span>
+    <span>0.0% BLANK · O(LOG N)</span>
+    <button
+      type="button"
+      class="nl-stage-toggle"
+      data-hero-toggle
+      aria-pressed="false"
+      aria-label="Pause telemetry animation"
+    >
+      Pause
+    </button>
   </div>
 </div>
+
+<script>
+  import { initHeroAnimation } from '../scripts/heroAnimation';
+
+  initHeroAnimation();
+  document.addEventListener('astro:after-swap', initHeroAnimation);
+</script>

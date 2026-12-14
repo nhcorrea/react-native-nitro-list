@@ -303,14 +303,15 @@ h4,
   background: var(--nl-surface);
 }
 
-/* Reserved HeroStage container — fixed min-height prevents CLS for Step 2 animation */
+/* HeroStage ASCII telemetry canvas — fixed height prevents CLS */
 .nl-hero-stage {
   position: relative;
   min-height: 21rem;
+  height: 22.5rem;
   border-radius: 0.8rem;
   border: 1px solid var(--nl-border);
   background:
-    radial-gradient(circle at 50% 45%, var(--nl-red-soft), transparent 62%),
+    radial-gradient(circle at 50% 42%, var(--nl-red-soft), transparent 64%),
     linear-gradient(to right, var(--nl-grid) 1px, transparent 1px),
     linear-gradient(to bottom, var(--nl-grid) 1px, transparent 1px),
     var(--nl-surface);
@@ -320,15 +321,17 @@ h4,
     32px 32px,
     100% 100%;
   background-position: center;
-  padding: 1.15rem 1.25rem;
+  padding: 0.9rem 1.15rem;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  gap: 0.5rem;
   overflow: hidden;
 }
 
 .nl-stage-top,
 .nl-stage-bottom {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -337,28 +340,62 @@ h4,
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--sl-color-gray-3);
+  font-variant-numeric: tabular-nums;
 }
 
-.nl-stage-center {
+.nl-stage-metrics {
+  color: var(--sl-color-gray-2);
+}
+
+.nl-stage-canvas-wrap {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  min-height: 15.5rem;
+  overflow: hidden;
+}
+
+.nl-stage-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.nl-stage-noscript {
+  margin: 0;
+  height: 100%;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.9rem;
-  padding-block: 1.25rem;
-}
-
-.nl-stage-car {
-  width: 5.5rem;
-  height: 5.5rem;
-  filter: drop-shadow(0 0 24px rgba(225, 29, 46, 0.22));
-}
-
-.nl-stage-caption {
   font-family: var(--sl-font-mono);
-  font-size: 0.74rem;
-  color: var(--sl-color-gray-2);
+  font-size: 0.78rem;
+  line-height: 1.25;
+  color: var(--nl-red);
+  background: transparent;
+  border: 0;
+}
+
+.nl-stage-toggle {
+  padding: 0.15rem 0.5rem;
+  border-radius: 0.3rem;
+  border: 1px solid var(--nl-border);
+  background: transparent;
+  color: var(--sl-color-gray-3);
+  font-family: var(--sl-font-mono);
+  font-size: 0.68rem;
   letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.nl-stage-toggle:hover {
+  border-color: var(--nl-border-strong);
+  color: var(--sl-color-white);
+  background: var(--nl-surface-elevated);
 }
 
 .nl-stage-live {
