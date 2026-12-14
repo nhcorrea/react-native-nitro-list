@@ -38,6 +38,17 @@ const EMPTY_SLOT: SlotSnapshot = Object.freeze({
 
 type Listener = () => void;
 
+function notifyListeners(set: Set<Listener> | undefined): boolean {
+  if (set == null || set.size === 0) return false;
+  if (set.size === 1) {
+    const first = set.values().next().value;
+    if (first != null) first();
+    return true;
+  }
+  for (const listener of Array.from(set)) listener();
+  return true;
+}
+
 /**
  * Per-slot external store driven by C++ SlotPool deltas.
  *
@@ -93,7 +104,18 @@ export class SlotStore {
     readItemOffset?: (index: number) => number,
     urgent = false,
   ): number {
-    const count = Math.max(0, Math.trunc(nextSlotCount));
+    const rawCount = Math.max(0, Math.trunc(nextSlotCount));
+    const ints = new Int32Array(deltasBuffer);
+    const availableDeltas = Math.max(0, Math.floor((ints.length - intOffset) / 4));
+    const deltaCount =
+      deltaCountOverride != null
+        ? Math.min(Math.max(0, Math.trunc(deltaCountOverride)), availableDeltas)
+        : availableDeltas;
+    // Ignore stale async empty 0-slot wakes after synchronous mount.
+    if (rawCount === 0 && deltaCount === 0 && this.slotCount > 0) {
+      return 0;
+    }
+    const count = rawCount;
     const countChanged = count !== this.slotCount;
     if (count > this.slots.length) {
       while (this.slots.length < count) {
@@ -101,13 +123,6 @@ export class SlotStore {
       }
     }
     this.slotCount = count;
-
-    const ints = new Int32Array(deltasBuffer);
-    const availableDeltas = Math.max(0, Math.floor((ints.length - intOffset) / 4));
-    const deltaCount =
-      deltaCountOverride != null
-        ? Math.min(Math.max(0, Math.trunc(deltaCountOverride)), availableDeltas)
-        : availableDeltas;
     const toNotify: number[] = [];
 
     for (let k = 0; k < deltaCount; k++) {
@@ -166,14 +181,12 @@ export class SlotStore {
 
     let notified = 0;
     const flushNotifications = () => {
-      if (countChanged && this.countListeners.size > 0) {
-        for (const listener of Array.from(this.countListeners)) listener();
+      if (countChanged) {
+        notifyListeners(this.countListeners);
       }
       for (let i = 0; i < toNotify.length; i++) {
-        const set = this.slotListeners.get(toNotify[i]);
-        if (set != null && set.size > 0) {
+        if (notifyListeners(this.slotListeners.get(toNotify[i]))) {
           notified++;
-          for (const listener of Array.from(set)) listener();
         }
       }
     };
@@ -271,10 +284,7 @@ export class SlotStore {
     }
 
     for (let i = 0; i < toNotify.length; i++) {
-      const set = this.slotListeners.get(toNotify[i]);
-      if (set != null && set.size > 0) {
-        for (const listener of Array.from(set)) listener();
-      }
+      notifyListeners(this.slotListeners.get(toNotify[i]));
     }
   }
 
@@ -388,10 +398,8 @@ export class SlotStore {
 
     let notified = 0;
     for (let i = 0; i < toNotify.length; i++) {
-      const set = this.slotListeners.get(toNotify[i]);
-      if (set != null && set.size > 0) {
+      if (notifyListeners(this.slotListeners.get(toNotify[i]))) {
         notified++;
-        for (const listener of Array.from(set)) listener();
       }
     }
     return notified;
@@ -450,10 +458,7 @@ export class SlotStore {
       }
     }
     for (let i = 0; i < toNotify.length; i++) {
-      const set = this.slotListeners.get(toNotify[i]);
-      if (set != null && set.size > 0) {
-        for (const listener of Array.from(set)) listener();
-      }
+      notifyListeners(this.slotListeners.get(toNotify[i]));
     }
     return toNotify.length > 0;
   }
@@ -503,10 +508,7 @@ export class SlotStore {
         offset: Number.isFinite(rawOffset) ? rawOffset : prev.offset,
       };
       notified++;
-      const set = this.slotListeners.get(slotId);
-      if (set != null && set.size > 0) {
-        for (const listener of Array.from(set)) listener();
-      }
+      notifyListeners(this.slotListeners.get(slotId));
     }
     return notified;
   }
@@ -526,18 +528,13 @@ export class SlotStore {
         revision: prev.revision + 1,
         offset: Number.isFinite(rawOffset) ? rawOffset : prev.offset,
       };
-      const set = this.slotListeners.get(slotId);
-      if (set != null && set.size > 0) {
-        for (const listener of Array.from(set)) listener();
-      }
+      notifyListeners(this.slotListeners.get(slotId));
     }
   }
 
   reset(): void {
     this.slotCount = 0;
     this.slots.length = 0;
-    if (this.countListeners.size > 0) {
-      for (const listener of Array.from(this.countListeners)) listener();
-    }
+    notifyListeners(this.countListeners);
   }
 }

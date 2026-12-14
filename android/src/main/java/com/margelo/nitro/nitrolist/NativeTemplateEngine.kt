@@ -1063,6 +1063,9 @@ internal class NativeTemplateEngine {
         val existing = slotCells[s]
         if (existing != null && existing.appliedVisible != View.INVISIBLE) {
           existing.root.visibility = View.INVISIBLE
+          if (existing.root.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
+            existing.root.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+          }
           existing.appliedVisible = View.INVISIBLE
         }
         continue
@@ -1195,6 +1198,9 @@ internal class NativeTemplateEngine {
       if (!active || itemIndex < 0 || cell.boundItemIndex != itemIndex) {
         if (cell.appliedVisible != View.INVISIBLE) {
           cell.root.visibility = View.INVISIBLE
+          if (cell.root.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
+            cell.root.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+          }
           cell.appliedVisible = View.INVISIBLE
         }
         continue
@@ -1221,6 +1227,9 @@ internal class NativeTemplateEngine {
       }
       if (cell.appliedVisible != View.VISIBLE) {
         if (view.visibility != View.VISIBLE) view.visibility = View.VISIBLE
+        if (view.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_AUTO) {
+          view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        }
         cell.appliedVisible = View.VISIBLE
       }
     }

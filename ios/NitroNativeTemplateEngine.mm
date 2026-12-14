@@ -1771,6 +1771,7 @@ struct PooledCell {
       auto& existing = _slotCells[static_cast<size_t>(s)];
       if (existing != nullptr && existing->appliedVisible != 0) {
         existing->root.hidden = YES;
+        existing->root.accessibilityElementsHidden = YES;
         existing->appliedVisible = 0;
       }
       continue;
@@ -1892,6 +1893,7 @@ struct PooledCell {
     if (!active || itemIndex < 0 || cell->boundItemIndex != itemIndex) {
       if (cell->appliedVisible != 0) {
         cell->root.hidden = YES;
+        cell->root.accessibilityElementsHidden = YES;
         cell->appliedVisible = 0;
       }
       continue;
@@ -1904,6 +1906,7 @@ struct PooledCell {
     }
     if (cell->appliedVisible != 1) {
       cell->root.hidden = NO;
+      cell->root.accessibilityElementsHidden = NO;
       cell->appliedVisible = 1;
     }
   }
