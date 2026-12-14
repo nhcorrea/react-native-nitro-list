@@ -1003,4 +1003,115 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     await mounted.settle(50);
     expect(session.notifyDataCommitCount).toBe(commitsBefore + 1);
   });
+
+  it('preserves maintainScrollAtEnd and avoids type-mean drift or full-window re-renders during native-host streaming chat', async () => {
+    type Msg = {id: string; text: string; height: number};
+    const COUNT = 500;
+    const VIEWPORT_H = 628.5;
+    const lastIndex = COUNT - 1;
+    let msgs: Msg[] = Array.from({length: COUNT}, (_, i) => ({
+      id: `m${i}`,
+      text: `msg ${i}`,
+      height: i === lastIndex ? 78 : 90 + (i % 5) * 15,
+    }));
+
+    const renderCounts = new Map<number, number>();
+    const mounted = renderNitroList<Msg>({
+      data: msgs,
+      recycleItems: true,
+      estimatedItemSize: 104,
+      drawDistance: 500,
+      keyExtractor: (item) => item.id,
+      maintainVisibleContentPosition: {size: true},
+      maintainScrollAtEnd: true,
+      renderItem: ({item, index}) => {
+        renderCounts.set(index, (renderCounts.get(index) ?? 0) + 1);
+        return <Text>{item.text}</Text>;
+      },
+    });
+    harness = mounted;
+    mounted.layout(360, VIEWPORT_H);
+    await mounted.settle(50);
+
+    const session = Array.from(getMockNativeHostSessionsForTests().values())[0];
+    const mirror = getLastMirror()!;
+    expect(session).toBeDefined();
+
+    // Simulate landing at the end with the last 12 items mounted & measured in native slots.
+    const visibleStart = COUNT - 12;
+    const initFlags = SLOT_DELTA_FLAG_ACTIVE | SLOT_DELTA_FLAG_CREATED | SLOT_DELTA_FLAG_ITEM_CHANGED;
+    for (let i = visibleStart; i < COUNT; i++) {
+      mirror.core.setItemSize(i, msgs[i].height);
+    }
+    const initialTotal = mirror.core.getTotalSize();
+    const initialVer = mirror.core.getLayoutVersion();
+    await act(async () => {
+      session.onSlotRebinds(
+        12,
+        visibleStart,
+        lastIndex,
+        initialVer,
+        initialTotal,
+        -1,
+        0,
+        packDeltas(
+          Array.from({length: 12}, (_, s) => ({
+            slotId: s,
+            itemIndex: visibleStart + s,
+            generation: s + 1,
+            flags: initFlags,
+          })),
+        ),
+      );
+    });
+    const scrollEndPromise = mounted.handle.scrollToEnd(false);
+    for (let pass = 0; pass < 6; pass++) {
+      await mounted.settle(100);
+    }
+    await scrollEndPromise;
+
+    const commitsBefore = session.notifyDataCommitCount;
+    const restBefore = mirror.getTotalSize() - mirror.getItemSize(lastIndex);
+    renderCounts.clear();
+    NitroListPerfMonitor.enable();
+
+    // Stream 80 updates growing item 499 past 3x viewport height (78 dp -> 1,598 dp).
+    for (let t = 1; t <= 80; t++) {
+      const next = msgs.slice();
+      const nextHeight = msgs[lastIndex].height + 19;
+      next[lastIndex] = {...next[lastIndex], text: `stream-${t}`, height: nextHeight};
+      msgs = next;
+      mounted.update({data: msgs});
+      // Native slot view OnLayoutChangeListener measures new height and invokes onContentSize.
+      mirror.core.setItemSize(lastIndex, nextHeight);
+      await act(async () => {
+        session.onContentSize(mirror.core.getTotalSize(), mirror.core.getLayoutVersion());
+      });
+      await mounted.settle(20);
+    }
+    await mounted.settle(200);
+
+    const snapshot = NitroListPerfMonitor.getSnapshot();
+    const restAfter = mirror.getTotalSize() - mirror.getItemSize(lastIndex);
+    const endGap = mirror.getTotalSize() - VIEWPORT_H - mounted.observedNativeOffset;
+
+    // 1. Zero notifyDataCommit storms and zero type-mean drift for unmeasured rows above.
+    expect(session.notifyDataCommitCount).toBe(commitsBefore);
+    expect(restAfter).toBe(restBefore);
+    // 2. Only the streaming tail slot re-rendered (not the other 11 visible slots).
+    expect(renderCounts.get(lastIndex)).toBe(80);
+    for (let i = visibleStart; i < lastIndex; i++) {
+      expect(renderCounts.get(i) ?? 0).toBe(0);
+    }
+    // 3. followEnd stayed on the O(1) fast path and kept the bottom pinned within 1 dp.
+    expect(snapshot.scrollToIndexStarts).toBe(0);
+    expect(Math.abs(endGap)).toBeLessThanOrEqual(1);
+
+    // 4. Updating an offscreen (unmounted) item still falls back to invalidation + notifyDataCommit.
+    const offscreenNext = msgs.slice();
+    offscreenNext[5] = {...offscreenNext[5], text: 'offscreen-changed', height: 240};
+    mounted.update({data: offscreenNext});
+    await mounted.settle(50);
+    expect(session.notifyDataCommitCount).toBe(commitsBefore + 1);
+  });
 });

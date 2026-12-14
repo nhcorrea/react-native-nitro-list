@@ -657,7 +657,7 @@ private object NativeHostManager {
       val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
         if (detached) return@OnLayoutChangeListener
         if (hasPendingMountWork) drainPendingRegistrations()
-        if ((preDrawDirty || pendingAwaitingGenCount > 0) && !inPreDraw) {
+        if ((preDrawDirty || pendingAwaitingGenCount > 0 || abs(mvcpMomentumShiftPx) >= 0.5) && !inPreDraw) {
           runPreDraw(fromLayout = true)
         }
       }
@@ -887,6 +887,13 @@ private object NativeHostManager {
       }
 
       // Include accumulated momentum MVCP shift so C++ engaged range tracks the EXACT visual viewport!
+      if (!inMomentum && !suppressVelocityUpdate && abs(mvcpMomentumShiftPx) >= 0.5) {
+        val maxScroll = maxScrollPxOf(sv)
+        if (requestedOffsetPx + mvcpMomentumShiftPx.roundToInt() > maxScroll && requestedOffsetPx >= maxScroll - 2) {
+          // Programmatic scrollToEnd already jumped to the expanded end before fold ran.
+          mvcpMomentumShiftPx = 0.0
+        }
+      }
       val effectiveOffsetDp = (requestedOffsetPx.toDouble() + mvcpMomentumShiftPx) / density
 
       // Level 2: Frame-budgeted pacing only during extreme flings (> 25,000 dp/s)
@@ -1068,14 +1075,9 @@ private object NativeHostManager {
         sizeHeader = sizeHeader,
         onApplyMvcpDelta = { mvcpDeltaDp ->
           val deltaPx = mvcpDeltaDp * density
-          if (inMomentum) {
-            mvcpMomentumShiftPx += deltaPx
-          } else {
-            val shiftInt = deltaPx.roundToInt()
-            if (shiftInt != 0) {
-              val cur = if (horizontal) sv.scrollX else sv.scrollY
-              performMvcpScrollTo(sv, cur + shiftInt, density)
-            }
+          mvcpMomentumShiftPx += deltaPx
+          if (!inMomentum) {
+            foldMomentumMvcpShift(sv, density)
           }
           mvcpMomentumShiftPx
         },
@@ -1337,15 +1339,12 @@ private object NativeHostManager {
             val layoutVersion = sizeHeader[3].toInt()
             if (mvcpEnabled && abs(mvcpDeltaDp) > 0.1) {
               val deltaPx = mvcpDeltaDp * density
-              if (inMomentum) {
-                // Preserve OverScroller velocity during momentum; compensated with minus sign below!
-                mvcpMomentumShiftPx += deltaPx
-              } else {
-                val shiftInt = deltaPx.roundToInt()
-                if (shiftInt != 0) {
-                  val cur = if (horizontal) sv.scrollX else sv.scrollY
-                  performMvcpScrollTo(sv, cur + shiftInt, density)
-                }
+              // Route through mvcpMomentumShiftPx + foldMomentumMvcpShift even when idle so if
+              // Fabric hasn't committed the taller ContentView yet (e.g. streaming chat at bottom),
+              // Android ScrollView.scrollTo won't clamp and discard the MVCP shift!
+              mvcpMomentumShiftPx += deltaPx
+              if (!inMomentum) {
+                foldMomentumMvcpShift(sv, density)
               }
             }
             // Re-read freshly updated exact positions from C++ (~80 ns)

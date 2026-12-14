@@ -324,6 +324,7 @@ struct EngineCoreState {
         res.mvcpDeltaDp =
             core.setItemSizesAnchored(scratchSizePairs.data(), pairCount, 1.0, mvcpAnchorIndex);
         mvcpAnchorOffsetDp += res.mvcpDeltaDp;
+        scrollOffset = std::max(0.0, scrollOffset + res.mvcpDeltaDp);
         res.changed = true;
       } else {
         res.changed = core.setItemSizes(scratchSizePairs.data(), pairCount, 1.0);

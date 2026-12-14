@@ -2104,10 +2104,32 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   const reportedMemoryCountRef = useRef(0);
   const sentColumnLayoutRef = useRef<typeof columnLayout>(null);
   const carriedIndicesRef = useRef<Set<number>>(new Set());
-  const firstUncarriedChange = (from: number, last: number, previous?: ReadonlyArray<T>): number => {
+  const nativeCarriedInPlaceRef = useRef<{
+    first: number;
+    last: number;
+    previous: ReadonlyArray<T>;
+    engineUpdated: boolean;
+  } | null>(null);
+  const firstUncarriedChange = (
+    from: number,
+    last: number,
+    previous: ReadonlyArray<T> | undefined,
+    allowNativeActiveCarry: boolean,
+  ): number => {
     if (from < 0 || from >= itemCount) return -1;
     const carried = carriedIndicesRef.current;
     carried.clear();
+    if (allowNativeActiveCarry && previous != null && engineRef.current != null) {
+      const maxExisting = Math.min(last, previous.length - 1);
+      if (from <= maxExisting) {
+        slotStore.collectActiveItemIndicesInRange(from, maxExisting, carried);
+        for (const idx of Array.from(carried)) {
+          if (engineRef.current.countUnmeasured(idx, idx + 1) > 0) {
+            carried.delete(idx);
+          }
+        }
+      }
+    }
     for (const record of cellBridgeRef.current.cells) {
       const identity = record.identity;
       if (identity == null || !record.measures || record.rearm || record.raw < 0) continue;
@@ -2160,13 +2182,40 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     let fixedData = fixedDataBufferRef.current!;
     let fixedCount = 0;
     const fixedFrom = reset ? 0 : invalidateFrom < 0 ? itemCount : invalidateFrom;
+    const originalInvalidateFrom = invalidateFrom;
+    const spansPending = columnLayout != null && (reset || columnLayout !== sentColumnLayoutRef.current);
+    const allowNativeActiveCarry =
+      nativeHostEligible &&
+      !nativeTemplateActiveRef.current &&
+      !reset &&
+      remap == null &&
+      previous != null &&
+      itemCount >= previous.length &&
+      !dataAnalysis.keysChanged &&
+      !dataAnalysis.versionChanged &&
+      prepared.count === 0 &&
+      !spansPending &&
+      getFixedItemSize == null &&
+      autoFixedTypesRef.current.size === 0;
     if (!reset && remap == null && pendingSizesRef.current.count === 0) {
       invalidateFrom = firstUncarriedChange(
         invalidateFrom,
         Math.min(dataAnalysis.lastChanged, itemCount - 1),
         previous,
+        allowNativeActiveCarry,
       );
     }
+    const nativeCarriedInPlace =
+      allowNativeActiveCarry &&
+      previous != null &&
+      originalInvalidateFrom >= 0 &&
+      (invalidateFrom < 0 || invalidateFrom > originalInvalidateFrom)
+        ? {
+            first: originalInvalidateFrom,
+            last: Math.min(dataAnalysis.lastChanged, previous.length - 1),
+            previous,
+          }
+        : null;
     let allRangeFixed = getFixedItemSize != null;
     let existingFixedSizeChanged = false;
     if (getFixedItemSize != null || autoFixedTypesRef.current.size > 0) {
@@ -2259,7 +2308,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       dataConfigBufferRef.current = nativeFloat64Array(DATA_CONFIG_LENGTH + 1);
     }
     const config = dataConfigBufferRef.current!;
-    const spansPending = columnLayout != null && (reset || columnLayout !== sentColumnLayoutRef.current);
     const isInPlaceFixedUpdate =
       nativeHostEligible &&
       !nativeTemplateActiveRef.current &&
@@ -2294,6 +2342,8 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       if (nativeHostEligible) {
         lastDataRemappedRef.current = false;
         lastInPlaceFixedUpdateRef.current = isInPlaceFixedUpdate;
+        nativeCarriedInPlaceRef.current =
+          nativeCarriedInPlace != null ? {...nativeCarriedInPlace, engineUpdated: false} : null;
       }
       return;
     }
@@ -2314,9 +2364,12 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         slotStoreRef.current?.remapIndices(remap.pairs, remap.mappedCount, itemCount, readItemOffset);
         lastDataRemappedRef.current = true;
         lastInPlaceFixedUpdateRef.current = false;
+        nativeCarriedInPlaceRef.current = null;
       } else {
         lastDataRemappedRef.current = false;
         lastInPlaceFixedUpdateRef.current = isInPlaceFixedUpdate;
+        nativeCarriedInPlaceRef.current =
+          nativeCarriedInPlace != null ? {...nativeCarriedInPlace, engineUpdated: true} : null;
       }
     }
     const reportedCount = reportedMemoryCountRef.current;
@@ -3676,6 +3729,20 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       if (layoutVersionChanged) {
         lastSeenLayoutVersionRef.current = layoutVersion;
         invalidateLayoutCache();
+        if (
+          !userWantsJsScrollRef.current &&
+          mvcpEnabledForHostRef.current &&
+          !nativeTemplateActiveRef.current
+        ) {
+          const anchorShift = slotStore.measureAnchorShift(
+            readItemOffset,
+            itemCount,
+            lastScrollOffsetRef.current - effectivePaddingStartRef.current,
+          );
+          if (Math.abs(anchorShift) > 0.1) {
+            lastScrollOffsetRef.current = Math.max(0, lastScrollOffsetRef.current + anchorShift);
+          }
+        }
       }
       const prevRange = latestRangeRef.current;
       const rangeJumped =
@@ -3697,9 +3764,13 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       }
       if (!userWantsJsScrollRef.current && rangeEnd >= rangeStart) {
         const rangeStartOff = readItemOffset(rangeStart) + effectivePaddingStartRef.current;
-        const rangeEndOff = readItemOffset(rangeEnd) + effectivePaddingStartRef.current;
-        if (lastScrollOffsetRef.current < rangeStartOff || lastScrollOffsetRef.current > rangeEndOff) {
-          lastScrollOffsetRef.current = Math.max(0, (rangeStartOff + rangeEndOff) * 0.5 - mainViewportRef.current * 0.5);
+        const rangeEndBottom =
+          readItemOffset(rangeEnd) + readItemSize(rangeEnd) + effectivePaddingStartRef.current;
+        if (lastScrollOffsetRef.current < rangeStartOff || lastScrollOffsetRef.current > rangeEndBottom) {
+          lastScrollOffsetRef.current =
+            rangeEnd === itemCount - 1 && velocityDpS >= 0
+              ? Math.max(0, effectivePaddingStartRef.current + totalSize - mainViewportRef.current)
+              : Math.max(0, (rangeStartOff + rangeEndBottom) * 0.5 - mainViewportRef.current * 0.5);
         }
       }
       store.set(
@@ -3928,6 +3999,16 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         invalidateLayoutCache();
         layout.setTotalSize(totalSize);
         if (nativeHostEligibleRef.current && !nativeTemplateActiveRef.current) {
+          if (!userWantsJsScrollRef.current && mvcpEnabledForHostRef.current) {
+            const anchorShift = slotStore.measureAnchorShift(
+              readItemOffset,
+              itemCountRef.current,
+              lastScrollOffsetRef.current - effectivePaddingStartRef.current,
+            );
+            if (Math.abs(anchorShift) > 0.1) {
+              lastScrollOffsetRef.current = Math.max(0, lastScrollOffsetRef.current + anchorShift);
+            }
+          }
           slotStore.syncActiveSlotOffsets(readItemOffset, itemCountRef.current);
         }
       } else {
@@ -3956,7 +4037,13 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       updateAlignPadRef.current();
       updateEndSpaceRef.current();
       recomputeSnapOffsetsRef.current();
-      checkEdgeCallbacksRef.current();
+      const prevStickImmediate = stickImmediateRef.current;
+      stickImmediateRef.current = true;
+      try {
+        checkEdgeCallbacksRef.current();
+      } finally {
+        stickImmediateRef.current = prevStickImmediate;
+      }
     },
   );
 
@@ -4271,24 +4358,51 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
           // commit) shifts/uploads the updated DataStore chunks so C++ indices never race ahead!
           lastDataRemappedRef.current = false;
           lastInPlaceFixedUpdateRef.current = false;
+          nativeCarriedInPlaceRef.current = null;
         } else if (lastDataRemappedRef.current && !geometryChanged) {
           // Key-preserving remap (prepend/shift): untouched slots keep identical heights & items;
           // syncNativeHostNow drains the atomic C++ MVCP shift without forcing full re-measurement!
           lastDataRemappedRef.current = false;
           lastInPlaceFixedUpdateRef.current = false;
+          nativeCarriedInPlaceRef.current = null;
           syncNativeHostNow(hostId);
         } else if (lastInPlaceFixedUpdateRef.current && !geometryChanged) {
           // Fixed-size in-place update or tail append: existing slots keep identical geometry &
           // generations; refresh React content in-place without hiding onscreen views!
           lastInPlaceFixedUpdateRef.current = false;
+          nativeCarriedInPlaceRef.current = null;
           slotStore.bumpAllActiveSlots(readItemOffset);
+          syncNativeHostNow(hostId);
+        } else if (
+          nativeCarriedInPlaceRef.current != null &&
+          !nativeCarriedInPlaceRef.current.engineUpdated &&
+          !geometryChanged
+        ) {
+          // Dynamic in-place update of already-measured active slot(s) (e.g. streaming chat):
+          // preserve C++ measured state & kMeasuredUnstable protection, re-render ONLY the
+          // changed active slot(s), and let the slot view's native layout listener measure growth.
+          const carried = nativeCarriedInPlaceRef.current;
+          nativeCarriedInPlaceRef.current = null;
+          lastInPlaceFixedUpdateRef.current = false;
+          slotStore.bumpItemsInRange(carried.first, carried.last, carried.previous, items);
           syncNativeHostNow(hostId);
         } else {
           lastInPlaceFixedUpdateRef.current = false;
+          nativeCarriedInPlaceRef.current = null;
           notifyNativeHostDataCommit(hostId, currentPaddingStart, mainAxisGap);
           if (lastDataRemappedRef.current) {
             lastDataRemappedRef.current = false;
           } else {
+            if (!userWantsJsScrollRef.current && mvcpEnabledForHostRef.current && !nativeTemplateActiveRef.current) {
+              const anchorShift = slotStore.measureAnchorShift(
+                readItemOffset,
+                itemCount,
+                lastScrollOffsetRef.current - effectivePaddingStartRef.current,
+              );
+              if (Math.abs(anchorShift) > 0.1) {
+                lastScrollOffsetRef.current = Math.max(0, lastScrollOffsetRef.current + anchorShift);
+              }
+            }
             slotStore.bumpAllActiveSlots(readItemOffset);
           }
         }

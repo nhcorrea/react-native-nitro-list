@@ -398,6 +398,36 @@ export class SlotStore {
   }
 
   /**
+   * Computes how much the visible anchor slot shifted in C++ since the last JS offset sync.
+   * Used when native MVCP shifts the ScrollView while JS scroll events are suppressed.
+   */
+  measureAnchorShift(
+    readItemOffset: (index: number) => number,
+    itemCount: number,
+    engineOffset: number,
+  ): number {
+    let bestItem = -1;
+    let bestOld = Number.NaN;
+    let bestDist = Number.POSITIVE_INFINITY;
+    for (let slotId = 0; slotId < this.slotCount; slotId++) {
+      const s = this.slots[slotId];
+      if (!s.active || s.itemIndex < 0 || s.itemIndex >= itemCount || !Number.isFinite(s.offset)) {
+        continue;
+      }
+      if (s.offset < engineOffset - 1) continue;
+      const dist = s.offset - engineOffset;
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestItem = s.itemIndex;
+        bestOld = s.offset;
+      }
+    }
+    if (bestItem < 0 || !Number.isFinite(bestOld)) return 0;
+    const nextOff = readItemOffset(bestItem);
+    return Number.isFinite(nextOff) ? nextOff - bestOld : 0;
+  }
+
+  /**
    * Syncs active slot Shadow Tree offsets after dynamic measurements shift item positions so
    * Fabric `measure()` and `Pressability` hit-testing stay aligned with native transforms.
    */
@@ -426,6 +456,59 @@ export class SlotStore {
       }
     }
     return toNotify.length > 0;
+  }
+
+  /**
+   * Adds the `itemIndex` of every currently active slot within `[from..last]` into `out`.
+   */
+  collectActiveItemIndicesInRange(from: number, last: number, out: Set<number>): void {
+    for (let slotId = 0; slotId < this.slotCount; slotId++) {
+      const s = this.slots[slotId];
+      if (s.active && s.itemIndex >= from && s.itemIndex <= last) {
+        out.add(s.itemIndex);
+      }
+    }
+  }
+
+  /**
+   * Bumps only active slots whose item index falls within `[firstIndex..lastIndex]` and whose
+   * backing item reference changed (or all active slots in range if `previous` is omitted).
+   * Returns the number of slots notified.
+   */
+  bumpItemsInRange(
+    firstIndex: number,
+    lastIndex: number,
+    previous: ReadonlyArray<unknown> | undefined,
+    next: ReadonlyArray<unknown>,
+    readItemOffset?: (index: number) => number,
+  ): number {
+    let notified = 0;
+    for (let slotId = 0; slotId < this.slotCount; slotId++) {
+      const prev = this.slots[slotId];
+      if (!prev.active || prev.itemIndex < firstIndex || prev.itemIndex > lastIndex) continue;
+      if (
+        previous != null &&
+        prev.itemIndex < previous.length &&
+        prev.itemIndex < next.length &&
+        Object.is(previous[prev.itemIndex], next[prev.itemIndex])
+      ) {
+        continue;
+      }
+      const rawOffset = readItemOffset != null ? readItemOffset(prev.itemIndex) : prev.offset;
+      this.slots[slotId] = {
+        itemIndex: prev.itemIndex,
+        generation: prev.generation,
+        active: true,
+        revision: prev.revision + 1,
+        offset: Number.isFinite(rawOffset) ? rawOffset : prev.offset,
+      };
+      notified++;
+      const set = this.slotListeners.get(slotId);
+      if (set != null && set.size > 0) {
+        for (const listener of Array.from(set)) listener();
+      }
+    }
+    return notified;
   }
 
   /**
