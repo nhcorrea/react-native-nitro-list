@@ -14,6 +14,7 @@ add_library(${PACKAGE_NAME} SHARED
             ../cpp/SparseLayoutCore.cpp
             ../cpp/LayoutCore.cpp
             ../cpp/SlotPool.cpp
+            ../cpp/TemplateLayoutEngine.cpp
             ../cpp/HybridNitroListEngine.cpp
 )
 

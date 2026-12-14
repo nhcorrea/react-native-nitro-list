@@ -3,15 +3,27 @@ export {prefetchNitroListImages, cancelNitroListImagePrefetch} from './nativeHos
 export {resolveNativeImageUri} from './nativeTemplate';
 export type {
   NativeTemplateAlign,
+  NativeTemplateBaseNode,
   NativeTemplateBoxNode,
   NativeTemplateConfig,
+  NativeTemplateCustomNode,
+  NativeTemplateDragAxes,
+  NativeTemplateDrawNode,
   NativeTemplateFieldValue,
   NativeTemplateFontWeight,
+  NativeTemplateGradientNode,
   NativeTemplateImageNode,
   NativeTemplateIosTextRenderer,
+  NativeTemplateIslandHydrate,
+  NativeTemplateIslandNode,
+  NativeTemplateJustify,
   NativeTemplateNode,
+  NativeTemplatePathNode,
   NativeTemplateResizeMode,
+  NativeTemplateTextAlign,
+  NativeTemplateTextDecoration,
   NativeTemplateTextNode,
+  NativeTemplateTextSpan,
 } from './nativeTemplate';
 export type {
   DataSourceMutationBatch,

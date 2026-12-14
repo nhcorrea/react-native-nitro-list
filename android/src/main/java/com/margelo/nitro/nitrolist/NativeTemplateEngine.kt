@@ -63,6 +63,13 @@ internal class NativeTemplateEngine {
     const val ALIGN_CENTER = 2
     const val ALIGN_END = 3
 
+    const val JUSTIFY_START = 0
+    const val JUSTIFY_CENTER = 1
+    const val JUSTIFY_END = 2
+    const val JUSTIFY_SPACE_BETWEEN = 3
+    const val JUSTIFY_SPACE_AROUND = 4
+    const val JUSTIFY_SPACE_EVENLY = 5
+
     private const val MAX_DIRECT_TRANSLATION_PX = 2_000_000.0
     private const val SEGMENT_SHIFT_PX = 1_000_000.0
 
@@ -135,6 +142,20 @@ internal class NativeTemplateEngine {
 
   // ---- Compiled Schema AST ----
 
+  internal class SpanSpec(
+    val staticText: String?,
+    val textField: Int,
+    val color: Int,
+    val hasColor: Boolean,
+    val colorField: Int,
+    val bgColor: Int,
+    val hasBg: Boolean,
+    val fontSizeSp: Float,
+    val fontWeight: Int,
+    val italic: Boolean,
+    val textDecoration: Int,
+  )
+
   internal class NodeSpec(
     val type: String,
     val bgColor: Int,
@@ -177,6 +198,76 @@ internal class NativeTemplateEngine {
     val resizeMode: Int,
     val androidHardwareBitmap: Boolean,
     val children: Array<NodeSpec>,
+    // v3.1 Pillar 1-6 additive fields (zero breaking change for v3.0 schemas)
+    val marginLeftDp: Float = 0f,
+    val marginRightDp: Float = 0f,
+    val minWidthDp: Float = -1f,
+    val maxWidthDp: Float = -1f,
+    val minHeightDp: Float = -1f,
+    val maxHeightDp: Float = -1f,
+    val justifyContent: Int = JUSTIFY_START,
+    val positionAbsolute: Boolean = false,
+    val posLeftDp: Float = Float.NaN,
+    val posTopDp: Float = Float.NaN,
+    val posRightDp: Float = Float.NaN,
+    val posBottomDp: Float = Float.NaN,
+    val zIndex: Int = 0,
+    val overflowHidden: Boolean = false,
+    val opacity: Float = 1f,
+    val opacityField: Int = -1,
+    val borderTopLeftRadiusDp: Float = -1f,
+    val borderTopRightRadiusDp: Float = -1f,
+    val borderBottomRightRadiusDp: Float = -1f,
+    val borderBottomLeftRadiusDp: Float = -1f,
+    val borderTopWidthDp: Float = 0f,
+    val borderTopColor: Int = Color.TRANSPARENT,
+    val borderRightWidthDp: Float = 0f,
+    val borderRightColor: Int = Color.TRANSPARENT,
+    val borderLeftWidthDp: Float = 0f,
+    val borderLeftColor: Int = Color.TRANSPARENT,
+    val shadowColor: Int = Color.TRANSPARENT,
+    val shadowOpacity: Float = 0f,
+    val shadowRadiusDp: Float = 0f,
+    val shadowOffsetXDp: Float = 0f,
+    val shadowOffsetYDp: Float = 0f,
+    val fontFamily: String? = null,
+    val italic: Boolean = false,
+    val letterSpacingDp: Float = Float.NaN,
+    val textAlign: Int = 0,
+    val textDecoration: Int = 0,
+    val spans: Array<SpanSpec> = emptyArray(),
+    val numericRoll: Boolean = false,
+    val tintColor: Int = Color.TRANSPARENT,
+    val tintColorField: Int = -1,
+    val gradientColors: IntArray = IntArray(0),
+    val gradientColorsField: Int = -1,
+    val gradientLocations: FloatArray? = null,
+    val gradientStartX: Float = 0f,
+    val gradientStartY: Float = 0f,
+    val gradientEndX: Float = 0f,
+    val gradientEndY: Float = 1f,
+    val pathD: String? = null,
+    val pathDField: Int = -1,
+    val viewBoxWidth: Float = 24f,
+    val viewBoxHeight: Float = 24f,
+    val fillColor: Int = Color.TRANSPARENT,
+    val fillColorField: Int = -1,
+    val strokeColor: Int = Color.TRANSPARENT,
+    val strokeColorField: Int = -1,
+    val strokeWidthDp: Float = 0f,
+    val evenOdd: Boolean = false,
+    val longPressAction: String? = null,
+    val pressOpacity: Float = 1f,
+    val pressScale: Float = 1f,
+    val androidRippleColor: Int = Color.TRANSPARENT,
+    val drawField: Int = -1,
+    val cullOffscreen: Boolean = true,
+    val islandId: String? = null,
+    val islandHydrate: Int = 0,
+    val islandDragAxes: Int = 0,
+    val fallbackSpec: NodeSpec? = null,
+    val customType: String? = null,
+    val customPropsField: Int = -1,
   )
 
   internal class TemplateSchema(
@@ -1529,6 +1620,7 @@ internal class NativeTemplateEngine {
         rootSpec = rootSpec,
         density = density,
         scaledDensity = context.resources.displayMetrics.scaledDensity,
+        context = context,
       ).also { cache[tmplIdx] = it }
       val canvasCell = NitroTemplateCanvasCell(context, compiled) { idx, action ->
         pressHandler?.invoke(idx.toDouble(), action)
@@ -1735,7 +1827,55 @@ internal class NativeTemplateEngine {
     val bgColor = if (hasBg) parseColorCached(obj.optString("bg")) else Color.TRANSPARENT
     val textColor = if (obj.has("col")) parseColorCached(obj.optString("col")) else Color.BLACK
     val borderColor = if (obj.has("bc")) parseColorCached(obj.optString("bc")) else Color.TRANSPARENT
+    val btc = if (obj.has("btc")) parseColorCached(obj.optString("btc")) else Color.TRANSPARENT
+    val brc = if (obj.has("brc")) parseColorCached(obj.optString("brc")) else Color.TRANSPARENT
     val bbc = if (obj.has("bbc")) parseColorCached(obj.optString("bbc")) else Color.TRANSPARENT
+    val blc = if (obj.has("blc")) parseColorCached(obj.optString("blc")) else Color.TRANSPARENT
+    val shC = if (obj.has("shC")) parseColorCached(obj.optString("shC")) else Color.TRANSPARENT
+    val tintC = if (obj.has("tint")) parseColorCached(obj.optString("tint")) else Color.TRANSPARENT
+    val fillC = if (obj.has("fill")) parseColorCached(obj.optString("fill")) else Color.TRANSPARENT
+    val stkC = if (obj.has("stk")) parseColorCached(obj.optString("stk")) else Color.TRANSPARENT
+    val ripC = if (obj.has("rip")) parseColorCached(obj.optString("rip")) else Color.TRANSPARENT
+
+    val spArr = obj.optJSONArray("sp")
+    val spans = if (spArr != null && spArr.length() > 0) {
+      Array(spArr.length()) { i ->
+        val s = spArr.getJSONObject(i)
+        val sHasCol = s.has("col")
+        val sHasBg = s.has("bg")
+        SpanSpec(
+          staticText = if (s.has("txt")) s.optString("txt") else null,
+          textField = s.optInt("txtF", -1),
+          color = if (sHasCol) parseColorCached(s.optString("col")) else Color.TRANSPARENT,
+          hasColor = sHasCol,
+          colorField = s.optInt("colF", -1),
+          bgColor = if (sHasBg) parseColorCached(s.optString("bg")) else Color.TRANSPARENT,
+          hasBg = sHasBg,
+          fontSizeSp = s.optDouble("fs", -1.0).toFloat(),
+          fontWeight = s.optInt("fw", -1),
+          italic = s.optInt("it", 0) != 0,
+          textDecoration = s.optInt("td", 0),
+        )
+      }
+    } else {
+      emptyArray()
+    }
+
+    val gColsArr = obj.optJSONArray("gCols")
+    val gradientColors = if (gColsArr != null && gColsArr.length() > 0) {
+      IntArray(gColsArr.length()) { i -> parseColorCached(gColsArr.optString(i)) }
+    } else {
+      IntArray(0)
+    }
+    val gLocsArr = obj.optJSONArray("gLocs")
+    val gradientLocations = if (gLocsArr != null && gLocsArr.length() == gradientColors.size) {
+      FloatArray(gLocsArr.length()) { i -> gLocsArr.optDouble(i, 0.0).toFloat() }
+    } else {
+      null
+    }
+
+    val fbObj = obj.optJSONObject("fb")
+    val fallbackSpec = if (fbObj != null) parseNode(fbObj) else null
 
     return NodeSpec(
       type = obj.getString("t"),
@@ -1779,6 +1919,75 @@ internal class NativeTemplateEngine {
       resizeMode = obj.optInt("rm", 0),
       androidHardwareBitmap = obj.optInt("ahb", 0) != 0,
       children = children,
+      marginLeftDp = obj.optDouble("mL", 0.0).toFloat(),
+      marginRightDp = obj.optDouble("mR", 0.0).toFloat(),
+      minWidthDp = obj.optDouble("minW", -1.0).toFloat(),
+      maxWidthDp = obj.optDouble("maxW", -1.0).toFloat(),
+      minHeightDp = obj.optDouble("minH", -1.0).toFloat(),
+      maxHeightDp = obj.optDouble("maxH", -1.0).toFloat(),
+      justifyContent = obj.optInt("jc", JUSTIFY_START),
+      positionAbsolute = obj.optInt("abs", 0) != 0,
+      posLeftDp = if (obj.has("pL")) obj.optDouble("pL").toFloat() else Float.NaN,
+      posTopDp = if (obj.has("pT")) obj.optDouble("pT").toFloat() else Float.NaN,
+      posRightDp = if (obj.has("pR")) obj.optDouble("pR").toFloat() else Float.NaN,
+      posBottomDp = if (obj.has("pB")) obj.optDouble("pB").toFloat() else Float.NaN,
+      zIndex = obj.optInt("zi", 0),
+      overflowHidden = obj.optInt("ovf", 0) != 0,
+      opacity = obj.optDouble("op", 1.0).toFloat(),
+      opacityField = obj.optInt("opF", -1),
+      borderTopLeftRadiusDp = obj.optDouble("brTL", -1.0).toFloat(),
+      borderTopRightRadiusDp = obj.optDouble("brTR", -1.0).toFloat(),
+      borderBottomRightRadiusDp = obj.optDouble("brBR", -1.0).toFloat(),
+      borderBottomLeftRadiusDp = obj.optDouble("brBL", -1.0).toFloat(),
+      borderTopWidthDp = obj.optDouble("btw", 0.0).toFloat(),
+      borderTopColor = btc,
+      borderRightWidthDp = obj.optDouble("brw", 0.0).toFloat(),
+      borderRightColor = brc,
+      borderLeftWidthDp = obj.optDouble("blw", 0.0).toFloat(),
+      borderLeftColor = blc,
+      shadowColor = shC,
+      shadowOpacity = obj.optDouble("shO", 0.0).toFloat(),
+      shadowRadiusDp = obj.optDouble("shR", 0.0).toFloat(),
+      shadowOffsetXDp = obj.optDouble("shX", 0.0).toFloat(),
+      shadowOffsetYDp = obj.optDouble("shY", 0.0).toFloat(),
+      fontFamily = if (obj.has("ff")) obj.optString("ff") else null,
+      italic = obj.optInt("it", 0) != 0,
+      letterSpacingDp = if (obj.has("ls")) obj.optDouble("ls").toFloat() else Float.NaN,
+      textAlign = obj.optInt("ta", 0),
+      textDecoration = obj.optInt("td", 0),
+      spans = spans,
+      numericRoll = obj.optInt("nRoll", 0) != 0,
+      tintColor = tintC,
+      tintColorField = obj.optInt("tintF", -1),
+      gradientColors = gradientColors,
+      gradientColorsField = obj.optInt("gColsF", -1),
+      gradientLocations = gradientLocations,
+      gradientStartX = obj.optDouble("gSX", 0.0).toFloat(),
+      gradientStartY = obj.optDouble("gSY", 0.0).toFloat(),
+      gradientEndX = obj.optDouble("gEX", 0.0).toFloat(),
+      gradientEndY = obj.optDouble("gEY", 1.0).toFloat(),
+      pathD = if (obj.has("d")) obj.optString("d") else null,
+      pathDField = obj.optInt("dF", -1),
+      viewBoxWidth = obj.optDouble("vbW", 24.0).toFloat(),
+      viewBoxHeight = obj.optDouble("vbH", 24.0).toFloat(),
+      fillColor = fillC,
+      fillColorField = obj.optInt("fillF", -1),
+      strokeColor = stkC,
+      strokeColorField = obj.optInt("stkF", -1),
+      strokeWidthDp = obj.optDouble("stkW", 0.0).toFloat(),
+      evenOdd = obj.optInt("fRule", 0) != 0,
+      longPressAction = if (obj.has("lAct")) obj.optString("lAct") else null,
+      pressOpacity = obj.optDouble("pOp", 1.0).toFloat(),
+      pressScale = obj.optDouble("pSc", 1.0).toFloat(),
+      androidRippleColor = ripC,
+      drawField = obj.optInt("drawF", -1),
+      cullOffscreen = obj.optInt("cull", 1) != 0,
+      islandId = if (obj.has("islId")) obj.optString("islId") else null,
+      islandHydrate = obj.optInt("hyd", 0),
+      islandDragAxes = obj.optInt("dAxes", 0),
+      fallbackSpec = fallbackSpec,
+      customType = if (obj.has("cType")) obj.optString("cType") else null,
+      customPropsField = obj.optInt("cPF", -1),
     )
   }
 

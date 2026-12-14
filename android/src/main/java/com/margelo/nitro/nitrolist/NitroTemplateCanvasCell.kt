@@ -7,11 +7,16 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RenderNode
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
@@ -19,9 +24,17 @@ import android.os.Handler
 import android.os.Looper
 import android.text.BoringLayout
 import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import android.text.style.AbsoluteSizeSpan
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.StrikethroughSpan
+import android.text.style.StyleSpan
+import android.text.style.UnderlineSpan
 import android.util.LruCache
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
@@ -29,6 +42,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.annotation.RequiresApi
+import androidx.core.graphics.PathParser
 import com.facebook.common.references.CloseableReference
 import com.facebook.datasource.DataSource
 import com.facebook.drawee.backends.pipeline.Fresco
@@ -489,6 +503,28 @@ internal object NitroTemplateBitmapCache {
 }
 
 /**
+ * Shared immutable SVG path cache (parsed via AndroidX `PathParser`) for `KIND_PATH` nodes.
+ * Cached `Path` instances are NEVER mutated; cells transform them into a reusable scratch `Path`.
+ */
+internal object NitroTemplatePathCache {
+  private val lru = LruCache<String, Path>(256)
+
+  fun get(d: String): Path? {
+    if (d.isEmpty()) return null
+    lru.get(d)?.let { return it }
+    val parsed = try {
+      PathParser.createPathFromPathData(d)
+    } catch (_: Throwable) {
+      null
+    }
+    if (parsed != null) {
+      lru.put(d, parsed)
+    }
+    return parsed
+  }
+}
+
+/**
  * UI-thread text layout cache & `BoringLayout` fast-path helper for `NitroTemplateCanvasCell`.
  */
 internal object NitroTemplateTextCache {
@@ -503,24 +539,74 @@ internal object NitroTemplateTextCache {
     val measuredHeight: Int,
   )
 
-  private val typefaceCache = HashMap<Int, Typeface>(8)
+  private val typefaceCache = HashMap<String, Typeface>(16)
+  private val assetBaseTypefaceCache = HashMap<String, Typeface?>(8)
   private val layoutLru = LruCache<Long, CachedStaticLayout>(MAX_LAYOUT_ENTRIES)
   val sharedBoringMetrics = BoringLayout.Metrics()
 
-  fun getTypeface(fontWeight: Int): Typeface {
-    typefaceCache[fontWeight]?.let { return it }
-    val tf = if (fontWeight >= 500) {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        Typeface.create(Typeface.SANS_SERIF, fontWeight, false)
-      } else if (fontWeight >= 600) {
-        Typeface.DEFAULT_BOLD
+  fun getTypeface(
+    context: Context?,
+    fontFamily: String?,
+    fontWeight: Int,
+    italic: Boolean,
+  ): Typeface {
+    val famKey = fontFamily ?: ""
+    val key = "$famKey|$fontWeight|${if (italic) 1 else 0}"
+    typefaceCache[key]?.let { return it }
+
+    var base: Typeface = when (famKey.lowercase()) {
+      "", "system", "sans-serif", "default" -> Typeface.SANS_SERIF
+      "serif" -> Typeface.SERIF
+      "monospace", "courier", "menlo" -> Typeface.MONOSPACE
+      else -> {
+        if (assetBaseTypefaceCache.containsKey(famKey)) {
+          assetBaseTypefaceCache[famKey] ?: Typeface.SANS_SERIF
+        } else {
+          var loaded: Typeface? = null
+          val assets = context?.assets
+          if (assets != null) {
+            val candidates = arrayOf(
+              "fonts/$famKey.ttf",
+              "fonts/$famKey.otf",
+              "fonts/${famKey.replace(" ", "")}.ttf",
+              "fonts/${famKey.replace(" ", "")}.otf",
+            )
+            for (path in candidates) {
+              loaded = try {
+                Typeface.createFromAsset(assets, path)
+              } catch (_: Throwable) {
+                null
+              }
+              if (loaded != null) break
+            }
+          }
+          if (loaded == null) {
+            val sys = Typeface.create(famKey, Typeface.NORMAL)
+            loaded = sys
+          }
+          assetBaseTypefaceCache[famKey] = loaded
+          loaded ?: Typeface.SANS_SERIF
+        }
+      }
+    }
+
+    val tf = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      val clampedW = fontWeight.coerceIn(100, 1000)
+      if (clampedW != 400 || italic) {
+        Typeface.create(base, clampedW, italic)
       } else {
-        Typeface.DEFAULT
+        base
       }
     } else {
-      Typeface.SANS_SERIF
+      val style = when {
+        fontWeight >= 600 && italic -> Typeface.BOLD_ITALIC
+        fontWeight >= 600 -> Typeface.BOLD
+        italic -> Typeface.ITALIC
+        else -> Typeface.NORMAL
+      }
+      if (style != Typeface.NORMAL) Typeface.create(base, style) else base
     }
-    typefaceCache[fontWeight] = tf
+    typefaceCache[key] = tf
     return tf
   }
 
@@ -536,6 +622,12 @@ internal object NitroTemplateTextCache {
     return h
   }
 
+  fun alignmentFor(textAlign: Int): Layout.Alignment = when (textAlign) {
+    1 -> Layout.Alignment.ALIGN_CENTER
+    2 -> Layout.Alignment.ALIGN_OPPOSITE
+    else -> Layout.Alignment.ALIGN_NORMAL
+  }
+
   fun getOrBuildStaticLayout(
     text: String,
     paint: TextPaint,
@@ -544,6 +636,7 @@ internal object NitroTemplateTextCache {
     lineHeightPx: Int,
     naturalLineHeightPx: Int,
     styleHash: Long,
+    textAlign: Int = 0,
   ): CachedStaticLayout {
     val safeW = max(1, availWidth)
     val key = fnv1a64(text, safeW, styleHash)
@@ -558,10 +651,13 @@ internal object NitroTemplateTextCache {
     }
 
     val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, safeW)
-      .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+      .setAlignment(alignmentFor(textAlign))
       .setIncludePad(false)
       .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
       .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+    if (textAlign == 3 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      builder.setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD)
+    }
     if (maxLines > 0) {
       builder.setMaxLines(maxLines)
       builder.setEllipsize(TextUtils.TruncateAt.END)
@@ -597,6 +693,57 @@ internal object NitroTemplateTextCache {
     layoutLru.put(key, entry)
     return entry
   }
+
+  fun buildSpannedStaticLayout(
+    spanned: CharSequence,
+    paint: TextPaint,
+    availWidth: Int,
+    maxLines: Int,
+    lineHeightPx: Int,
+    naturalLineHeightPx: Int,
+    textAlign: Int,
+  ): CachedStaticLayout {
+    val safeW = max(1, availWidth)
+    val builder = StaticLayout.Builder.obtain(spanned, 0, spanned.length, paint, safeW)
+      .setAlignment(alignmentFor(textAlign))
+      .setIncludePad(false)
+      .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+      .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+    if (textAlign == 3 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      builder.setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD)
+    }
+    if (maxLines > 0) {
+      builder.setMaxLines(maxLines)
+      builder.setEllipsize(TextUtils.TruncateAt.END)
+    }
+    if (lineHeightPx > 0 && naturalLineHeightPx > 0) {
+      val extra = (lineHeightPx - naturalLineHeightPx).toFloat()
+      builder.setLineSpacing(extra, 1.0f)
+    }
+    val sl = builder.build()
+    var maxW = 0
+    val lc = sl.lineCount
+    for (i in 0 until lc) {
+      val lw = ceil(sl.getLineWidth(i)).toInt()
+      if (lw > maxW) maxW = lw
+    }
+    val rawH = sl.height
+    val finalH = if (lineHeightPx > 0 && lc == 1) {
+      max(lineHeightPx, rawH)
+    } else if (lineHeightPx > 0 && lc > 1) {
+      max(lineHeightPx * lc, rawH)
+    } else {
+      rawH
+    }
+    return CachedStaticLayout(
+      text = "",
+      availWidth = safeW,
+      styleHash = 0L,
+      layout = sl,
+      maxLineWidth = min(safeW, maxW),
+      measuredHeight = finalH,
+    )
+  }
 }
 
 /**
@@ -605,74 +752,168 @@ internal object NitroTemplateTextCache {
  */
 internal class CompiledCanvasNode(
   val index: Int,
-  val kind: Int, // 0=column, 1=row, 2=text, 3=image
+  val kind: Int, // 0=column, 1=row, 2=text, 3=image, 4=gradient, 5=path, 6=draw, 7=island, 8=custom
   val firstChild: Int,
   val childCount: Int,
   val childIndices: IntArray,
+  val drawOrderChildren: IntArray,
+  val hasAbsoluteChildren: Boolean,
   val bgColor: Int,
   val hasBg: Boolean,
   val bgColorField: Int,
   val borderRadiusPx: Float,
+  val radii8: FloatArray?,
   val borderWidthPx: Float,
   val borderColor: Int,
+  val borderTopPx: Int,
+  val borderTopColor: Int,
+  val borderRightPx: Int,
+  val borderRightColor: Int,
   val borderBottomPx: Int,
   val borderBottomColor: Int,
+  val borderLeftPx: Int,
+  val borderLeftColor: Int,
   val padL: Int,
   val padT: Int,
   val padR: Int,
   val padB: Int,
+  val marginLeftPx: Int,
   val marginTopPx: Int,
+  val marginRightPx: Int,
   val marginBottomPx: Int,
   val gapPx: Int,
   val fixedWidthPx: Int,
   val fixedHeightPx: Int,
+  val minWidthPx: Int,
+  val maxWidthPx: Int,
+  val minHeightPx: Int,
+  val maxHeightPx: Int,
   val maxWidthPercent: Float,
   val flex: Float,
   val flexShrink: Float,
   val alignItems: Int,
+  val justifyContent: Int,
   val alignSelf: Int,
   val alignSelfField: Int,
+  val positionAbsolute: Boolean,
+  val posLeftPx: Float,
+  val posTopPx: Float,
+  val posRightPx: Float,
+  val posBottomPx: Float,
+  val zIndex: Int,
+  val overflowHidden: Boolean,
+  val opacity: Float,
+  val opacityField: Int,
+  val shadowColor: Int,
+  val shadowOpacity: Float,
+  val shadowRadiusPx: Float,
+  val shadowOffsetXPx: Float,
+  val shadowOffsetYPx: Float,
   val visibleField: Int,
   val pressAction: String?,
+  val longPressAction: String?,
+  val pressOpacity: Float,
+  val pressScale: Float,
+  val androidRippleColor: Int,
   val staticText: String?,
   val textField: Int,
   val textColor: Int,
   val textColorField: Int,
+  val textAlign: Int,
   val maxLines: Int,
   val lineHeightPx: Int,
   val textPaint: TextPaint?,
+  val fontSizePx: Float,
+  val fontFamily: String?,
   val fontAscentPx: Int,
   val fontDescentPx: Int,
   val naturalLineHeightPx: Int,
   val textStyleHash: Long,
+  val spans: Array<NativeTemplateEngine.SpanSpec>,
+  val numericRoll: Boolean,
   val staticUri: String?,
   val uriField: Int,
   val fallbackAspect: Float,
   val aspectRatioField: Int,
   val resizeMode: Int,
+  val tintColor: Int,
+  val tintColorField: Int,
+  val gradientColors: IntArray,
+  val gradientColorsField: Int,
+  val gradientLocations: FloatArray?,
+  val gradientStartX: Float,
+  val gradientStartY: Float,
+  val gradientEndX: Float,
+  val gradientEndY: Float,
+  val pathD: String?,
+  val pathDField: Int,
+  val viewBoxWidth: Float,
+  val viewBoxHeight: Float,
+  val fillColor: Int,
+  val fillColorField: Int,
+  val strokeColor: Int,
+  val strokeColorField: Int,
+  val strokeWidthPx: Float,
+  val evenOdd: Boolean,
+  val drawField: Int,
+  val cullOffscreen: Boolean,
+  val islandId: String?,
+  val islandHydrate: Int,
+  val islandDragAxes: Int,
+  val customType: String?,
+  val customPropsField: Int,
 ) {
   companion object {
     const val KIND_COLUMN = 0
     const val KIND_ROW = 1
     const val KIND_TEXT = 2
     const val KIND_IMAGE = 3
+    const val KIND_GRADIENT = 4
+    const val KIND_PATH = 5
+    const val KIND_DRAW = 6
+    const val KIND_ISLAND = 7
+    const val KIND_CUSTOM = 8
   }
 }
 
 internal class CompiledCanvasTemplate(
   val nodes: Array<CompiledCanvasNode>,
-  val pressNodeIndices: IntArray, // reverse draw order (top-most first)
+  val pressNodeIndices: IntArray, // reverse visual draw order (top-most first)
   val imageNodeIndices: IntArray,
+  val hasSpans: Boolean,
+  val hasGradients: Boolean,
+  val hasPaths: Boolean,
+  val hasDynamicOpacity: Boolean,
 ) {
   companion object {
     fun compile(
       rootSpec: NativeTemplateEngine.NodeSpec,
       density: Float,
       scaledDensity: Float,
+      context: Context? = null,
     ): CompiledCanvasTemplate {
       val list = ArrayList<CompiledCanvasNode>(8)
-      val pressList = ArrayList<Int>(2)
       val imgList = ArrayList<Int>(2)
+      var hasSpans = false
+      var hasGradients = false
+      var hasPaths = false
+      var hasDynamicOpacity = false
+
+      fun buildRadii8(spec: NativeTemplateEngine.NodeSpec): FloatArray? {
+        val hasPerCorner =
+          spec.borderTopLeftRadiusDp >= 0f ||
+            spec.borderTopRightRadiusDp >= 0f ||
+            spec.borderBottomRightRadiusDp >= 0f ||
+            spec.borderBottomLeftRadiusDp >= 0f
+        if (!hasPerCorner) return null
+        val base = spec.borderRadiusDp * density
+        val tl = if (spec.borderTopLeftRadiusDp >= 0f) spec.borderTopLeftRadiusDp * density else base
+        val tr = if (spec.borderTopRightRadiusDp >= 0f) spec.borderTopRightRadiusDp * density else base
+        val br = if (spec.borderBottomRightRadiusDp >= 0f) spec.borderBottomRightRadiusDp * density else base
+        val bl = if (spec.borderBottomLeftRadiusDp >= 0f) spec.borderBottomLeftRadiusDp * density else base
+        if (tl == tr && tr == br && br == bl) return null
+        return floatArrayOf(tl, tl, tr, tr, br, br, bl, bl)
+      }
 
       fun flatten(spec: NativeTemplateEngine.NodeSpec): Int {
         val myIdx = list.size
@@ -680,9 +921,27 @@ internal class CompiledCanvasTemplate(
           "row" -> CompiledCanvasNode.KIND_ROW
           "text" -> CompiledCanvasNode.KIND_TEXT
           "image" -> CompiledCanvasNode.KIND_IMAGE
+          "gradient" -> CompiledCanvasNode.KIND_GRADIENT
+          "path" -> CompiledCanvasNode.KIND_PATH
+          "draw" -> CompiledCanvasNode.KIND_DRAW
+          "island" -> CompiledCanvasNode.KIND_ISLAND
+          "custom" -> CompiledCanvasNode.KIND_CUSTOM
           else -> CompiledCanvasNode.KIND_COLUMN
         }
-        // Reserve slot so DFS index equals draw order (parent before children)
+        if (spec.spans.isNotEmpty()) hasSpans = true
+        if (kind == CompiledCanvasNode.KIND_GRADIENT) hasGradients = true
+        if (kind == CompiledCanvasNode.KIND_PATH) hasPaths = true
+        if (spec.opacityField >= 0) hasDynamicOpacity = true
+
+        val radii8 = buildRadii8(spec)
+        val uniformRadiusPx = if (radii8 == null) {
+          if (spec.borderTopLeftRadiusDp >= 0f) spec.borderTopLeftRadiusDp * density
+          else spec.borderRadiusDp * density
+        } else {
+          0f
+        }
+
+        // Reserve slot so DFS index preserves declaration order
         list.add(
           CompiledCanvasNode(
             index = myIdx,
@@ -690,51 +949,140 @@ internal class CompiledCanvasTemplate(
             firstChild = 0,
             childCount = 0,
             childIndices = IntArray(0),
+            drawOrderChildren = IntArray(0),
+            hasAbsoluteChildren = false,
             bgColor = spec.bgColor,
             hasBg = spec.hasBg,
             bgColorField = spec.bgColorField,
-            borderRadiusPx = spec.borderRadiusDp * density,
+            borderRadiusPx = uniformRadiusPx,
+            radii8 = radii8,
             borderWidthPx = if (spec.borderWidthDp > 0f) max(1f, spec.borderWidthDp * density) else 0f,
             borderColor = spec.borderColor,
+            borderTopPx = if (spec.borderTopWidthDp > 0f) max(1, (spec.borderTopWidthDp * density).roundToInt()) else 0,
+            borderTopColor = spec.borderTopColor,
+            borderRightPx = if (spec.borderRightWidthDp > 0f) max(1, (spec.borderRightWidthDp * density).roundToInt()) else 0,
+            borderRightColor = spec.borderRightColor,
             borderBottomPx = if (spec.borderBottomWidthDp > 0f) max(1, (spec.borderBottomWidthDp * density).roundToInt()) else 0,
             borderBottomColor = spec.borderBottomColor,
+            borderLeftPx = if (spec.borderLeftWidthDp > 0f) max(1, (spec.borderLeftWidthDp * density).roundToInt()) else 0,
+            borderLeftColor = spec.borderLeftColor,
             padL = (spec.padL * density).roundToInt(),
             padT = (spec.padT * density).roundToInt(),
             padR = (spec.padR * density).roundToInt(),
             padB = (spec.padB * density).roundToInt(),
+            marginLeftPx = (spec.marginLeftDp * density).roundToInt(),
             marginTopPx = (spec.marginTopDp * density).roundToInt(),
+            marginRightPx = (spec.marginRightDp * density).roundToInt(),
             marginBottomPx = (spec.marginBottomDp * density).roundToInt(),
             gapPx = (spec.gapDp * density).roundToInt(),
             fixedWidthPx = if (spec.widthDp > 0f) (spec.widthDp * density).roundToInt() else -1,
             fixedHeightPx = if (spec.heightDp > 0f) (spec.heightDp * density).roundToInt() else -1,
+            minWidthPx = if (spec.minWidthDp >= 0f) (spec.minWidthDp * density).roundToInt() else -1,
+            maxWidthPx = if (spec.maxWidthDp >= 0f) (spec.maxWidthDp * density).roundToInt() else -1,
+            minHeightPx = if (spec.minHeightDp >= 0f) (spec.minHeightDp * density).roundToInt() else -1,
+            maxHeightPx = if (spec.maxHeightDp >= 0f) (spec.maxHeightDp * density).roundToInt() else -1,
             maxWidthPercent = spec.maxWidthPercent,
             flex = spec.flex,
             flexShrink = spec.flexShrink,
             alignItems = spec.alignItems,
+            justifyContent = spec.justifyContent,
             alignSelf = spec.alignSelf,
             alignSelfField = spec.alignSelfField,
+            positionAbsolute = spec.positionAbsolute,
+            posLeftPx = if (!spec.posLeftDp.isNaN()) spec.posLeftDp * density else Float.NaN,
+            posTopPx = if (!spec.posTopDp.isNaN()) spec.posTopDp * density else Float.NaN,
+            posRightPx = if (!spec.posRightDp.isNaN()) spec.posRightDp * density else Float.NaN,
+            posBottomPx = if (!spec.posBottomDp.isNaN()) spec.posBottomDp * density else Float.NaN,
+            zIndex = spec.zIndex,
+            overflowHidden = spec.overflowHidden,
+            opacity = spec.opacity.coerceIn(0f, 1f),
+            opacityField = spec.opacityField,
+            shadowColor = spec.shadowColor,
+            shadowOpacity = spec.shadowOpacity.coerceIn(0f, 1f),
+            shadowRadiusPx = spec.shadowRadiusDp * density,
+            shadowOffsetXPx = spec.shadowOffsetXDp * density,
+            shadowOffsetYPx = spec.shadowOffsetYDp * density,
             visibleField = spec.visibleField,
             pressAction = spec.pressAction,
+            longPressAction = spec.longPressAction,
+            pressOpacity = spec.pressOpacity.coerceIn(0.05f, 1f),
+            pressScale = spec.pressScale.coerceIn(0.5f, 1.5f),
+            androidRippleColor = spec.androidRippleColor,
             staticText = spec.staticText,
             textField = spec.textField,
             textColor = spec.textColor,
             textColorField = spec.textColorField,
+            textAlign = spec.textAlign,
             maxLines = spec.maxLines,
             lineHeightPx = if (spec.lineHeightDp > 0f) (spec.lineHeightDp * density).roundToInt() else 0,
             textPaint = null,
+            fontSizePx = (if (spec.fontSizeSp > 0f) spec.fontSizeSp else 14f) * scaledDensity,
+            fontFamily = spec.fontFamily,
             fontAscentPx = 0,
             fontDescentPx = 0,
             naturalLineHeightPx = 0,
             textStyleHash = 0L,
+            spans = spec.spans,
+            numericRoll = spec.numericRoll,
             staticUri = spec.staticUri,
             uriField = spec.uriField,
             fallbackAspect = spec.aspectRatio,
             aspectRatioField = spec.aspectRatioField,
             resizeMode = spec.resizeMode,
+            tintColor = spec.tintColor,
+            tintColorField = spec.tintColorField,
+            gradientColors = spec.gradientColors,
+            gradientColorsField = spec.gradientColorsField,
+            gradientLocations = spec.gradientLocations,
+            gradientStartX = spec.gradientStartX,
+            gradientStartY = spec.gradientStartY,
+            gradientEndX = spec.gradientEndX,
+            gradientEndY = spec.gradientEndY,
+            pathD = spec.pathD,
+            pathDField = spec.pathDField,
+            viewBoxWidth = if (spec.viewBoxWidth > 0f) spec.viewBoxWidth else 24f,
+            viewBoxHeight = if (spec.viewBoxHeight > 0f) spec.viewBoxHeight else 24f,
+            fillColor = spec.fillColor,
+            fillColorField = spec.fillColorField,
+            strokeColor = spec.strokeColor,
+            strokeColorField = spec.strokeColorField,
+            strokeWidthPx = if (spec.strokeWidthDp > 0f) spec.strokeWidthDp * density else 0f,
+            evenOdd = spec.evenOdd,
+            drawField = spec.drawField,
+            cullOffscreen = spec.cullOffscreen,
+            islandId = spec.islandId,
+            islandHydrate = spec.islandHydrate,
+            islandDragAxes = spec.islandDragAxes,
+            customType = spec.customType,
+            customPropsField = spec.customPropsField,
           ),
         )
 
         val childIndices = IntArray(spec.children.size) { i -> flatten(spec.children[i]) }
+        var hasAbs = false
+        var hasNonZeroZ = false
+        for (i in childIndices.indices) {
+          val cn = list[childIndices[i]]
+          if (cn.positionAbsolute) hasAbs = true
+          if (cn.zIndex != 0) hasNonZeroZ = true
+        }
+        val drawOrder = if (!hasNonZeroZ || childIndices.size <= 1) {
+          childIndices
+        } else {
+          // Stable insertion sort by zIndex (preserving declaration order for ties)
+          val copy = childIndices.copyOf()
+          for (i in 1 until copy.size) {
+            val keyIdx = copy[i]
+            val keyZ = list[keyIdx].zIndex
+            var j = i - 1
+            while (j >= 0 && list[copy[j]].zIndex > keyZ) {
+              copy[j + 1] = copy[j]
+              j--
+            }
+            copy[j + 1] = keyIdx
+          }
+          copy
+        }
 
         var tp: TextPaint? = null
         var ascent = 0
@@ -743,85 +1091,185 @@ internal class CompiledCanvasTemplate(
         var styleHash = 0L
         if (kind == CompiledCanvasNode.KIND_TEXT) {
           val sizePx = (if (spec.fontSizeSp > 0f) spec.fontSizeSp else 14f) * scaledDensity
-          val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+          var paintFlags = Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG
+          if (spec.textDecoration == 1 || spec.textDecoration == 3) {
+            paintFlags = paintFlags or Paint.UNDERLINE_TEXT_FLAG
+          }
+          if (spec.textDecoration == 2 || spec.textDecoration == 3) {
+            paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+          }
+          val paint = TextPaint(paintFlags).apply {
             textSize = sizePx
-            typeface = NitroTemplateTextCache.getTypeface(spec.fontWeight)
+            typeface = NitroTemplateTextCache.getTypeface(context, spec.fontFamily, spec.fontWeight, spec.italic)
             color = spec.textColor
+            if (!spec.letterSpacingDp.isNaN() && sizePx > 0f) {
+              letterSpacing = (spec.letterSpacingDp * density) / sizePx
+            }
           }
           val fm = paint.fontMetricsInt
           ascent = fm.ascent
           descent = fm.descent
           naturalH = max(1, descent - ascent)
           val lhPx = if (spec.lineHeightDp > 0f) (spec.lineHeightDp * density).roundToInt() else 0
+          val famHash = (spec.fontFamily?.hashCode() ?: 0).toLong()
+          val lsBits = if (spec.letterSpacingDp.isNaN()) 0L else spec.letterSpacingDp.toBits().toLong()
           styleHash =
             (sizePx.toBits().toLong() shl 32) xor
               (spec.fontWeight.toLong() shl 20) xor
               (lhPx.toLong() shl 8) xor
-              spec.maxLines.toLong()
+              spec.maxLines.toLong() xor
+              (spec.textAlign.toLong() shl 16) xor
+              (spec.textDecoration.toLong() shl 18) xor
+              (if (spec.italic) (1L shl 19) else 0L) xor
+              (famHash * 1099511628211L) xor
+              lsBits
           tp = paint
         }
 
-        val placeholder = list[myIdx]
+        val p = list[myIdx]
         list[myIdx] = CompiledCanvasNode(
           index = myIdx,
           kind = kind,
           firstChild = if (childIndices.isNotEmpty()) childIndices[0] else -1,
           childCount = childIndices.size,
           childIndices = childIndices,
-          bgColor = placeholder.bgColor,
-          hasBg = placeholder.hasBg,
-          bgColorField = placeholder.bgColorField,
-          borderRadiusPx = placeholder.borderRadiusPx,
-          borderWidthPx = placeholder.borderWidthPx,
-          borderColor = placeholder.borderColor,
-          borderBottomPx = placeholder.borderBottomPx,
-          borderBottomColor = placeholder.borderBottomColor,
-          padL = placeholder.padL,
-          padT = placeholder.padT,
-          padR = placeholder.padR,
-          padB = placeholder.padB,
-          marginTopPx = placeholder.marginTopPx,
-          marginBottomPx = placeholder.marginBottomPx,
-          gapPx = placeholder.gapPx,
-          fixedWidthPx = placeholder.fixedWidthPx,
-          fixedHeightPx = placeholder.fixedHeightPx,
-          maxWidthPercent = placeholder.maxWidthPercent,
-          flex = placeholder.flex,
-          flexShrink = placeholder.flexShrink,
-          alignItems = placeholder.alignItems,
-          alignSelf = placeholder.alignSelf,
-          alignSelfField = placeholder.alignSelfField,
-          visibleField = placeholder.visibleField,
-          pressAction = placeholder.pressAction,
-          staticText = placeholder.staticText,
-          textField = placeholder.textField,
-          textColor = placeholder.textColor,
-          textColorField = placeholder.textColorField,
-          maxLines = placeholder.maxLines,
-          lineHeightPx = placeholder.lineHeightPx,
+          drawOrderChildren = drawOrder,
+          hasAbsoluteChildren = hasAbs,
+          bgColor = p.bgColor,
+          hasBg = p.hasBg,
+          bgColorField = p.bgColorField,
+          borderRadiusPx = p.borderRadiusPx,
+          radii8 = p.radii8,
+          borderWidthPx = p.borderWidthPx,
+          borderColor = p.borderColor,
+          borderTopPx = p.borderTopPx,
+          borderTopColor = p.borderTopColor,
+          borderRightPx = p.borderRightPx,
+          borderRightColor = p.borderRightColor,
+          borderBottomPx = p.borderBottomPx,
+          borderBottomColor = p.borderBottomColor,
+          borderLeftPx = p.borderLeftPx,
+          borderLeftColor = p.borderLeftColor,
+          padL = p.padL,
+          padT = p.padT,
+          padR = p.padR,
+          padB = p.padB,
+          marginLeftPx = p.marginLeftPx,
+          marginTopPx = p.marginTopPx,
+          marginRightPx = p.marginRightPx,
+          marginBottomPx = p.marginBottomPx,
+          gapPx = p.gapPx,
+          fixedWidthPx = p.fixedWidthPx,
+          fixedHeightPx = p.fixedHeightPx,
+          minWidthPx = p.minWidthPx,
+          maxWidthPx = p.maxWidthPx,
+          minHeightPx = p.minHeightPx,
+          maxHeightPx = p.maxHeightPx,
+          maxWidthPercent = p.maxWidthPercent,
+          flex = p.flex,
+          flexShrink = p.flexShrink,
+          alignItems = p.alignItems,
+          justifyContent = p.justifyContent,
+          alignSelf = p.alignSelf,
+          alignSelfField = p.alignSelfField,
+          positionAbsolute = p.positionAbsolute,
+          posLeftPx = p.posLeftPx,
+          posTopPx = p.posTopPx,
+          posRightPx = p.posRightPx,
+          posBottomPx = p.posBottomPx,
+          zIndex = p.zIndex,
+          overflowHidden = p.overflowHidden,
+          opacity = p.opacity,
+          opacityField = p.opacityField,
+          shadowColor = p.shadowColor,
+          shadowOpacity = p.shadowOpacity,
+          shadowRadiusPx = p.shadowRadiusPx,
+          shadowOffsetXPx = p.shadowOffsetXPx,
+          shadowOffsetYPx = p.shadowOffsetYPx,
+          visibleField = p.visibleField,
+          pressAction = p.pressAction,
+          longPressAction = p.longPressAction,
+          pressOpacity = p.pressOpacity,
+          pressScale = p.pressScale,
+          androidRippleColor = p.androidRippleColor,
+          staticText = p.staticText,
+          textField = p.textField,
+          textColor = p.textColor,
+          textColorField = p.textColorField,
+          textAlign = p.textAlign,
+          maxLines = p.maxLines,
+          lineHeightPx = p.lineHeightPx,
           textPaint = tp,
+          fontSizePx = p.fontSizePx,
+          fontFamily = p.fontFamily,
           fontAscentPx = ascent,
           fontDescentPx = descent,
           naturalLineHeightPx = naturalH,
           textStyleHash = styleHash,
-          staticUri = placeholder.staticUri,
-          uriField = placeholder.uriField,
-          fallbackAspect = placeholder.fallbackAspect,
-          aspectRatioField = placeholder.aspectRatioField,
-          resizeMode = placeholder.resizeMode,
+          spans = p.spans,
+          numericRoll = p.numericRoll,
+          staticUri = p.staticUri,
+          uriField = p.uriField,
+          fallbackAspect = p.fallbackAspect,
+          aspectRatioField = p.aspectRatioField,
+          resizeMode = p.resizeMode,
+          tintColor = p.tintColor,
+          tintColorField = p.tintColorField,
+          gradientColors = p.gradientColors,
+          gradientColorsField = p.gradientColorsField,
+          gradientLocations = p.gradientLocations,
+          gradientStartX = p.gradientStartX,
+          gradientStartY = p.gradientStartY,
+          gradientEndX = p.gradientEndX,
+          gradientEndY = p.gradientEndY,
+          pathD = p.pathD,
+          pathDField = p.pathDField,
+          viewBoxWidth = p.viewBoxWidth,
+          viewBoxHeight = p.viewBoxHeight,
+          fillColor = p.fillColor,
+          fillColorField = p.fillColorField,
+          strokeColor = p.strokeColor,
+          strokeColorField = p.strokeColorField,
+          strokeWidthPx = p.strokeWidthPx,
+          evenOdd = p.evenOdd,
+          drawField = p.drawField,
+          cullOffscreen = p.cullOffscreen,
+          islandId = p.islandId,
+          islandHydrate = p.islandHydrate,
+          islandDragAxes = p.islandDragAxes,
+          customType = p.customType,
+          customPropsField = p.customPropsField,
         )
 
-        if (!spec.pressAction.isNullOrEmpty()) pressList.add(myIdx)
         if (kind == CompiledCanvasNode.KIND_IMAGE) imgList.add(myIdx)
         return myIdx
       }
 
       flatten(rootSpec)
+
+      // Collect press targets in visual (zIndex-sorted) draw order, then reverse so top-most wins
+      val pressList = ArrayList<Int>(2)
+      fun collectPress(idx: Int) {
+        val node = list[idx]
+        if (!node.pressAction.isNullOrEmpty() || !node.longPressAction.isNullOrEmpty()) {
+          pressList.add(idx)
+        }
+        val order = node.drawOrderChildren
+        for (i in order.indices) {
+          collectPress(order[i])
+        }
+      }
+      if (list.isNotEmpty()) collectPress(0)
       pressList.reverse()
+
       return CompiledCanvasTemplate(
         nodes = list.toTypedArray(),
         pressNodeIndices = pressList.toIntArray(),
         imageNodeIndices = imgList.toIntArray(),
+        hasSpans = hasSpans,
+        hasGradients = hasGradients,
+        hasPaths = hasPaths,
+        hasDynamicOpacity = hasDynamicOpacity,
       )
     }
   }
@@ -835,7 +1283,11 @@ internal class CompiledCanvasTemplate(
  * - Zero `ViewGroup` measure/layout traversals on recycle.
  * - Zero `DraweeController` / `Drawable` / `Spannable` allocations on scroll.
  * - Flat zero-alloc parallel arrays for bound values and laid-out node rectangles.
- * - `BoringLayout` single-line direct `drawText` fast-path + 256-entry `StaticLayout` LRU.
+ * - Full v3.1 Pillar 1 CSS parity (`justifyContent`, `position: 'absolute'`, `zIndex`,
+ *   asymmetric padding/margins, min/max, `opacity`, per-corner radii, individual borders,
+ *   shadows, `textAlign`, custom `fontFamily`, `italic`, `letterSpacing`, `textDecoration`,
+ *   inline `spans[]`, `gradient`, SVG `path`, image `tintColor`).
+ * - `BoringLayout` single-line direct `drawText` fast-path + 512-entry `StaticLayout` LRU.
  * - Hardware-bitmap-first coalesced image pipeline with `bindToken` anti-stale guard.
  */
 @RequiresApi(Build.VERSION_CODES.Q)
@@ -846,12 +1298,15 @@ internal class NitroTemplateCanvasCell(
 ) : View(context) {
 
   private val nodeCount = compiled.nodes.size
+  private val scaledDensity = context.resources.displayMetrics.scaledDensity
 
   // Bound per-node state (pre-allocated once at cell creation; zero allocations on bind!)
   private val nodeVisible = BooleanArray(nodeCount) { true }
+  private val nodeOpacities = FloatArray(nodeCount) { compiled.nodes[it].opacity }
   private val nodeBgColors = IntArray(nodeCount) { compiled.nodes[it].bgColor }
   private val nodeAlignSelf = IntArray(nodeCount) { compiled.nodes[it].alignSelf }
   private val nodeTexts = arrayOfNulls<String>(nodeCount)
+  private val nodeSpanned = if (compiled.hasSpans) arrayOfNulls<SpannableStringBuilder>(nodeCount) else null
   private val nodeTextColors = IntArray(nodeCount) { compiled.nodes[it].textColor }
   private val nodeTextChunkIds = IntArray(nodeCount) { -1 }
   private val nodeTextOffsets = IntArray(nodeCount) { -1 }
@@ -861,9 +1316,20 @@ internal class NitroTemplateCanvasCell(
   private val nodeAspects = FloatArray(nodeCount) { compiled.nodes[it].fallbackAspect }
   private val nodeBitmaps = arrayOfNulls<Bitmap>(nodeCount)
   private val nodeImageKeys = arrayOfNulls<String>(nodeCount)
+  private val nodeTintColors = IntArray(nodeCount) { compiled.nodes[it].tintColor }
+  private val nodeTintFilters = arrayOfNulls<PorterDuffColorFilter>(nodeCount)
+  private val nodeTintFilterColors = IntArray(nodeCount)
   private val nodeUriChunkIds = IntArray(nodeCount) { -1 }
   private val nodeUriOffsets = IntArray(nodeCount) { -1 }
   private val nodeUriBuckets = IntArray(nodeCount) { -1 }
+
+  // Gradient & Path state (allocated only if template uses them)
+  private val nodeGradientColors = if (compiled.hasGradients) Array(nodeCount) { compiled.nodes[it].gradientColors } else null
+  private val nodeGradientShaders = if (compiled.hasGradients) arrayOfNulls<LinearGradient>(nodeCount) else null
+  private val nodeGradientBoundsHash = if (compiled.hasGradients) LongArray(nodeCount) else null
+  private val nodePathD = if (compiled.hasPaths) Array(nodeCount) { compiled.nodes[it].pathD } else null
+  private val nodePathFillColors = if (compiled.hasPaths) IntArray(nodeCount) { compiled.nodes[it].fillColor } else null
+  private val nodePathStrokeColors = if (compiled.hasPaths) IntArray(nodeCount) { compiled.nodes[it].strokeColor } else null
 
   // Per-node measured/laid-out geometry (in cell-local px)
   private val nodeMeasuredW = IntArray(nodeCount)
@@ -875,6 +1341,7 @@ internal class NitroTemplateCanvasCell(
 
   // Per-text-node layout cache (either boring 1-line or StaticLayout entry)
   private val nodeIsBoring = BooleanArray(nodeCount)
+  private val nodeBoringWidth = IntArray(nodeCount)
   private val nodeBoringBaselineOffset = FloatArray(nodeCount)
   private val nodeStaticLayouts = arrayOfNulls<NitroTemplateTextCache.CachedStaticLayout>(nodeCount)
 
@@ -882,10 +1349,15 @@ internal class NitroTemplateCanvasCell(
   private val renderNode = RenderNode("NitroTemplateCell")
   private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+  private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+  private val gradientPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
   private val rectF = RectF()
   private val srcRect = Rect()
   private val clipPath = Path()
+  private val roundPath = Path()
+  private val scratchPath = Path()
+  private val pathMatrix = Matrix()
 
   private var displayListDirty = true
   private var bindToken = 0
@@ -907,7 +1379,7 @@ internal class NitroTemplateCanvasCell(
     val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     touchSlopSq = slop * slop
     isClickable = compiled.pressNodeIndices.isNotEmpty()
-    // Pre-populate static texts and trigger static URIs once
+    // Pre-populate static texts once
     val nodes = compiled.nodes
     for (i in 0 until nodeCount) {
       val n = nodes[i]
@@ -919,6 +1391,77 @@ internal class NitroTemplateCanvasCell(
 
   fun setItemIndexForPress(itemIndex: Int) {
     currentItemIndex = itemIndex
+  }
+
+  private fun parseGradientColorList(raw: String): IntArray {
+    val parts = raw.split(',')
+    val out = IntArray(parts.size)
+    var count = 0
+    for (p in parts) {
+      val trimmed = p.trim()
+      if (trimmed.isNotEmpty()) {
+        out[count++] = NativeTemplateEngine.parseColorCached(trimmed)
+      }
+    }
+    return if (count == out.size) out else out.copyOf(count)
+  }
+
+  private fun buildSpannedText(
+    n: CompiledCanvasNode,
+    localIdx: Int,
+    chunk: NativeTemplateEngine.DataChunk,
+  ): SpannableStringBuilder {
+    val sb = SpannableStringBuilder()
+    val spans = n.spans
+    for (sIdx in spans.indices) {
+      val sp = spans[sIdx]
+      val piece = if (sp.textField >= 0) {
+        chunk.getString(localIdx, sp.textField) ?: ""
+      } else {
+        sp.staticText ?: ""
+      }
+      if (piece.isEmpty()) continue
+      val start = sb.length
+      sb.append(piece)
+      val end = sb.length
+      val fg = if (sp.colorField >= 0) {
+        chunk.getColor(localIdx, sp.colorField) ?: (if (sp.hasColor) sp.color else Color.TRANSPARENT)
+      } else if (sp.hasColor) {
+        sp.color
+      } else {
+        Color.TRANSPARENT
+      }
+      if (fg != Color.TRANSPARENT) {
+        sb.setSpan(ForegroundColorSpan(fg), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      }
+      if (sp.hasBg && sp.bgColor != Color.TRANSPARENT) {
+        sb.setSpan(BackgroundColorSpan(sp.bgColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      }
+      if (sp.fontSizeSp > 0f) {
+        sb.setSpan(
+          AbsoluteSizeSpan((sp.fontSizeSp * scaledDensity).roundToInt(), false),
+          start,
+          end,
+          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+      }
+      val style = when {
+        sp.fontWeight >= 600 && sp.italic -> Typeface.BOLD_ITALIC
+        sp.fontWeight >= 600 -> Typeface.BOLD
+        sp.italic -> Typeface.ITALIC
+        else -> -1
+      }
+      if (style >= 0) {
+        sb.setSpan(StyleSpan(style), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      }
+      if (sp.textDecoration == 1 || sp.textDecoration == 3) {
+        sb.setSpan(UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      }
+      if (sp.textDecoration == 2 || sp.textDecoration == 3) {
+        sb.setSpan(StrikethroughSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      }
+    }
+    return sb
   }
 
   fun bind(
@@ -940,19 +1483,60 @@ internal class NitroTemplateCanvasCell(
       } else {
         nodeVisible[i] = true
       }
+      if (n.opacityField >= 0) {
+        val op = chunk.getNumber(localIdx, n.opacityField)
+        nodeOpacities[i] = if (!op.isNaN()) op.coerceIn(0f, 1f) else n.opacity
+      }
+      if (n.alignSelfField >= 0) {
+        val a = chunk.getAlign(localIdx, n.alignSelfField)
+        nodeAlignSelf[i] = if (a >= 0) a else n.alignSelf
+      }
 
       when (n.kind) {
         CompiledCanvasNode.KIND_COLUMN, CompiledCanvasNode.KIND_ROW -> {
           if (n.bgColorField >= 0) {
             nodeBgColors[i] = chunk.getColor(localIdx, n.bgColorField) ?: n.bgColor
           }
-          if (n.alignSelfField >= 0) {
-            val a = chunk.getAlign(localIdx, n.alignSelfField)
-            nodeAlignSelf[i] = if (a >= 0) a else n.alignSelf
+          if (n.aspectRatioField >= 0) {
+            val ar = chunk.getNumber(localIdx, n.aspectRatioField)
+            nodeAspects[i] = if (!ar.isNaN() && ar > 0f) ar else n.fallbackAspect
+          }
+        }
+        CompiledCanvasNode.KIND_GRADIENT -> {
+          if (n.aspectRatioField >= 0) {
+            val ar = chunk.getNumber(localIdx, n.aspectRatioField)
+            nodeAspects[i] = if (!ar.isNaN() && ar > 0f) ar else n.fallbackAspect
+          }
+          if (n.gradientColorsField >= 0 && nodeGradientColors != null && nodeGradientShaders != null) {
+            val raw = chunk.getString(localIdx, n.gradientColorsField)
+            val parsed = if (!raw.isNullOrEmpty()) parseGradientColorList(raw) else n.gradientColors
+            val prev = nodeGradientColors[i]
+            if (!prev.contentEquals(parsed)) {
+              nodeGradientColors[i] = parsed
+              nodeGradientShaders[i] = null
+            }
+          }
+        }
+        CompiledCanvasNode.KIND_PATH -> {
+          if (n.aspectRatioField >= 0) {
+            val ar = chunk.getNumber(localIdx, n.aspectRatioField)
+            nodeAspects[i] = if (!ar.isNaN() && ar > 0f) ar else n.fallbackAspect
+          }
+          if (n.pathDField >= 0 && nodePathD != null) {
+            nodePathD[i] = chunk.getString(localIdx, n.pathDField) ?: n.pathD
+          }
+          if (n.fillColorField >= 0 && nodePathFillColors != null) {
+            nodePathFillColors[i] = chunk.getColor(localIdx, n.fillColorField) ?: n.fillColor
+          }
+          if (n.strokeColorField >= 0 && nodePathStrokeColors != null) {
+            nodePathStrokeColors[i] = chunk.getColor(localIdx, n.strokeColorField) ?: n.strokeColor
           }
         }
         CompiledCanvasNode.KIND_TEXT -> {
-          if (n.textField >= 0) {
+          if (n.spans.isNotEmpty() && nodeSpanned != null) {
+            nodeSpanned[i] = buildSpannedText(n, localIdx, chunk)
+            nodeTexts[i] = nodeSpanned[i]?.toString() ?: ""
+          } else if (n.textField >= 0) {
             val off = chunk.getStringOffset(localIdx, n.textField)
             val len = chunk.getStringLength(localIdx, n.textField)
             if (len > 160 || nodeTextChunkIds[i] != chunk.chunkId || nodeTextOffsets[i] != off) {
@@ -974,6 +1558,9 @@ internal class NitroTemplateCanvasCell(
           if (n.aspectRatioField >= 0) {
             val ar = chunk.getNumber(localIdx, n.aspectRatioField)
             nodeAspects[i] = if (!ar.isNaN() && ar > 0f) ar else n.fallbackAspect
+          }
+          if (n.tintColorField >= 0) {
+            nodeTintColors[i] = chunk.getColor(localIdx, n.tintColorField) ?: n.tintColor
           }
           val reqW = if (n.fixedWidthPx > 0) n.fixedWidthPx else slotWidthPx
           val bucket = NitroTemplateBitmapCache.quantizeBucket(reqW)
@@ -1050,6 +1637,15 @@ internal class NitroTemplateCanvasCell(
             }
           }
         }
+        else -> {
+          if (n.bgColorField >= 0) {
+            nodeBgColors[i] = chunk.getColor(localIdx, n.bgColorField) ?: n.bgColor
+          }
+          if (n.aspectRatioField >= 0) {
+            val ar = chunk.getNumber(localIdx, n.aspectRatioField)
+            nodeAspects[i] = if (!ar.isNaN() && ar > 0f) ar else n.fallbackAspect
+          }
+        }
       }
     }
 
@@ -1083,6 +1679,18 @@ internal class NitroTemplateCanvasCell(
     displayListDirty = true
   }
 
+  private fun clampDim(v: Int, minV: Int, maxV: Int): Int {
+    var out = max(0, v)
+    if (maxV >= 0 && out > maxV) out = maxV
+    if (minV >= 0 && out < minV) out = minV
+    return out
+  }
+
+  private fun isBoxLike(kind: Int): Boolean =
+    kind == CompiledCanvasNode.KIND_COLUMN ||
+      kind == CompiledCanvasNode.KIND_ROW ||
+      kind == CompiledCanvasNode.KIND_GRADIENT
+
   private fun measureNode(
     idx: Int,
     availW: Int,
@@ -1098,15 +1706,48 @@ internal class NitroTemplateCanvasCell(
 
     when (n.kind) {
       CompiledCanvasNode.KIND_TEXT -> {
-        val text = nodeTexts[idx] ?: ""
         val paint = n.textPaint!!
-        val safeW = max(0, availW)
+        val safeW = max(0, if (n.fixedWidthPx > 0) n.fixedWidthPx else availW)
+        val clampedW = clampDim(safeW, n.minWidthPx, n.maxWidthPx)
+
+        // Rich inline spans path
+        val spanned = if (n.spans.isNotEmpty() && nodeSpanned != null) nodeSpanned[idx] else null
+        if (spanned != null) {
+          if (spanned.isEmpty()) {
+            nodeIsBoring[idx] = true
+            nodeStaticLayouts[idx] = null
+            nodeBoringWidth[idx] = 0
+            nodeBoringBaselineOffset[idx] = 0f
+            nodeMeasuredW[idx] = clampDim(if (exactWidth || n.fixedWidthPx > 0) clampedW else 0, n.minWidthPx, n.maxWidthPx)
+            nodeMeasuredH[idx] = clampDim(if (n.fixedHeightPx > 0) n.fixedHeightPx else 0, n.minHeightPx, n.maxHeightPx)
+            return
+          }
+          nodeIsBoring[idx] = false
+          val entry = NitroTemplateTextCache.buildSpannedStaticLayout(
+            spanned = spanned,
+            paint = paint,
+            availWidth = clampedW,
+            maxLines = n.maxLines,
+            lineHeightPx = n.lineHeightPx,
+            naturalLineHeightPx = n.naturalLineHeightPx,
+            textAlign = n.textAlign,
+          )
+          nodeStaticLayouts[idx] = entry
+          val outW = if (exactWidth || n.fixedWidthPx > 0) clampedW else min(clampedW, entry.maxLineWidth)
+          val outH = if (n.fixedHeightPx > 0) n.fixedHeightPx else entry.measuredHeight
+          nodeMeasuredW[idx] = clampDim(outW, n.minWidthPx, n.maxWidthPx)
+          nodeMeasuredH[idx] = clampDim(outH, n.minHeightPx, n.maxHeightPx)
+          return
+        }
+
+        val text = nodeTexts[idx] ?: ""
         if (text.isEmpty()) {
           nodeIsBoring[idx] = true
           nodeStaticLayouts[idx] = null
+          nodeBoringWidth[idx] = 0
           nodeBoringBaselineOffset[idx] = 0f
-          nodeMeasuredW[idx] = if (exactWidth) safeW else 0
-          nodeMeasuredH[idx] = 0
+          nodeMeasuredW[idx] = clampDim(if (exactWidth || n.fixedWidthPx > 0) clampedW else 0, n.minWidthPx, n.maxWidthPx)
+          nodeMeasuredH[idx] = clampDim(if (n.fixedHeightPx > 0) n.fixedHeightPx else 0, n.minHeightPx, n.maxHeightPx)
           return
         }
 
@@ -1114,58 +1755,83 @@ internal class NitroTemplateCanvasCell(
         // Skip BoringLayout.isBoring when character count guarantees multi-line wrapping
         // (avoids double Minikin shaping pass on 2+ line captions/posts).
         val metrics = NitroTemplateTextCache.sharedBoringMetrics
-        val canBeSingleLine = text.length * paint.textSize * 0.42f <= safeW && text.indexOf('\n') < 0
+        val canBeSingleLine =
+          n.textAlign != 3 &&
+            text.length * paint.textSize * 0.42f <= clampedW &&
+            text.indexOf('\n') < 0
         val boring = if (canBeSingleLine) {
           BoringLayout.isBoring(text, paint, metrics)
         } else {
           null
         }
-        if (boring != null && boring.width <= safeW) {
+        if (boring != null && boring.width <= clampedW) {
           val naturalH = n.naturalLineHeightPx
-          val h = if (n.lineHeightPx > 0) max(n.lineHeightPx, naturalH) else naturalH
+          val h = if (n.fixedHeightPx > 0) {
+            n.fixedHeightPx
+          } else if (n.lineHeightPx > 0) {
+            max(n.lineHeightPx, naturalH)
+          } else {
+            naturalH
+          }
           nodeIsBoring[idx] = true
           nodeStaticLayouts[idx] = null
+          nodeBoringWidth[idx] = boring.width
           nodeBoringBaselineOffset[idx] = (h - naturalH) * 0.5f - n.fontAscentPx
-          nodeMeasuredW[idx] = if (exactWidth) safeW else min(safeW, boring.width)
-          nodeMeasuredH[idx] = h
+          val outW = if (exactWidth || n.fixedWidthPx > 0) clampedW else min(clampedW, boring.width)
+          nodeMeasuredW[idx] = clampDim(outW, n.minWidthPx, n.maxWidthPx)
+          nodeMeasuredH[idx] = clampDim(h, n.minHeightPx, n.maxHeightPx)
           return
         }
 
-        // Multi-line, truncated, or BiDi/RTL path via bounded 256-entry StaticLayout LRU
+        // Multi-line, truncated, justified, or BiDi/RTL path via bounded 512-entry StaticLayout LRU
         nodeIsBoring[idx] = false
         val entry = NitroTemplateTextCache.getOrBuildStaticLayout(
           text = text,
           paint = paint,
-          availWidth = safeW,
+          availWidth = clampedW,
           maxLines = n.maxLines,
           lineHeightPx = n.lineHeightPx,
           naturalLineHeightPx = n.naturalLineHeightPx,
           styleHash = n.textStyleHash,
+          textAlign = n.textAlign,
         )
         nodeStaticLayouts[idx] = entry
-        nodeMeasuredW[idx] = if (exactWidth) safeW else min(safeW, entry.maxLineWidth)
-        nodeMeasuredH[idx] = entry.measuredHeight
+        val outW = if (exactWidth || n.fixedWidthPx > 0) clampedW else min(clampedW, entry.maxLineWidth)
+        val outH = if (n.fixedHeightPx > 0) n.fixedHeightPx else entry.measuredHeight
+        nodeMeasuredW[idx] = clampDim(outW, n.minWidthPx, n.maxWidthPx)
+        nodeMeasuredH[idx] = clampDim(outH, n.minHeightPx, n.maxHeightPx)
       }
 
-      CompiledCanvasNode.KIND_IMAGE -> {
-        val w = if (n.fixedWidthPx > 0) n.fixedWidthPx else max(0, availW)
-        val ar = nodeAspects[idx]
-        val h = when {
+      CompiledCanvasNode.KIND_IMAGE,
+      CompiledCanvasNode.KIND_PATH,
+      CompiledCanvasNode.KIND_DRAW,
+      CompiledCanvasNode.KIND_ISLAND,
+      CompiledCanvasNode.KIND_CUSTOM,
+      -> {
+        val rawW = if (n.fixedWidthPx > 0) n.fixedWidthPx else max(0, availW)
+        val w = clampDim(rawW, n.minWidthPx, n.maxWidthPx)
+        var ar = nodeAspects[idx]
+        if (ar <= 0f && n.kind == CompiledCanvasNode.KIND_PATH && n.viewBoxHeight > 0f) {
+          ar = n.viewBoxWidth / n.viewBoxHeight
+        }
+        val rawH = when {
           n.fixedHeightPx > 0 -> n.fixedHeightPx
           ar > 0f && w > 0 -> (w.toFloat() / ar).roundToInt()
           maxHeight > 0 -> maxHeight
           else -> 0
         }
-        nodeMeasuredW[idx] = max(0, w)
-        nodeMeasuredH[idx] = max(0, h)
+        val h = clampDim(rawH, n.minHeightPx, n.maxHeightPx)
+        nodeMeasuredW[idx] = w
+        nodeMeasuredH[idx] = h
       }
 
       CompiledCanvasNode.KIND_ROW -> {
-        val targetW = when {
+        val rawTargetW = when {
           n.fixedWidthPx > 0 -> n.fixedWidthPx
           n.maxWidthPercent > 0f && availW > 0 -> min(availW, (availW * n.maxWidthPercent).roundToInt())
           else -> max(0, availW)
         }
+        val targetW = clampDim(rawTargetW, n.minWidthPx, n.maxWidthPx)
         val innerW = max(0, targetW - n.padL - n.padR)
         val innerMaxH = if (n.fixedHeightPx > 0) max(0, n.fixedHeightPx - n.padT - n.padB) else -1
         val children = n.childIndices
@@ -1175,11 +1841,14 @@ internal class NitroTemplateCanvasCell(
         var visibleCount = 0
         var totalFlex = 0f
         var totalShrink = 0f
+        var totalMarginH = 0
         for (i in 0 until cc) {
           val ci = children[i]
           if (!nodeVisible[ci]) continue
-          visibleCount++
           val cn = nodes[ci]
+          if (cn.positionAbsolute) continue
+          visibleCount++
+          totalMarginH += cn.marginLeftPx + cn.marginRightPx
           if (cn.flex > 0f) totalFlex += cn.flex
           if (cn.flexShrink > 0f) totalShrink += cn.flexShrink
         }
@@ -1192,51 +1861,53 @@ internal class NitroTemplateCanvasCell(
             val ci = children[i]
             if (!nodeVisible[ci]) continue
             val cn = nodes[ci]
+            if (cn.positionAbsolute) continue
             if (seen > 0) usedW += n.gapPx
             seen++
-            val remW = max(0, innerW - usedW)
-            val cExact = cn.fixedWidthPx > 0 && (cn.kind == CompiledCanvasNode.KIND_IMAGE || cn.kind == CompiledCanvasNode.KIND_COLUMN || cn.kind == CompiledCanvasNode.KIND_ROW)
+            usedW += cn.marginLeftPx
+            val remW = max(0, innerW - usedW - cn.marginRightPx)
+            val cExact = cn.fixedWidthPx > 0 && (cn.kind != CompiledCanvasNode.KIND_TEXT)
             val cAvail = if (cExact) cn.fixedWidthPx else remW
             measureNode(ci, cAvail, exactWidth = cExact, maxHeight = innerMaxH)
-            usedW += nodeMeasuredW[ci]
+            usedW += nodeMeasuredW[ci] + cn.marginRightPx
             val ch = nodeMeasuredH[ci] + cn.marginTopPx + cn.marginBottomPx
             if (ch > maxH) maxH = ch
           }
         } else {
           val totalGap = if (visibleCount > 1) n.gapPx * (visibleCount - 1) else 0
-          val availNoGap = max(0, innerW - totalGap)
+          val availNoGap = max(0, innerW - totalGap - totalMarginH)
           var nonFlexW = 0
           for (i in 0 until cc) {
             val ci = children[i]
             if (!nodeVisible[ci]) continue
             val cn = nodes[ci]
-            if (cn.flex > 0f) continue
-            val cExact = cn.fixedWidthPx > 0 && (cn.kind == CompiledCanvasNode.KIND_IMAGE || cn.kind == CompiledCanvasNode.KIND_COLUMN || cn.kind == CompiledCanvasNode.KIND_ROW)
+            if (cn.positionAbsolute || cn.flex > 0f) continue
+            val cExact = cn.fixedWidthPx > 0 && (cn.kind != CompiledCanvasNode.KIND_TEXT)
             val cAvail = if (cExact) cn.fixedWidthPx else availNoGap
             measureNode(ci, cAvail, exactWidth = cExact, maxHeight = innerMaxH)
             nonFlexW += nodeMeasuredW[ci]
           }
 
           if (totalFlex > 0f) {
-            val remForFlex = max(0, innerW - totalGap - nonFlexW)
+            val remForFlex = max(0, innerW - totalGap - totalMarginH - nonFlexW)
             for (i in 0 until cc) {
               val ci = children[i]
               if (!nodeVisible[ci]) continue
               val cn = nodes[ci]
-              if (cn.flex <= 0f) continue
+              if (cn.positionAbsolute || cn.flex <= 0f) continue
               val allocW = (remForFlex * (cn.flex / totalFlex)).toInt().coerceAtLeast(0)
               measureNode(ci, allocW, exactWidth = true, maxHeight = innerMaxH)
             }
-          } else if (totalShrink > 0f && nonFlexW + totalGap > innerW) {
-            val overflow = (nonFlexW + totalGap) - innerW
+          } else if (totalShrink > 0f && nonFlexW + totalGap + totalMarginH > innerW) {
+            val overflow = (nonFlexW + totalGap + totalMarginH) - innerW
             for (i in 0 until cc) {
               val ci = children[i]
               if (!nodeVisible[ci]) continue
               val cn = nodes[ci]
-              if (cn.flexShrink <= 0f) continue
+              if (cn.positionAbsolute || cn.flexShrink <= 0f) continue
               val cut = (overflow * (cn.flexShrink / totalShrink)).toInt()
               val shrunkW = max(0, nodeMeasuredW[ci] - cut)
-              val isBox = cn.kind == CompiledCanvasNode.KIND_COLUMN || cn.kind == CompiledCanvasNode.KIND_ROW
+              val isBox = isBoxLike(cn.kind)
               measureNode(ci, shrunkW, exactWidth = isBox, maxHeight = innerMaxH)
             }
           }
@@ -1246,31 +1917,40 @@ internal class NitroTemplateCanvasCell(
             val ci = children[i]
             if (!nodeVisible[ci]) continue
             val cn = nodes[ci]
+            if (cn.positionAbsolute) continue
             if (seen > 0) usedW += n.gapPx
             seen++
-            usedW += nodeMeasuredW[ci]
+            usedW += cn.marginLeftPx + nodeMeasuredW[ci] + cn.marginRightPx
             val ch = nodeMeasuredH[ci] + cn.marginTopPx + cn.marginBottomPx
             if (ch > maxH) maxH = ch
           }
         }
 
-        val finalW = when {
+        val rawFinalW = when {
           n.fixedWidthPx > 0 -> n.fixedWidthPx
           exactWidth && n.maxWidthPercent <= 0f -> max(0, availW)
           else -> min(targetW, n.padL + usedW + n.padR)
         }
-        val finalH = if (n.fixedHeightPx > 0) n.fixedHeightPx else n.padT + maxH + n.padB
+        val finalW = clampDim(rawFinalW, n.minWidthPx, n.maxWidthPx)
+        val ar = nodeAspects[idx]
+        val rawFinalH = when {
+          n.fixedHeightPx > 0 -> n.fixedHeightPx
+          ar > 0f && finalW > 0 -> (finalW.toFloat() / ar).roundToInt()
+          else -> n.padT + maxH + n.padB
+        }
+        val finalH = clampDim(rawFinalH, n.minHeightPx, n.maxHeightPx)
         nodeMeasuredW[idx] = finalW
         nodeMeasuredH[idx] = finalH
       }
 
       else -> {
-        // KIND_COLUMN
-        val targetW = when {
+        // KIND_COLUMN & KIND_GRADIENT
+        val rawTargetW = when {
           n.fixedWidthPx > 0 -> n.fixedWidthPx
           n.maxWidthPercent > 0f && availW > 0 -> min(availW, (availW * n.maxWidthPercent).roundToInt())
           else -> max(0, availW)
         }
+        val targetW = clampDim(rawTargetW, n.minWidthPx, n.maxWidthPx)
         val innerW = max(0, targetW - n.padL - n.padR)
         val children = n.childIndices
         val cc = children.size
@@ -1283,19 +1963,21 @@ internal class NitroTemplateCanvasCell(
           val ci = children[i]
           if (!nodeVisible[ci]) continue
           val cn = nodes[ci]
+          if (cn.positionAbsolute) continue
           if (visibleCount > 0) totalH += n.gapPx
           visibleCount++
           totalH += cn.marginTopPx
 
+          val childInnerAvailW = max(0, innerW - cn.marginLeftPx - cn.marginRightPx)
           val cAvail: Int
           val cExact: Boolean
-          when (cn.kind) {
-            CompiledCanvasNode.KIND_COLUMN, CompiledCanvasNode.KIND_ROW -> {
+          when {
+            isBoxLike(cn.kind) -> {
               if (cn.fixedWidthPx > 0) {
                 cAvail = cn.fixedWidthPx
                 cExact = true
               } else if (cn.maxWidthPercent > 0f) {
-                cAvail = min(innerW, (innerW * cn.maxWidthPercent).roundToInt())
+                cAvail = min(childInnerAvailW, (childInnerAvailW * cn.maxWidthPercent).roundToInt())
                 cExact = false
               } else {
                 val self = if (nodeAlignSelf[ci] >= 0) nodeAlignSelf[ci] else n.alignItems
@@ -1304,36 +1986,44 @@ internal class NitroTemplateCanvasCell(
                   self == NativeTemplateEngine.ALIGN_CENTER ||
                   self == NativeTemplateEngine.ALIGN_END
                 ) {
-                  cAvail = innerW
+                  cAvail = childInnerAvailW
                   cExact = false
                 } else {
-                  cAvail = innerW
+                  cAvail = childInnerAvailW
                   cExact = true
                 }
               }
             }
-            CompiledCanvasNode.KIND_IMAGE -> {
-              cAvail = if (cn.fixedWidthPx > 0) cn.fixedWidthPx else innerW
-              cExact = true
+            cn.kind == CompiledCanvasNode.KIND_TEXT -> {
+              // Wrap-content bubble (maxWidthPercent > 0) lets text shrink-wrap!
+              cAvail = childInnerAvailW
+              cExact = n.maxWidthPercent <= 0f
             }
             else -> {
-              // KIND_TEXT: wrap-content bubble (maxWidthPercent > 0) lets text shrink-wrap!
-              cAvail = innerW
-              cExact = n.maxWidthPercent <= 0f
+              cAvail = if (cn.fixedWidthPx > 0) cn.fixedWidthPx else childInnerAvailW
+              cExact = true
             }
           }
           measureNode(ci, cAvail, exactWidth = cExact, maxHeight = -1)
-          if (nodeMeasuredW[ci] > maxW) maxW = nodeMeasuredW[ci]
+          val cSpanW = nodeMeasuredW[ci] + cn.marginLeftPx + cn.marginRightPx
+          if (cSpanW > maxW) maxW = cSpanW
           totalH += nodeMeasuredH[ci] + cn.marginBottomPx
         }
 
-        val finalW = when {
+        val rawFinalW = when {
           n.fixedWidthPx > 0 -> n.fixedWidthPx
           n.maxWidthPercent > 0f -> min(targetW, n.padL + maxW + n.padR)
           exactWidth -> max(0, availW)
           else -> n.padL + maxW + n.padR
         }
-        val finalH = if (n.fixedHeightPx > 0) n.fixedHeightPx else n.padT + totalH + n.padB
+        val finalW = clampDim(rawFinalW, n.minWidthPx, n.maxWidthPx)
+        val ar = nodeAspects[idx]
+        val rawFinalH = when {
+          n.fixedHeightPx > 0 -> n.fixedHeightPx
+          ar > 0f && finalW > 0 -> (finalW.toFloat() / ar).roundToInt()
+          else -> n.padT + totalH + n.padB
+        }
+        val finalH = clampDim(rawFinalH, n.minHeightPx, n.maxHeightPx)
         nodeMeasuredW[idx] = finalW
         nodeMeasuredH[idx] = finalH
       }
@@ -1350,57 +2040,171 @@ internal class NitroTemplateCanvasCell(
     val n = compiled.nodes[idx]
     if (n.childCount == 0) return
 
-    val innerW = max(0, (r - l) - n.padL - n.padR)
-    val innerH = max(0, (b - t) - n.padT - n.padB)
+    val boxW = max(0, r - l)
+    val boxH = max(0, b - t)
+    val innerW = max(0, boxW - n.padL - n.padR)
+    val innerH = max(0, boxH - n.padT - n.padB)
     val children = n.childIndices
     val nodes = compiled.nodes
 
     if (n.kind == CompiledCanvasNode.KIND_ROW) {
-      var x = l + n.padL
-      var visibleCount = 0
+      var flowCount = 0
+      var contentW = 0
       for (i in 0 until children.size) {
         val ci = children[i]
         if (!nodeVisible[ci]) continue
         val cn = nodes[ci]
-        if (visibleCount > 0) x += n.gapPx
-        visibleCount++
+        if (cn.positionAbsolute) continue
+        if (flowCount > 0) contentW += n.gapPx
+        flowCount++
+        contentW += cn.marginLeftPx + nodeMeasuredW[ci] + cn.marginRightPx
+      }
+      val freeSpace = max(0, innerW - contentW)
+      var leading = 0f
+      var extraGap = 0f
+      if (flowCount > 0 && freeSpace > 0) {
+        when (n.justifyContent) {
+          NativeTemplateEngine.JUSTIFY_CENTER -> leading = freeSpace * 0.5f
+          NativeTemplateEngine.JUSTIFY_END -> leading = freeSpace.toFloat()
+          NativeTemplateEngine.JUSTIFY_SPACE_BETWEEN -> {
+            if (flowCount > 1) extraGap = freeSpace.toFloat() / (flowCount - 1)
+          }
+          NativeTemplateEngine.JUSTIFY_SPACE_AROUND -> {
+            extraGap = freeSpace.toFloat() / flowCount
+            leading = extraGap * 0.5f
+          }
+          NativeTemplateEngine.JUSTIFY_SPACE_EVENLY -> {
+            extraGap = freeSpace.toFloat() / (flowCount + 1)
+            leading = extraGap
+          }
+        }
+      }
+
+      var curX = (l + n.padL).toFloat() + leading
+      var seen = 0
+      for (i in 0 until children.size) {
+        val ci = children[i]
+        if (!nodeVisible[ci]) continue
+        val cn = nodes[ci]
+        if (cn.positionAbsolute) continue
+        if (seen > 0) curX += n.gapPx + extraGap
+        seen++
+        curX += cn.marginLeftPx
         val cw = nodeMeasuredW[ci]
         val ch = nodeMeasuredH[ci]
-        val y = when (n.alignItems) {
+        val self = if (nodeAlignSelf[ci] >= 0) nodeAlignSelf[ci] else n.alignItems
+        val y = when (self) {
           NativeTemplateEngine.ALIGN_CENTER -> t + n.padT + (innerH - ch) / 2
-          NativeTemplateEngine.ALIGN_END -> t + n.padT + innerH - ch
+          NativeTemplateEngine.ALIGN_END -> t + n.padT + innerH - ch - cn.marginBottomPx
           else -> t + n.padT + cn.marginTopPx
         }
-        layoutNode(ci, x, y, x + cw, y + ch)
-        x += cw
+        val xi = curX.roundToInt()
+        layoutNode(ci, xi, y, xi + cw, y + ch)
+        curX += cw + cn.marginRightPx
       }
     } else {
-      var y = t + n.padT
-      var visibleCount = 0
+      var flowCount = 0
+      var contentH = 0
       for (i in 0 until children.size) {
         val ci = children[i]
         if (!nodeVisible[ci]) continue
         val cn = nodes[ci]
-        if (visibleCount > 0) y += n.gapPx
-        visibleCount++
-        y += cn.marginTopPx
+        if (cn.positionAbsolute) continue
+        if (flowCount > 0) contentH += n.gapPx
+        flowCount++
+        contentH += cn.marginTopPx + nodeMeasuredH[ci] + cn.marginBottomPx
+      }
+      val freeSpace = max(0, innerH - contentH)
+      var leading = 0f
+      var extraGap = 0f
+      if (flowCount > 0 && freeSpace > 0) {
+        when (n.justifyContent) {
+          NativeTemplateEngine.JUSTIFY_CENTER -> leading = freeSpace * 0.5f
+          NativeTemplateEngine.JUSTIFY_END -> leading = freeSpace.toFloat()
+          NativeTemplateEngine.JUSTIFY_SPACE_BETWEEN -> {
+            if (flowCount > 1) extraGap = freeSpace.toFloat() / (flowCount - 1)
+          }
+          NativeTemplateEngine.JUSTIFY_SPACE_AROUND -> {
+            extraGap = freeSpace.toFloat() / flowCount
+            leading = extraGap * 0.5f
+          }
+          NativeTemplateEngine.JUSTIFY_SPACE_EVENLY -> {
+            extraGap = freeSpace.toFloat() / (flowCount + 1)
+            leading = extraGap
+          }
+        }
+      }
+
+      var curY = (t + n.padT).toFloat() + leading
+      var seen = 0
+      for (i in 0 until children.size) {
+        val ci = children[i]
+        if (!nodeVisible[ci]) continue
+        val cn = nodes[ci]
+        if (cn.positionAbsolute) continue
+        if (seen > 0) curY += n.gapPx + extraGap
+        seen++
+        curY += cn.marginTopPx
         val cw = nodeMeasuredW[ci]
         val ch = nodeMeasuredH[ci]
-        val self = if (
-          (cn.kind == CompiledCanvasNode.KIND_COLUMN || cn.kind == CompiledCanvasNode.KIND_ROW) &&
-          nodeAlignSelf[ci] >= 0
-        ) {
-          nodeAlignSelf[ci]
-        } else {
-          n.alignItems
-        }
+        val self = if (nodeAlignSelf[ci] >= 0) nodeAlignSelf[ci] else n.alignItems
         val x = when (self) {
           NativeTemplateEngine.ALIGN_CENTER -> l + n.padL + (innerW - cw) / 2
-          NativeTemplateEngine.ALIGN_END -> l + n.padL + innerW - cw
-          else -> l + n.padL
+          NativeTemplateEngine.ALIGN_END -> l + n.padL + innerW - cw - cn.marginRightPx
+          else -> l + n.padL + cn.marginLeftPx
         }
-        layoutNode(ci, x, y, x + cw, y + ch)
-        y += ch + cn.marginBottomPx
+        val yi = curY.roundToInt()
+        layoutNode(ci, x, yi, x + cw, yi + ch)
+        curY += ch + cn.marginBottomPx
+      }
+    }
+
+    // Absolute-positioned children (overlay pass, zero overhead when hasAbsoluteChildren == false)
+    if (n.hasAbsoluteChildren) {
+      for (i in 0 until children.size) {
+        val ci = children[i]
+        if (!nodeVisible[ci]) continue
+        val cn = nodes[ci]
+        if (!cn.positionAbsolute) continue
+
+        val hasL = !cn.posLeftPx.isNaN()
+        val hasR = !cn.posRightPx.isNaN()
+        val hasT = !cn.posTopPx.isNaN()
+        val hasB = !cn.posBottomPx.isNaN()
+
+        val availAbsW: Int
+        val exactAbsW: Boolean
+        if (cn.fixedWidthPx > 0) {
+          availAbsW = cn.fixedWidthPx
+          exactAbsW = true
+        } else if (hasL && hasR) {
+          availAbsW = max(0, boxW - cn.posLeftPx.roundToInt() - cn.posRightPx.roundToInt())
+          exactAbsW = true
+        } else {
+          val inset = (if (hasL) cn.posLeftPx.roundToInt() else 0) + (if (hasR) cn.posRightPx.roundToInt() else 0)
+          availAbsW = max(0, boxW - inset)
+          exactAbsW = false
+        }
+        val maxAbsH = if (hasT && hasB) {
+          max(0, boxH - cn.posTopPx.roundToInt() - cn.posBottomPx.roundToInt())
+        } else {
+          -1
+        }
+        measureNode(ci, availAbsW, exactWidth = exactAbsW, maxHeight = maxAbsH)
+
+        val cw = if (hasL && hasR && cn.fixedWidthPx <= 0) availAbsW else nodeMeasuredW[ci]
+        val ch = if (hasT && hasB && cn.fixedHeightPx <= 0) maxAbsH else nodeMeasuredH[ci]
+        val cl = when {
+          hasL -> l + cn.posLeftPx.roundToInt()
+          hasR -> r - cn.posRightPx.roundToInt() - cw
+          else -> l + cn.marginLeftPx
+        }
+        val ct = when {
+          hasT -> t + cn.posTopPx.roundToInt()
+          hasB -> b - cn.posBottomPx.roundToInt() - ch
+          else -> t + cn.marginTopPx
+        }
+        layoutNode(ci, cl, ct, cl + cw, ct + ch)
       }
     }
   }
@@ -1427,6 +2231,138 @@ internal class NitroTemplateCanvasCell(
     }
   }
 
+  private fun drawShapeFill(
+    canvas: Canvas,
+    n: CompiledCanvasNode,
+    l: Float,
+    t: Float,
+    r: Float,
+    b: Float,
+    paint: Paint,
+  ) {
+    val radii8 = n.radii8
+    if (radii8 != null) {
+      roundPath.rewind()
+      rectF.set(l, t, r, b)
+      roundPath.addRoundRect(rectF, radii8, Path.Direction.CW)
+      canvas.drawPath(roundPath, paint)
+    } else if (n.borderRadiusPx > 0f) {
+      rectF.set(l, t, r, b)
+      canvas.drawRoundRect(rectF, n.borderRadiusPx, n.borderRadiusPx, paint)
+    } else {
+      canvas.drawRect(l, t, r, b, paint)
+    }
+  }
+
+  private fun drawBoxShadowIfNeeded(
+    canvas: Canvas,
+    n: CompiledCanvasNode,
+    l: Float,
+    t: Float,
+    r: Float,
+    b: Float,
+    fillColor: Int,
+  ) {
+    if (n.shadowRadiusPx <= 0f || n.shadowOpacity <= 0f || n.shadowColor == Color.TRANSPARENT) return
+    val baseAlpha = Color.alpha(n.shadowColor)
+    val finalAlpha = (baseAlpha * n.shadowOpacity).roundToInt().coerceIn(0, 255)
+    if (finalAlpha <= 0) return
+    val resolvedShadow = Color.argb(
+      finalAlpha,
+      Color.red(n.shadowColor),
+      Color.green(n.shadowColor),
+      Color.blue(n.shadowColor),
+    )
+    shadowPaint.color = if (fillColor != Color.TRANSPARENT) fillColor else resolvedShadow
+    shadowPaint.setShadowLayer(n.shadowRadiusPx, n.shadowOffsetXPx, n.shadowOffsetYPx, resolvedShadow)
+    drawShapeFill(canvas, n, l, t, r, b, shadowPaint)
+    shadowPaint.clearShadowLayer()
+  }
+
+  private fun drawBoxBorders(
+    canvas: Canvas,
+    n: CompiledCanvasNode,
+    l: Float,
+    t: Float,
+    r: Float,
+    b: Float,
+  ) {
+    if (n.borderWidthPx > 0f && n.borderColor != Color.TRANSPARENT) {
+      strokePaint.color = n.borderColor
+      strokePaint.strokeWidth = n.borderWidthPx
+      val half = n.borderWidthPx * 0.5f
+      rectF.set(l + half, t + half, r - half, b - half)
+      val radii8 = n.radii8
+      if (radii8 != null) {
+        roundPath.rewind()
+        roundPath.addRoundRect(rectF, radii8, Path.Direction.CW)
+        canvas.drawPath(roundPath, strokePaint)
+      } else if (n.borderRadiusPx > 0f) {
+        val rr = max(0f, n.borderRadiusPx - half)
+        canvas.drawRoundRect(rectF, rr, rr, strokePaint)
+      } else {
+        canvas.drawRect(rectF, strokePaint)
+      }
+    }
+    if (n.borderTopPx > 0 && n.borderTopColor != Color.TRANSPARENT) {
+      fillPaint.color = n.borderTopColor
+      canvas.drawRect(l, t, r, t + n.borderTopPx.toFloat(), fillPaint)
+    }
+    if (n.borderRightPx > 0 && n.borderRightColor != Color.TRANSPARENT) {
+      fillPaint.color = n.borderRightColor
+      canvas.drawRect(r - n.borderRightPx.toFloat(), t, r, b, fillPaint)
+    }
+    if (n.borderBottomPx > 0 && n.borderBottomColor != Color.TRANSPARENT) {
+      fillPaint.color = n.borderBottomColor
+      canvas.drawRect(l, b - n.borderBottomPx.toFloat(), r, b, fillPaint)
+    }
+    if (n.borderLeftPx > 0 && n.borderLeftColor != Color.TRANSPARENT) {
+      fillPaint.color = n.borderLeftColor
+      canvas.drawRect(l, t, l + n.borderLeftPx.toFloat(), b, fillPaint)
+    }
+  }
+
+  private fun drawChildrenWithClip(
+    canvas: Canvas,
+    n: CompiledCanvasNode,
+    l: Float,
+    t: Float,
+    r: Float,
+    b: Float,
+    hardwareCanvas: Boolean,
+  ) {
+    val children = n.drawOrderChildren
+    if (children.isEmpty()) return
+    val radii8 = n.radii8
+    val needsRoundClip = radii8 != null || n.borderRadiusPx > 0f
+    if (needsRoundClip) {
+      val save = canvas.save()
+      clipPath.rewind()
+      rectF.set(l, t, r, b)
+      if (radii8 != null) {
+        clipPath.addRoundRect(rectF, radii8, Path.Direction.CW)
+      } else {
+        clipPath.addRoundRect(rectF, n.borderRadiusPx, n.borderRadiusPx, Path.Direction.CW)
+      }
+      canvas.clipPath(clipPath)
+      for (i in 0 until children.size) {
+        drawNodeRecursive(canvas, children[i], hardwareCanvas)
+      }
+      canvas.restoreToCount(save)
+    } else if (n.overflowHidden) {
+      val save = canvas.save()
+      canvas.clipRect(l, t, r, b)
+      for (i in 0 until children.size) {
+        drawNodeRecursive(canvas, children[i], hardwareCanvas)
+      }
+      canvas.restoreToCount(save)
+    } else {
+      for (i in 0 until children.size) {
+        drawNodeRecursive(canvas, children[i], hardwareCanvas)
+      }
+    }
+  }
+
   private fun drawNodeRecursive(canvas: Canvas, idx: Int, hardwareCanvas: Boolean) {
     if (!nodeVisible[idx]) return
     val l = nodeLeft[idx].toFloat()
@@ -1435,69 +2371,121 @@ internal class NitroTemplateCanvasCell(
     val b = nodeBottom[idx].toFloat()
     if (r <= l || b <= t) return
 
+    val opacity = nodeOpacities[idx]
+    if (opacity <= 0.004f) return
+    val alphaSave = if (opacity < 0.996f) {
+      canvas.saveLayerAlpha(l, t, r, b, (opacity * 255f).roundToInt().coerceIn(0, 255))
+    } else {
+      -1
+    }
+
     val n = compiled.nodes[idx]
     when (n.kind) {
       CompiledCanvasNode.KIND_COLUMN, CompiledCanvasNode.KIND_ROW -> {
         val bg = nodeBgColors[idx]
         val hasBg = bg != Color.TRANSPARENT && (n.hasBg || n.bgColorField >= 0)
-        val rad = n.borderRadiusPx
+        if (n.shadowRadiusPx > 0f) {
+          drawBoxShadowIfNeeded(canvas, n, l, t, r, b, if (hasBg) bg else Color.TRANSPARENT)
+        }
         if (hasBg) {
           fillPaint.color = bg
-          if (rad > 0f) {
-            rectF.set(l, t, r, b)
-            canvas.drawRoundRect(rectF, rad, rad, fillPaint)
-          } else {
-            canvas.drawRect(l, t, r, b, fillPaint)
-          }
+          drawShapeFill(canvas, n, l, t, r, b, fillPaint)
         }
+        drawChildrenWithClip(canvas, n, l, t, r, b, hardwareCanvas)
+        drawBoxBorders(canvas, n, l, t, r, b)
+      }
 
-        val children = n.childIndices
-        if (children.isNotEmpty()) {
-          if (rad > 0f) {
-            val save = canvas.save()
-            clipPath.rewind()
-            rectF.set(l, t, r, b)
-            clipPath.addRoundRect(rectF, rad, rad, Path.Direction.CW)
-            canvas.clipPath(clipPath)
-            for (i in 0 until children.size) {
-              drawNodeRecursive(canvas, children[i], hardwareCanvas)
+      CompiledCanvasNode.KIND_GRADIENT -> {
+        val colors = nodeGradientColors?.get(idx) ?: n.gradientColors
+        if (n.shadowRadiusPx > 0f) {
+          drawBoxShadowIfNeeded(canvas, n, l, t, r, b, if (colors.isNotEmpty()) colors[0] else Color.TRANSPARENT)
+        }
+        if (colors.size >= 2 && nodeGradientShaders != null && nodeGradientBoundsHash != null) {
+          val boundsHash =
+            (nodeLeft[idx].toLong() shl 48) xor
+              (nodeTop[idx].toLong() shl 32) xor
+              (nodeRight[idx].toLong() shl 16) xor
+              nodeBottom[idx].toLong()
+          var shader = nodeGradientShaders[idx]
+          if (shader == null || nodeGradientBoundsHash[idx] != boundsHash) {
+            val w = r - l
+            val h = b - t
+            val locs = if (n.gradientLocations != null && n.gradientLocations.size == colors.size) {
+              n.gradientLocations
+            } else {
+              null
             }
-            canvas.restoreToCount(save)
-          } else {
-            for (i in 0 until children.size) {
-              drawNodeRecursive(canvas, children[i], hardwareCanvas)
+            shader = LinearGradient(
+              l + n.gradientStartX * w,
+              t + n.gradientStartY * h,
+              l + n.gradientEndX * w,
+              t + n.gradientEndY * h,
+              colors,
+              locs,
+              Shader.TileMode.CLAMP,
+            )
+            nodeGradientShaders[idx] = shader
+            nodeGradientBoundsHash[idx] = boundsHash
+          }
+          gradientPaint.shader = shader
+          drawShapeFill(canvas, n, l, t, r, b, gradientPaint)
+          gradientPaint.shader = null
+        } else if (colors.size == 1 && colors[0] != Color.TRANSPARENT) {
+          fillPaint.color = colors[0]
+          drawShapeFill(canvas, n, l, t, r, b, fillPaint)
+        }
+        drawChildrenWithClip(canvas, n, l, t, r, b, hardwareCanvas)
+        drawBoxBorders(canvas, n, l, t, r, b)
+      }
+
+      CompiledCanvasNode.KIND_PATH -> {
+        val d = nodePathD?.get(idx) ?: n.pathD
+        if (!d.isNullOrEmpty()) {
+          val basePath = NitroTemplatePathCache.get(d)
+          if (basePath != null) {
+            val sx = (r - l) / n.viewBoxWidth
+            val sy = (b - t) / n.viewBoxHeight
+            pathMatrix.reset()
+            pathMatrix.setScale(sx, sy)
+            pathMatrix.postTranslate(l, t)
+            scratchPath.rewind()
+            basePath.transform(pathMatrix, scratchPath)
+            scratchPath.fillType = if (n.evenOdd) Path.FillType.EVEN_ODD else Path.FillType.WINDING
+
+            val fillCol = nodePathFillColors?.get(idx) ?: n.fillColor
+            if (fillCol != Color.TRANSPARENT) {
+              fillPaint.color = fillCol
+              canvas.drawPath(scratchPath, fillPaint)
+            }
+            val strokeCol = nodePathStrokeColors?.get(idx) ?: n.strokeColor
+            if (n.strokeWidthPx > 0f && strokeCol != Color.TRANSPARENT) {
+              strokePaint.color = strokeCol
+              strokePaint.strokeWidth = n.strokeWidthPx
+              canvas.drawPath(scratchPath, strokePaint)
             }
           }
-        }
-
-        if (n.borderWidthPx > 0f && n.borderColor != Color.TRANSPARENT) {
-          strokePaint.color = n.borderColor
-          strokePaint.strokeWidth = n.borderWidthPx
-          val half = n.borderWidthPx * 0.5f
-          rectF.set(l + half, t + half, r - half, b - half)
-          if (rad > 0f) {
-            canvas.drawRoundRect(rectF, max(0f, rad - half), max(0f, rad - half), strokePaint)
-          } else {
-            canvas.drawRect(rectF, strokePaint)
-          }
-        }
-
-        if (n.borderBottomPx > 0 && n.borderBottomColor != Color.TRANSPARENT) {
-          fillPaint.color = n.borderBottomColor
-          canvas.drawRect(l, b - n.borderBottomPx.toFloat(), r, b, fillPaint)
         }
       }
 
       CompiledCanvasNode.KIND_TEXT -> {
-        val text = nodeTexts[idx]
-        if (text.isNullOrEmpty()) return
-        val paint = n.textPaint ?: return
+        val paint = n.textPaint ?: run {
+          if (alphaSave >= 0) canvas.restoreToCount(alphaSave)
+          return
+        }
         val prevColor = paint.color
         val desiredColor = nodeTextColors[idx]
         if (prevColor != desiredColor) paint.color = desiredColor
 
         if (nodeIsBoring[idx]) {
-          canvas.drawText(text, l, t + nodeBoringBaselineOffset[idx], paint)
+          val text = nodeTexts[idx]
+          if (!text.isNullOrEmpty()) {
+            val drawX = when (n.textAlign) {
+              1 -> l + ((r - l) - nodeBoringWidth[idx]) * 0.5f
+              2 -> r - nodeBoringWidth[idx]
+              else -> l
+            }
+            canvas.drawText(text, drawX, t + nodeBoringBaselineOffset[idx], paint)
+          }
         } else {
           val entry = nodeStaticLayouts[idx]
           if (entry != null) {
@@ -1518,6 +2506,7 @@ internal class NitroTemplateCanvasCell(
       }
 
       CompiledCanvasNode.KIND_IMAGE -> {
+        val radii8 = n.radii8
         val rad = n.borderRadiusPx
         val bmp = nodeBitmaps[idx]
         val canDrawBmp =
@@ -1527,12 +2516,7 @@ internal class NitroTemplateCanvasCell(
 
         if (n.bgColor != Color.TRANSPARENT && (!canDrawBmp || n.resizeMode == 1)) {
           fillPaint.color = n.bgColor
-          if (rad > 0f) {
-            rectF.set(l, t, r, b)
-            canvas.drawRoundRect(rectF, rad, rad, fillPaint)
-          } else {
-            canvas.drawRect(l, t, r, b, fillPaint)
-          }
+          drawShapeFill(canvas, n, l, t, r, b, fillPaint)
         }
 
         if (canDrawBmp) {
@@ -1541,15 +2525,30 @@ internal class NitroTemplateCanvasCell(
           val dw = r - l
           val dh = b - t
           if (bw > 0 && bh > 0 && dw > 0f && dh > 0f) {
-            val save = if (rad > 0f) {
+            val save = if (radii8 != null || rad > 0f) {
               val s = canvas.save()
               clipPath.rewind()
               rectF.set(l, t, r, b)
-              clipPath.addRoundRect(rectF, rad, rad, Path.Direction.CW)
+              if (radii8 != null) {
+                clipPath.addRoundRect(rectF, radii8, Path.Direction.CW)
+              } else {
+                clipPath.addRoundRect(rectF, rad, rad, Path.Direction.CW)
+              }
               canvas.clipPath(clipPath)
               s
             } else {
               -1
+            }
+
+            val tint = nodeTintColors[idx]
+            if (tint != Color.TRANSPARENT) {
+              var filter = nodeTintFilters[idx]
+              if (filter == null || nodeTintFilterColors[idx] != tint) {
+                filter = PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN)
+                nodeTintFilters[idx] = filter
+                nodeTintFilterColors[idx] = tint
+              }
+              bitmapPaint.colorFilter = filter
             }
 
             when (n.resizeMode) {
@@ -1583,24 +2582,32 @@ internal class NitroTemplateCanvasCell(
               }
             }
 
+            if (tint != Color.TRANSPARENT) {
+              bitmapPaint.colorFilter = null
+            }
+
             if (save >= 0) {
               canvas.restoreToCount(save)
             }
           }
         }
 
-        if (n.borderWidthPx > 0f && n.borderColor != Color.TRANSPARENT) {
-          strokePaint.color = n.borderColor
-          strokePaint.strokeWidth = n.borderWidthPx
-          val half = n.borderWidthPx * 0.5f
-          rectF.set(l + half, t + half, r - half, b - half)
-          if (rad > 0f) {
-            canvas.drawRoundRect(rectF, max(0f, rad - half), max(0f, rad - half), strokePaint)
-          } else {
-            canvas.drawRect(rectF, strokePaint)
-          }
-        }
+        drawBoxBorders(canvas, n, l, t, r, b)
       }
+
+      else -> {
+        // KIND_DRAW / KIND_ISLAND / KIND_CUSTOM placeholder background (populated in Cycles 9 & 11)
+        val bg = nodeBgColors[idx]
+        if (bg != Color.TRANSPARENT && (n.hasBg || n.bgColorField >= 0)) {
+          fillPaint.color = bg
+          drawShapeFill(canvas, n, l, t, r, b, fillPaint)
+        }
+        drawBoxBorders(canvas, n, l, t, r, b)
+      }
+    }
+
+    if (alphaSave >= 0) {
+      canvas.restoreToCount(alphaSave)
     }
   }
 

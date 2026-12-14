@@ -3,77 +3,154 @@ import {Image, type ImageSourcePropType} from 'react-native';
 import {NitroModules} from './nitroModules';
 
 export type NativeTemplateAlign = 'flex-start' | 'center' | 'flex-end' | 'stretch';
+export type NativeTemplateJustify =
+  | 'flex-start'
+  | 'center'
+  | 'flex-end'
+  | 'space-between'
+  | 'space-around'
+  | 'space-evenly';
 export type NativeTemplateFontWeight = 'normal' | '500' | '600' | '700' | 'bold';
 export type NativeTemplateResizeMode = 'cover' | 'contain' | 'stretch';
 export type NativeTemplateIosTextRenderer = 'label' | 'core-text';
+export type NativeTemplateTextAlign = 'left' | 'center' | 'right';
+export type NativeTemplateTextDecoration =
+  | 'none'
+  | 'underline'
+  | 'line-through'
+  | 'underline line-through';
+export type NativeTemplateIslandHydrate = 'immediate' | 'onSettle' | 'onPress';
+export type NativeTemplateDragAxes = 'none' | 'horizontal' | 'vertical' | 'both';
 
-export interface NativeTemplateBoxNode {
-  type: 'column' | 'row' | 'box';
+export interface NativeTemplateBaseNode {
   id?: string;
-  backgroundColor?: string;
-  backgroundColorField?: string;
-  borderRadius?: number;
-  borderWidth?: number;
-  borderColor?: string;
-  borderBottomWidth?: number;
-  borderBottomColor?: string;
-  padding?: number;
-  paddingHorizontal?: number;
-  paddingVertical?: number;
   marginTop?: number;
   marginBottom?: number;
-  gap?: number;
+  marginLeft?: number;
+  marginRight?: number;
   width?: number;
   height?: number;
+  minWidth?: number;
+  maxWidth?: number;
+  minHeight?: number;
+  maxHeight?: number;
   maxWidthPercent?: number;
   flex?: number;
   flexShrink?: number;
-  alignItems?: NativeTemplateAlign;
   alignSelf?: NativeTemplateAlign;
   alignSelfField?: string;
+  position?: 'relative' | 'absolute';
+  top?: number;
+  right?: number;
+  bottom?: number;
+  left?: number;
+  zIndex?: number;
+  opacity?: number;
+  opacityField?: string;
   visibleField?: string;
   pressAction?: string;
+  longPressAction?: string;
+  pressOpacity?: number;
+  pressScale?: number;
+  androidRippleColor?: string;
+}
+
+export interface NativeTemplateBoxNode extends NativeTemplateBaseNode {
+  type: 'column' | 'row' | 'box';
+  backgroundColor?: string;
+  backgroundColorField?: string;
+  borderRadius?: number;
+  borderTopLeftRadius?: number;
+  borderTopRightRadius?: number;
+  borderBottomRightRadius?: number;
+  borderBottomLeftRadius?: number;
+  borderCurve?: 'circular' | 'continuous';
+  borderWidth?: number;
+  borderColor?: string;
+  borderTopWidth?: number;
+  borderTopColor?: string;
+  borderRightWidth?: number;
+  borderRightColor?: string;
+  borderBottomWidth?: number;
+  borderBottomColor?: string;
+  borderLeftWidth?: number;
+  borderLeftColor?: string;
+  shadowColor?: string;
+  shadowOpacity?: number;
+  shadowRadius?: number;
+  shadowOffsetX?: number;
+  shadowOffsetY?: number;
+  elevation?: number;
+  overflow?: 'visible' | 'hidden';
+  padding?: number;
+  paddingHorizontal?: number;
+  paddingVertical?: number;
+  paddingTop?: number;
+  paddingRight?: number;
+  paddingBottom?: number;
+  paddingLeft?: number;
+  gap?: number;
+  aspectRatio?: number;
+  aspectRatioField?: string;
+  alignItems?: NativeTemplateAlign;
+  justifyContent?: NativeTemplateJustify;
   children?: NativeTemplateNode[];
 }
 
-export interface NativeTemplateTextNode {
-  type: 'text';
-  id?: string;
+export interface NativeTemplateTextSpan {
   text?: string;
   textField?: string;
+  color?: string;
+  colorField?: string;
+  backgroundColor?: string;
   fontSize?: number;
   fontWeight?: NativeTemplateFontWeight;
+  fontStyle?: 'normal' | 'italic';
+  textDecorationLine?: NativeTemplateTextDecoration;
+}
+
+export interface NativeTemplateTextNode extends NativeTemplateBaseNode {
+  type: 'text';
+  text?: string;
+  textField?: string;
+  spans?: NativeTemplateTextSpan[];
+  fontSize?: number;
+  fontWeight?: NativeTemplateFontWeight;
+  fontFamily?: string;
+  fontStyle?: 'normal' | 'italic';
   lineHeight?: number;
+  letterSpacing?: number;
+  textAlign?: NativeTemplateTextAlign;
+  textDecorationLine?: NativeTemplateTextDecoration;
   color?: string;
   colorField?: string;
   maxLines?: number;
+  numericRoll?: boolean;
   /**
    * iOS-only single-line text renderer. When set to `'core-text'` alongside `maxLines: 1`,
    * shapes and draws the line via CoreText (`CTLine`) in a lightweight `CALayer`, bypassing
    * `UILabel`/TextKit overhead. Ignored on Android and when `maxLines !== 1`.
    */
   iosRenderer?: NativeTemplateIosTextRenderer;
-  flex?: number;
-  flexShrink?: number;
-  marginTop?: number;
-  marginBottom?: number;
-  visibleField?: string;
-  pressAction?: string;
 }
 
-export interface NativeTemplateImageNode {
+export interface NativeTemplateImageNode extends NativeTemplateBaseNode {
   type: 'image';
-  id?: string;
   uri?: string;
   uriField?: string;
-  width?: number;
-  height?: number;
   aspectRatio?: number;
   aspectRatioField?: string;
   borderRadius?: number;
+  borderTopLeftRadius?: number;
+  borderTopRightRadius?: number;
+  borderBottomRightRadius?: number;
+  borderBottomLeftRadius?: number;
+  borderCurve?: 'circular' | 'continuous';
   borderWidth?: number;
   borderColor?: string;
   backgroundColor?: string;
+  tintColor?: string;
+  tintColorField?: string;
   resizeMode?: NativeTemplateResizeMode;
   /**
    * Android-only opt-in (API 29+, images >= 128px): copies decoded Fresco bitmaps into
@@ -81,18 +158,71 @@ export interface NativeTemplateImageNode {
    * Ignored on iOS and below Android 10.
    */
   androidHardwareBitmap?: boolean;
-  flex?: number;
-  flexShrink?: number;
-  marginTop?: number;
-  marginBottom?: number;
-  visibleField?: string;
-  pressAction?: string;
+}
+
+export interface NativeTemplateGradientNode extends Omit<NativeTemplateBoxNode, 'type'> {
+  type: 'gradient';
+  colors: string[];
+  colorsField?: string;
+  locations?: number[];
+  startX?: number;
+  startY?: number;
+  endX?: number;
+  endY?: number;
+}
+
+export interface NativeTemplatePathNode extends NativeTemplateBaseNode {
+  type: 'path';
+  d?: string;
+  dField?: string;
+  viewBoxWidth?: number;
+  viewBoxHeight?: number;
+  fill?: string;
+  fillField?: string;
+  stroke?: string;
+  strokeField?: string;
+  strokeWidth?: number;
+  fillRule?: 'nonzero' | 'evenodd';
+  aspectRatio?: number;
+  aspectRatioField?: string;
+}
+
+export interface NativeTemplateDrawNode extends NativeTemplateBaseNode {
+  type: 'draw';
+  drawField: string;
+  aspectRatio?: number;
+  aspectRatioField?: string;
+  cullOffscreen?: boolean;
+}
+
+export interface NativeTemplateIslandNode extends NativeTemplateBaseNode {
+  type: 'island';
+  islandId: string;
+  hydrate?: NativeTemplateIslandHydrate;
+  dragAxes?: NativeTemplateDragAxes;
+  aspectRatio?: number;
+  aspectRatioField?: string;
+  fallback?: NativeTemplateNode;
+}
+
+export interface NativeTemplateCustomNode extends NativeTemplateBaseNode {
+  type: 'custom';
+  customType: string;
+  propsField?: string;
+  staticProps?: Record<string, string | number | boolean>;
+  aspectRatio?: number;
+  aspectRatioField?: string;
 }
 
 export type NativeTemplateNode =
   | NativeTemplateBoxNode
   | NativeTemplateTextNode
-  | NativeTemplateImageNode;
+  | NativeTemplateImageNode
+  | NativeTemplateGradientNode
+  | NativeTemplatePathNode
+  | NativeTemplateDrawNode
+  | NativeTemplateIslandNode
+  | NativeTemplateCustomNode;
 
 export type NativeTemplateFieldValue = string | number | boolean | null | undefined;
 
@@ -117,6 +247,12 @@ export interface NativeTemplateConfig<T> {
   getTestId?: (item: T, index: number) => string | undefined;
   /** Optional press callback for template nodes that specify `pressAction`. */
   onPress?: (index: number, action: string) => void;
+  /** Optional long-press callback for template nodes that specify `longPressAction`. */
+  onLongPress?: (index: number, action: string) => void;
+  /** Optional press-in callback for template nodes that specify `pressAction`. */
+  onPressIn?: (index: number, action: string) => void;
+  /** Optional press-out callback for template nodes that specify `pressAction`. */
+  onPressOut?: (index: number, action: string) => void;
 }
 
 export interface CompiledNativeTemplate {
@@ -129,47 +265,130 @@ export interface CompiledNativeTemplate {
   testIdFieldIdx: number;
 }
 
+interface WireSpan {
+  txt?: string;
+  txtF?: number;
+  col?: string;
+  colF?: number;
+  bg?: string;
+  fs?: number;
+  fw?: number;
+  it?: number;
+  td?: number;
+}
+
 interface WireNode {
-  t: 'column' | 'row' | 'box' | 'text' | 'image';
+  t: 'column' | 'row' | 'box' | 'text' | 'image' | 'gradient' | 'path' | 'draw' | 'island' | 'custom';
   bg?: string;
   bgF?: number;
   br?: number;
+  brTL?: number;
+  brTR?: number;
+  brBR?: number;
+  brBL?: number;
+  bcCurve?: number;
   bw?: number;
   bc?: string;
+  btw?: number;
+  btc?: string;
+  brw?: number;
+  brc?: string;
   bbw?: number;
   bbc?: string;
+  blw?: number;
+  blc?: string;
+  shC?: string;
+  shO?: number;
+  shR?: number;
+  shX?: number;
+  shY?: number;
+  ovf?: number;
   pl?: number;
   pt?: number;
   pr?: number;
   pb?: number;
+  mL?: number;
   mt?: number;
+  mR?: number;
   mb?: number;
   gap?: number;
   w?: number;
   h?: number;
+  minW?: number;
+  maxW?: number;
+  minH?: number;
+  maxH?: number;
   mwp?: number;
   fx?: number;
   fsr?: number;
   ai?: number;
+  jc?: number;
   as?: number;
   asF?: number;
+  abs?: number;
+  pL?: number;
+  pT?: number;
+  pR?: number;
+  pB?: number;
+  zi?: number;
+  op?: number;
+  opF?: number;
   visF?: number;
   act?: string;
+  lAct?: string;
+  pOp?: number;
+  pSc?: number;
+  rip?: string;
   txt?: string;
   txtF?: number;
+  sp?: WireSpan[];
   fs?: number;
   fw?: number;
+  ff?: string;
+  it?: number;
   lh?: number;
+  ls?: number;
+  ta?: number;
+  td?: number;
   col?: string;
   colF?: number;
   ml?: number;
+  nRoll?: number;
   ir?: number;
   uri?: string;
   uriF?: number;
+  tint?: string;
+  tintF?: number;
   ar?: number;
   arF?: number;
   rm?: number;
   ahb?: number;
+  gCols?: string[];
+  gColsF?: number;
+  gLocs?: number[];
+  gSX?: number;
+  gSY?: number;
+  gEX?: number;
+  gEY?: number;
+  d?: string;
+  dF?: number;
+  vbW?: number;
+  vbH?: number;
+  fill?: string;
+  fillF?: number;
+  stk?: string;
+  stkF?: number;
+  stkW?: number;
+  fRule?: number;
+  drawF?: number;
+  cull?: number;
+  islId?: string;
+  hyd?: number;
+  dAxes?: number;
+  fb?: WireNode;
+  cType?: string;
+  cPF?: number;
+  cSP?: Record<string, string | number | boolean>;
   ch?: WireNode[];
 }
 
@@ -199,6 +418,77 @@ function encodeFontWeight(value: NativeTemplateFontWeight | undefined): number |
     case '700':
     case 'bold':
       return 700;
+    default:
+      return undefined;
+  }
+}
+
+function encodeJustify(value: NativeTemplateJustify | undefined): number | undefined {
+  switch (value) {
+    case 'flex-start':
+      return 0;
+    case 'center':
+      return 1;
+    case 'flex-end':
+      return 2;
+    case 'space-between':
+      return 3;
+    case 'space-around':
+      return 4;
+    case 'space-evenly':
+      return 5;
+    default:
+      return undefined;
+  }
+}
+
+function encodeTextAlign(value: NativeTemplateTextAlign | undefined): number | undefined {
+  switch (value) {
+    case 'left':
+      return 0;
+    case 'center':
+      return 1;
+    case 'right':
+      return 2;
+    default:
+      return undefined;
+  }
+}
+
+function encodeTextDecoration(value: NativeTemplateTextDecoration | undefined): number | undefined {
+  switch (value) {
+    case 'underline':
+      return 1;
+    case 'line-through':
+      return 2;
+    case 'underline line-through':
+      return 3;
+    default:
+      return undefined;
+  }
+}
+
+function encodeHydrate(value: NativeTemplateIslandHydrate | undefined): number | undefined {
+  switch (value) {
+    case 'immediate':
+      return 0;
+    case 'onSettle':
+      return 1;
+    case 'onPress':
+      return 2;
+    default:
+      return undefined;
+  }
+}
+
+function encodeDragAxes(value: NativeTemplateDragAxes | undefined): number | undefined {
+  switch (value) {
+    case 'horizontal':
+      return 1;
+    case 'vertical':
+      return 2;
+    case 'both':
+      return 3;
     default:
       return undefined;
   }
@@ -270,50 +560,134 @@ export function compileNativeTemplate<T>(config: NativeTemplateConfig<T>): Compi
     const out: WireNode = {t: node.type};
     if (node.marginTop != null) out.mt = node.marginTop;
     if (node.marginBottom != null) out.mb = node.marginBottom;
+    if (node.marginLeft != null) out.mL = node.marginLeft;
+    if (node.marginRight != null) out.mR = node.marginRight;
+    if (node.width != null) out.w = node.width;
+    if (node.height != null) out.h = node.height;
+    if (node.minWidth != null) out.minW = node.minWidth;
+    if (node.maxWidth != null) out.maxW = node.maxWidth;
+    if (node.minHeight != null) out.minH = node.minHeight;
+    if (node.maxHeight != null) out.maxH = node.maxHeight;
+    if (node.maxWidthPercent != null) out.mwp = node.maxWidthPercent;
     if (node.flex != null && node.flex > 0) out.fx = node.flex;
     if (node.flexShrink != null && node.flexShrink > 0) out.fsr = node.flexShrink;
+    const asVal = encodeAlign(node.alignSelf);
+    if (asVal !== undefined) out.as = asVal;
+    if (node.alignSelfField != null) out.asF = strIdx(node.alignSelfField);
+    if (node.position === 'absolute') out.abs = 1;
+    if (node.left != null) out.pL = node.left;
+    if (node.top != null) out.pT = node.top;
+    if (node.right != null) out.pR = node.right;
+    if (node.bottom != null) out.pB = node.bottom;
+    if (node.zIndex != null && node.zIndex !== 0) out.zi = node.zIndex;
+    if (node.opacity != null && node.opacity !== 1) out.op = node.opacity;
+    if (node.opacityField != null) out.opF = numIdx(node.opacityField);
     if (node.visibleField != null) out.visF = numIdx(node.visibleField);
     if (node.pressAction != null) out.act = node.pressAction;
+    if (node.longPressAction != null) out.lAct = node.longPressAction;
+    if (node.pressOpacity != null) out.pOp = node.pressOpacity;
+    if (node.pressScale != null) out.pSc = node.pressScale;
+    if (node.androidRippleColor != null) out.rip = node.androidRippleColor;
 
-    if (node.type === 'column' || node.type === 'row' || node.type === 'box') {
+    if (
+      node.type === 'column' ||
+      node.type === 'row' ||
+      node.type === 'box' ||
+      node.type === 'gradient'
+    ) {
       if (node.backgroundColor != null) out.bg = node.backgroundColor;
       if (node.backgroundColorField != null) out.bgF = strIdx(node.backgroundColorField);
       if (node.borderRadius != null) out.br = node.borderRadius;
+      if (node.borderTopLeftRadius != null) out.brTL = node.borderTopLeftRadius;
+      if (node.borderTopRightRadius != null) out.brTR = node.borderTopRightRadius;
+      if (node.borderBottomRightRadius != null) out.brBR = node.borderBottomRightRadius;
+      if (node.borderBottomLeftRadius != null) out.brBL = node.borderBottomLeftRadius;
+      if (node.borderCurve === 'continuous') out.bcCurve = 1;
       if (node.borderWidth != null && node.borderWidth > 0) out.bw = node.borderWidth;
       if (node.borderColor != null) out.bc = node.borderColor;
+      if (node.borderTopWidth != null) out.btw = node.borderTopWidth;
+      if (node.borderTopColor != null) out.btc = node.borderTopColor;
+      if (node.borderRightWidth != null) out.brw = node.borderRightWidth;
+      if (node.borderRightColor != null) out.brc = node.borderRightColor;
       if (node.borderBottomWidth != null) out.bbw = node.borderBottomWidth;
       if (node.borderBottomColor != null) out.bbc = node.borderBottomColor;
+      if (node.borderLeftWidth != null) out.blw = node.borderLeftWidth;
+      if (node.borderLeftColor != null) out.blc = node.borderLeftColor;
+      if (node.shadowColor != null) out.shC = node.shadowColor;
+      if (node.shadowOpacity != null) out.shO = node.shadowOpacity;
+      if (node.shadowRadius != null) out.shR = node.shadowRadius;
+      else if (node.elevation != null && node.elevation > 0) {
+        out.shR = node.elevation * 1.5;
+        if (out.shO == null) out.shO = 0.22;
+        if (out.shC == null) out.shC = '#000000';
+        if (out.shY == null) out.shY = node.elevation * 0.5;
+      }
+      if (node.shadowOffsetX != null) out.shX = node.shadowOffsetX;
+      if (node.shadowOffsetY != null) out.shY = node.shadowOffsetY;
+      if (node.overflow === 'hidden') out.ovf = 1;
       const p = node.padding ?? 0;
-      const pl = node.paddingHorizontal ?? p;
-      const pr = node.paddingHorizontal ?? p;
-      const pt = node.paddingVertical ?? p;
-      const pb = node.paddingVertical ?? p;
+      const pl = node.paddingLeft ?? node.paddingHorizontal ?? p;
+      const pr = node.paddingRight ?? node.paddingHorizontal ?? p;
+      const pt = node.paddingTop ?? node.paddingVertical ?? p;
+      const pb = node.paddingBottom ?? node.paddingVertical ?? p;
       if (pl > 0) out.pl = pl;
       if (pt > 0) out.pt = pt;
       if (pr > 0) out.pr = pr;
       if (pb > 0) out.pb = pb;
       if (node.gap != null) out.gap = node.gap;
-      if (node.width != null) out.w = node.width;
-      if (node.height != null) out.h = node.height;
-      if (node.maxWidthPercent != null) out.mwp = node.maxWidthPercent;
+      if (node.aspectRatio != null) out.ar = node.aspectRatio;
+      if (node.aspectRatioField != null) out.arF = numIdx(node.aspectRatioField);
       const ai = encodeAlign(node.alignItems);
       if (ai !== undefined) out.ai = ai;
-      const asVal = encodeAlign(node.alignSelf);
-      if (asVal !== undefined) out.as = asVal;
-      if (node.alignSelfField != null) out.asF = strIdx(node.alignSelfField);
+      const jc = encodeJustify(node.justifyContent);
+      if (jc !== undefined) out.jc = jc;
+      if (node.type === 'gradient') {
+        out.gCols = node.colors;
+        if (node.colorsField != null) out.gColsF = strIdx(node.colorsField);
+        if (node.locations != null) out.gLocs = node.locations;
+        if (node.startX != null) out.gSX = node.startX;
+        if (node.startY != null) out.gSY = node.startY;
+        if (node.endX != null) out.gEX = node.endX;
+        if (node.endY != null) out.gEY = node.endY;
+      }
       if (node.children != null && node.children.length > 0) {
         out.ch = node.children.map(compileNode);
       }
     } else if (node.type === 'text') {
       if (node.text != null) out.txt = node.text;
       if (node.textField != null) out.txtF = strIdx(node.textField);
+      if (node.spans != null && node.spans.length > 0) {
+        out.sp = node.spans.map((s) => {
+          const ws: WireSpan = {};
+          if (s.text != null) ws.txt = s.text;
+          if (s.textField != null) ws.txtF = strIdx(s.textField);
+          if (s.color != null) ws.col = s.color;
+          if (s.colorField != null) ws.colF = strIdx(s.colorField);
+          if (s.backgroundColor != null) ws.bg = s.backgroundColor;
+          if (s.fontSize != null) ws.fs = s.fontSize;
+          const sfw = encodeFontWeight(s.fontWeight);
+          if (sfw !== undefined) ws.fw = sfw;
+          if (s.fontStyle === 'italic') ws.it = 1;
+          const std = encodeTextDecoration(s.textDecorationLine);
+          if (std !== undefined) ws.td = std;
+          return ws;
+        });
+      }
       if (node.fontSize != null) out.fs = node.fontSize;
       const fw = encodeFontWeight(node.fontWeight);
       if (fw !== undefined) out.fw = fw;
+      if (node.fontFamily != null) out.ff = node.fontFamily;
+      if (node.fontStyle === 'italic') out.it = 1;
       if (node.lineHeight != null) out.lh = node.lineHeight;
+      if (node.letterSpacing != null) out.ls = node.letterSpacing;
+      const ta = encodeTextAlign(node.textAlign);
+      if (ta !== undefined) out.ta = ta;
+      const td = encodeTextDecoration(node.textDecorationLine);
+      if (td !== undefined) out.td = td;
       if (node.color != null) out.col = node.color;
       if (node.colorField != null) out.colF = strIdx(node.colorField);
       if (node.maxLines != null) out.ml = node.maxLines;
+      if (node.numericRoll === true) out.nRoll = 1;
       if (node.iosRenderer === 'core-text' && node.maxLines === 1) out.ir = 1;
     } else if (node.type === 'image') {
       if (node.uri != null) out.uri = node.uri;
@@ -325,17 +699,55 @@ export function compileNativeTemplate<T>(config: NativeTemplateConfig<T>): Compi
           hwImageFieldSet.add(idx);
         }
       }
-      if (node.width != null) out.w = node.width;
-      if (node.height != null) out.h = node.height;
       if (node.aspectRatio != null) out.ar = node.aspectRatio;
       if (node.aspectRatioField != null) out.arF = numIdx(node.aspectRatioField);
       if (node.borderRadius != null) out.br = node.borderRadius;
+      if (node.borderTopLeftRadius != null) out.brTL = node.borderTopLeftRadius;
+      if (node.borderTopRightRadius != null) out.brTR = node.borderTopRightRadius;
+      if (node.borderBottomRightRadius != null) out.brBR = node.borderBottomRightRadius;
+      if (node.borderBottomLeftRadius != null) out.brBL = node.borderBottomLeftRadius;
+      if (node.borderCurve === 'continuous') out.bcCurve = 1;
       if (node.borderWidth != null && node.borderWidth > 0) out.bw = node.borderWidth;
       if (node.borderColor != null) out.bc = node.borderColor;
       if (node.backgroundColor != null) out.bg = node.backgroundColor;
+      if (node.tintColor != null) out.tint = node.tintColor;
+      if (node.tintColorField != null) out.tintF = strIdx(node.tintColorField);
       const rm = encodeResizeMode(node.resizeMode);
       if (rm !== undefined) out.rm = rm;
       if (node.androidHardwareBitmap === true) out.ahb = 1;
+    } else if (node.type === 'path') {
+      if (node.d != null) out.d = node.d;
+      if (node.dField != null) out.dF = strIdx(node.dField);
+      if (node.viewBoxWidth != null) out.vbW = node.viewBoxWidth;
+      if (node.viewBoxHeight != null) out.vbH = node.viewBoxHeight;
+      if (node.fill != null) out.fill = node.fill;
+      if (node.fillField != null) out.fillF = strIdx(node.fillField);
+      if (node.stroke != null) out.stk = node.stroke;
+      if (node.strokeField != null) out.stkF = strIdx(node.strokeField);
+      if (node.strokeWidth != null) out.stkW = node.strokeWidth;
+      if (node.fillRule === 'evenodd') out.fRule = 1;
+      if (node.aspectRatio != null) out.ar = node.aspectRatio;
+      if (node.aspectRatioField != null) out.arF = numIdx(node.aspectRatioField);
+    } else if (node.type === 'draw') {
+      out.drawF = strIdx(node.drawField);
+      if (node.aspectRatio != null) out.ar = node.aspectRatio;
+      if (node.aspectRatioField != null) out.arF = numIdx(node.aspectRatioField);
+      if (node.cullOffscreen === false) out.cull = 0;
+    } else if (node.type === 'island') {
+      out.islId = node.islandId;
+      const hyd = encodeHydrate(node.hydrate);
+      if (hyd !== undefined) out.hyd = hyd;
+      const dAxes = encodeDragAxes(node.dragAxes);
+      if (dAxes !== undefined) out.dAxes = dAxes;
+      if (node.aspectRatio != null) out.ar = node.aspectRatio;
+      if (node.aspectRatioField != null) out.arF = numIdx(node.aspectRatioField);
+      if (node.fallback != null) out.fb = compileNode(node.fallback);
+    } else if (node.type === 'custom') {
+      out.cType = node.customType;
+      if (node.propsField != null) out.cPF = strIdx(node.propsField);
+      if (node.staticProps != null) out.cSP = node.staticProps;
+      if (node.aspectRatio != null) out.ar = node.aspectRatio;
+      if (node.aspectRatioField != null) out.arF = numIdx(node.aspectRatioField);
     }
     return out;
   };
