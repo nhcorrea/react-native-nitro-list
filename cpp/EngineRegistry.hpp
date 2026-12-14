@@ -34,6 +34,7 @@ struct NativeSizeResult {
   int32_t layoutVersion = 0;
   int32_t stickyIndex = -1;
   double stickyTranslateYDp = 0.0;
+  bool needsIdleRefill = false;
 };
 
 struct StickyState {
@@ -54,6 +55,7 @@ struct EngineCoreState {
   double viewportWidth = 0.0;
   double viewportHeight = 0.0;
   double drawDistance = 0.0;
+  double lastScrollVelocityDpS = 0.0;
   bool horizontal = false;
   double mainAxisGap = 0.0;
   double paddingStart = 0.0;
@@ -172,6 +174,9 @@ struct EngineCoreState {
     }
     const double vp = mainViewportLocked();
     if (vp <= 0.0) return res;
+    if (std::isfinite(velocityDpS)) {
+      lastScrollVelocityDpS = velocityDpS;
+    }
     const double total = core.getTotalSize();
 
     // Hysteresis window ("lazy refill"): skip slotPool.reconcile & Fabric commits while
@@ -189,6 +194,8 @@ struct EngineCoreState {
     const double slowRefillScale = jsLatencyMs > 40.0 ? 1.85 : 1.55;
 
     const bool allowHysteresis = !nativeSync || numColumns <= 1;
+    const bool directionalJsx = !nativeSync && (jsSlow || std::abs(velocityDpS) > 200.0);
+    const int32_t scrollDir = velocityDpS > 200.0 ? 1 : (velocityDpS < -200.0 ? -1 : 0);
     if (itemCount > 0 && vp > 0.0 && drawDistance > 0.0 && allowHysteresis &&
         committedEnd >= committedStart && committedStart >= 0 && committedEnd < itemCount &&
         !slotPool.hasMorePending() && budgetSlots == 0) {
@@ -205,11 +212,17 @@ struct EngineCoreState {
         const double frameStep = std::min(drawDistance * 0.90, std::abs(velocityDpS) * 0.028);
         triggerMargin = std::min(drawDistance * 0.92, std::max(drawDistance * 0.40, frameStep));
       }
+      // During directional scrolling, require full lead runway on the leading edge while only
+      // requiring the trailing edge to cover the visible viewport (+ small reversal guard) so
+      // directional refills never immediately invalidate hysteresis on the next frame!
+      const double trailingMargin = drawDistance * 0.10;
+      const double topMargin = scrollDir > 0 ? trailingMargin : triggerMargin;
+      const double botMargin = scrollDir < 0 ? trailingMargin : triggerMargin;
       const double covTop = core.getOffset(committedStart);
       const double covBottom =
           (committedEnd + 1 < itemCount) ? core.getOffset(committedEnd + 1) : total;
-      const bool topCovered = committedStart == 0 || covTop <= visTop - triggerMargin;
-      const bool botCovered = committedEnd == itemCount - 1 || covBottom >= visBottom + triggerMargin;
+      const bool topCovered = committedStart == 0 || covTop <= visTop - topMargin;
+      const bool botCovered = committedEnd == itemCount - 1 || covBottom >= visBottom + botMargin;
       if (topCovered && botCovered) {
         reusedCommitted = true;
         rangeStart = committedStart;
@@ -218,12 +231,20 @@ struct EngineCoreState {
     }
 
     if (!reusedCommitted) {
-      const double refillScale = jsSlow ? slowRefillScale : 1.40;
-      const double refillDraw =
-          (!nativeSync && (jsSlow || std::abs(velocityDpS) > 200.0))
-              ? drawDistance * refillScale
-              : drawDistance;
-      const auto range = core.getEngagedRange(scrollOffset, vp, refillDraw);
+      LayoutCore::EngagedRange range;
+      if (directionalJsx && drawDistance > 0.0) {
+        // Shift the 2*drawDistance overscan window in the scroll direction so passed trailing
+        // rows are recycled into incoming leading rows WITHOUT inflating the slot pool (eliminates
+        // mid-fling Fabric CREATE storms that trigger SurfaceFlinger 2-buffer stuffing!).
+        const double behindBuf = jsSlow ? drawDistance * 0.25 : drawDistance * 0.35;
+        const double aheadBuf =
+            jsSlow ? drawDistance * (slowRefillScale * 1.25) : drawDistance * 1.65;
+        const double topBuf = scrollDir >= 0 ? behindBuf : aheadBuf;
+        const double botBuf = scrollDir >= 0 ? aheadBuf : behindBuf;
+        range = core.getEngagedRangeDirectional(scrollOffset, vp, topBuf, botBuf);
+      } else {
+        range = core.getEngagedRange(scrollOffset, vp, drawDistance);
+      }
       rangeStart = range.start;
       rangeEnd = range.end;
       layoutVersion = range.version;
@@ -336,6 +357,26 @@ struct EngineCoreState {
 
     res.totalSizeDp = core.getTotalSize();
     res.layoutVersion = core.getLayoutVersion();
+    const double vp = mainViewportLocked();
+    const bool idle = std::abs(lastScrollVelocityDpS) < 30.0;
+    if (idle && res.changed && itemCount > 0 && vp > 0.0 &&
+        committedEnd >= committedStart && committedStart >= 0 && committedEnd < itemCount) {
+      const double visTop = std::max(0.0, scrollOffset);
+      const double visBottom = scrollOffset + vp;
+      const double unusedTop = std::max(0.0, drawDistance - visTop);
+      const double unusedBot = std::max(0.0, visBottom + drawDistance - res.totalSizeDp);
+      const double desiredTop = std::max(0.0, visTop - (drawDistance + unusedBot));
+      const double desiredBot = std::min(res.totalSizeDp, visBottom + drawDistance + unusedTop);
+      const double covTop = core.getOffset(committedStart);
+      const double covBottom =
+          (committedEnd + 1 < itemCount) ? core.getOffset(committedEnd + 1) : res.totalSizeDp;
+      if ((committedStart > 0 && covTop > desiredTop + 1.0) ||
+          (committedEnd < itemCount - 1 && covBottom < desiredBot - 1.0)) {
+        committedStart = -1;
+        committedEnd = -2;
+        res.needsIdleRefill = true;
+      }
+    }
     const StickyState sticky = computeStickyLocked(scrollOffset);
     res.stickyIndex = sticky.index;
     res.stickyTranslateYDp = sticky.translateDp;
@@ -521,6 +562,7 @@ struct EngineCoreState {
     const double engineOffset = absoluteOffsetDp + pendingExternalMvcpShiftDp - paddingStart;
     if (std::isfinite(engineOffset)) {
       scrollOffset = engineOffset;
+      lastScrollVelocityDpS = 0.0;
       core.resetScrollVelocity();
       if (mvcpEnabled) {
         captureMvcpAnchorLocked(scrollOffset);

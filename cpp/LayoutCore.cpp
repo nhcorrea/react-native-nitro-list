@@ -1144,8 +1144,8 @@ void LayoutCore::resetAll() {
   rangeWindowMin_ = 0.0;
   rangeWindowMax_ = 0.0;
   rangeWindowViewport_ = -1.0;
-  rangeWindowDraw_ = -1.0;
-  rangeWindowAhead_ = -1.0;
+  rangeWindowTopBuf_ = -1.0;
+  rangeWindowBotBuf_ = -1.0;
   stallMs_ = 0.0;
   stallAtMs_ = -1.0;
   cachedStart_ = 0;
@@ -1504,6 +1504,16 @@ LayoutCore::EngagedRange LayoutCore::getEngagedRange(double scrollOffset,
   return computeEngagedRangeLocked(scrollOffset, viewportHeight, drawDistance);
 }
 
+LayoutCore::EngagedRange LayoutCore::getEngagedRangeDirectional(double scrollOffset,
+                                                                double viewportHeight,
+                                                                double topBuffer,
+                                                                double bottomBuffer) {
+  std::lock_guard<std::mutex> guard(mutex_);
+  const double clampedTop = std::isfinite(topBuffer) ? std::max(0.0, topBuffer) : 0.0;
+  const double clampedBot = std::isfinite(bottomBuffer) ? std::max(0.0, bottomBuffer) : 0.0;
+  return computeEngagedRangeWithBuffersLocked(scrollOffset, viewportHeight, clampedTop, clampedBot, 0);
+}
+
 int32_t LayoutCore::fillLayoutSlab(double* out, int32_t capacityDoubles, double scrollOffset,
                                    double viewportHeight, double drawDistance,
                                    double outputScale) {
@@ -1668,7 +1678,18 @@ LayoutCore::EngagedRange LayoutCore::computeEngagedRangeLocked(double scrollOffs
   double bottomBuffer = regime == 0  ? drawDistance
                         : regime > 0 ? ahead
                                      : drawDistance * kBufferBehindRatio;
+  return computeEngagedRangeWithBuffersLocked(scrollOffset, viewportHeight, topBuffer, bottomBuffer,
+                                              regime);
+}
+
+LayoutCore::EngagedRange LayoutCore::computeEngagedRangeWithBuffersLocked(double scrollOffset,
+                                                                          double viewportHeight,
+                                                                          double topBuffer,
+                                                                          double bottomBuffer,
+                                                                          int32_t regime) {
   ensureClean();
+  const double rawTopBuffer = topBuffer;
+  const double rawBottomBuffer = bottomBuffer;
   const bool inside = scrollOffset < totalSize_;
   const double unusedTop = inside ? std::max(0.0, topBuffer - scrollOffset) : 0.0;
   const double unusedBottom =
@@ -1677,9 +1698,9 @@ LayoutCore::EngagedRange LayoutCore::computeEngagedRangeLocked(double scrollOffs
   topBuffer += unusedBottom;
   bottomBuffer += unusedTop;
   if (!atEdge && hasRangeWindow_ && minDirtyIndex_ == INT32_MAX && cachedVersion_ == layoutVersion_ &&
-      viewportHeight == rangeWindowViewport_ && drawDistance == rangeWindowDraw_ &&
-      ahead == rangeWindowAhead_ && regime == cachedRegime_ && scrollOffset > rangeWindowMin_ &&
-      scrollOffset < rangeWindowMax_) {
+      viewportHeight == rangeWindowViewport_ && rawTopBuffer == rangeWindowTopBuf_ &&
+      rawBottomBuffer == rangeWindowBotBuf_ && regime == cachedRegime_ &&
+      scrollOffset > rangeWindowMin_ && scrollOffset < rangeWindowMax_) {
     return EngagedRange{cachedStart_, cachedEnd_, cachedVersion_};
   }
   ensureClean();
@@ -1738,8 +1759,8 @@ LayoutCore::EngagedRange LayoutCore::computeEngagedRangeLocked(double scrollOffs
     rangeWindowMin_ = lower;
     rangeWindowMax_ = upper;
     rangeWindowViewport_ = viewportHeight;
-    rangeWindowDraw_ = drawDistance;
-    rangeWindowAhead_ = ahead;
+    rangeWindowTopBuf_ = rawTopBuffer;
+    rangeWindowBotBuf_ = rawBottomBuffer;
     hasRangeWindow_ = !atEdge && upper > lower;
     return EngagedRange{start, end, layoutVersion_};
   }
@@ -1760,8 +1781,8 @@ LayoutCore::EngagedRange LayoutCore::computeEngagedRangeLocked(double scrollOffs
   rangeWindowMin_ = lower;
   rangeWindowMax_ = upper;
   rangeWindowViewport_ = viewportHeight;
-  rangeWindowDraw_ = drawDistance;
-  rangeWindowAhead_ = ahead;
+  rangeWindowTopBuf_ = rawTopBuffer;
+  rangeWindowBotBuf_ = rawBottomBuffer;
   hasRangeWindow_ = !atEdge && upper > lower;
   return EngagedRange{start, end, layoutVersion_};
 }

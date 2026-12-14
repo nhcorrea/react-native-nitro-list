@@ -820,5 +820,61 @@ int main() {
     gridEngine.dispose();
   }
 
+  // Verify Cycle 3: directional constant-width buffer window keeps slot pool bounded during fling
+  // without mid-fling CREATE bursts, and idle measurement shrink sets needsIdleRefill ONLY when idle.
+  {
+    HybridNitroListEngine dirEngine;
+    const int64_t dirId = static_cast<int64_t>(dirEngine.getEngineId());
+    auto dirState = EngineRegistry::instance().find(dirId);
+    assert(dirState != nullptr);
+
+    dirEngine.updateData(
+        doubles({1, 500, 200, 250, 0, 1, 0, 1, 1, -1, -1, 0, 0, 0, 0, 0, 0}),
+        empty, empty, empty, empty);
+    dirEngine.setViewport(360, 600);
+    dirEngine.configureSlots(12, 0, 0);
+
+    std::vector<SlotDelta> deltas;
+    auto atRest = dirState->onNativeScroll(0.0, 0.0, 0, true, deltas, 8.0);
+    assert(atRest.changed && atRest.slotCount == 6);  // 0..1100dp -> 6 items of 200dp
+
+    // Scroll forward at 6000 dp/s across 3000dp: directional 0.35x behind / 1.65x ahead keeps
+    // total buffer constant (2.0x drawDistance = 500dp) -> slot pool never explodes!
+    for (double y = 50.0; y <= 3000.0; y += 120.0) {
+      auto step = dirState->onNativeScroll(y, 6000.0, 0, true, deltas, 8.0);
+      assert(step.slotCount <= atRest.slotCount + 1);
+    }
+
+    // Active-scroll measurement shrink must NOT trigger needsIdleRefill or break hysteresis
+    int32_t activeSlotId = 0;
+    uint32_t activeGen = dirState->slotPool.slots()[0].generation;
+    double shrunkSize = 100.0;
+    auto activeMeasure = dirState->onNativeSlotSizes(&activeSlotId, &shrunkSize, &activeGen, 1, false);
+    assert(!activeMeasure.needsIdleRefill);
+
+    // Return to idle at top and shrink mounted items -> needsIdleRefill MUST fire so overscan refills
+    dirState->onNativeMomentumEnd(0.0);
+    auto settledTop = dirState->onNativeScroll(0.0, 0.0, 0, true, deltas, 8.0);
+    (void)settledTop;
+    int32_t ids[6];
+    double sizes[6];
+    uint32_t gens[6];
+    int32_t nIds = 0;
+    const auto& slotsRef = dirState->slotPool.slots();
+    for (int32_t s = 0; s < static_cast<int32_t>(slotsRef.size()) && nIds < 6; ++s) {
+      if (slotsRef[s].active) {
+        ids[nIds] = s;
+        sizes[nIds] = 110.0;  // shrink from 200 -> 110dp
+        gens[nIds] = slotsRef[s].generation;
+        nIds++;
+      }
+    }
+    assert(nIds > 0);
+    auto idleMeasure = dirState->onNativeSlotSizes(ids, sizes, gens, nIds, false);
+    assert(idleMeasure.changed);
+    assert(idleMeasure.needsIdleRefill);
+    dirEngine.dispose();
+  }
+
   std::cout << "Hybrid engine tests passed\n";
 }

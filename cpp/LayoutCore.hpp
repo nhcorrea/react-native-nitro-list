@@ -105,6 +105,8 @@ public:
   void setClockForTesting(ClockFn clock);
 
   EngagedRange getEngagedRange(double scrollOffset, double viewportHeight, double drawDistance);
+  EngagedRange getEngagedRangeDirectional(double scrollOffset, double viewportHeight,
+                                          double topBuffer, double bottomBuffer);
 
 private:
   friend struct LayoutCoreTestAccess;
@@ -131,6 +133,9 @@ private:
 
   EngagedRange computeEngagedRangeLocked(double scrollOffset, double viewportHeight,
                                          double drawDistance);
+  EngagedRange computeEngagedRangeWithBuffersLocked(double scrollOffset, double viewportHeight,
+                                                    double topBuffer, double bottomBuffer,
+                                                    int32_t regime);
 
   bool applyItemSizesLocked(const double* pairs, int32_t pairCount, double scale);
 
@@ -224,8 +229,8 @@ private:
   double rangeWindowMin_ = 0.0;
   double rangeWindowMax_ = 0.0;
   double rangeWindowViewport_ = -1.0;
-  double rangeWindowDraw_ = -1.0;
-  double rangeWindowAhead_ = -1.0;
+  double rangeWindowTopBuf_ = -1.0;
+  double rangeWindowBotBuf_ = -1.0;
   int32_t cachedStart_ = 0;
   int32_t cachedEnd_ = -1;
   int32_t cachedVersion_ = -1;
