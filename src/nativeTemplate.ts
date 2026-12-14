@@ -1,3 +1,4 @@
+import type React from 'react';
 import {Image, type ImageSourcePropType} from 'react-native';
 
 import {NitroModules} from './nitroModules';
@@ -253,6 +254,44 @@ export interface NativeTemplateConfig<T> {
   onPressIn?: (index: number, action: string) => void;
   /** Optional press-out callback for template nodes that specify `pressAction`. */
   onPressOut?: (index: number, action: string) => void;
+  /**
+   * Level 3 Hybrid Islands: renders live React subtrees inside `type: 'island'` cutouts embedded
+   * within a native canvas cell. Only called for hydrated islands (`immediate`, `onSettle`, or `onPress`).
+   */
+  renderIsland?: (info: NativeTemplateIslandRenderInfo<T>) => React.ReactElement | null;
+}
+
+export interface NativeTemplateIslandRenderInfo<T> {
+  islandId: string;
+  item: T;
+  index: number;
+  width: number;
+  height: number;
+  /** Monotonically incremented whenever a recycled island slot binds to a different row/island. */
+  generation: number;
+}
+
+export interface NativeTemplateIslandSpec {
+  templateKey: string;
+  islandId: string;
+  hydrate: NativeTemplateIslandHydrate;
+  dragAxes: NativeTemplateDragAxes;
+  width?: number;
+  height?: number;
+  left?: number;
+  top?: number;
+  aspectRatio?: number;
+}
+
+export interface NativeTemplateIslandPlacement {
+  itemIndex: number;
+  islandId: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  hydrate: NativeTemplateIslandHydrate;
+  dragAxes: NativeTemplateDragAxes;
 }
 
 export interface NativeTemplateFieldPatch {
@@ -277,6 +316,8 @@ export interface CompiledNativeTemplate {
   numberFieldMap: Map<string, number>;
   nativeIdFieldIdx: number;
   testIdFieldIdx: number;
+  hasIslands: boolean;
+  islandsByTemplate: Map<string, NativeTemplateIslandSpec[]>;
 }
 
 interface WireSpan {
@@ -768,9 +809,43 @@ export function compileNativeTemplate<T>(config: NativeTemplateConfig<T>): Compi
 
   const templateIndexByKey = new Map<string, number>();
   const wireTemplates: Array<{key: string; root: WireNode}> = [];
+  const islandsByTemplate = new Map<string, NativeTemplateIslandSpec[]>();
+  let hasIslands = false;
+
+  const collectIslands = (templateKey: string, node: NativeTemplateNode, acc: NativeTemplateIslandSpec[]): void => {
+    if (node.type === 'island') {
+      hasIslands = true;
+      acc.push({
+        templateKey,
+        islandId: node.islandId,
+        hydrate: node.hydrate ?? 'immediate',
+        dragAxes: node.dragAxes ?? 'none',
+        width: node.width,
+        height: node.height,
+        left: node.left,
+        top: node.top,
+        aspectRatio: node.aspectRatio,
+      });
+    }
+    if (
+      (node.type === 'column' || node.type === 'row' || node.type === 'box' || node.type === 'gradient') &&
+      node.children != null
+    ) {
+      for (let i = 0; i < node.children.length; i++) {
+        collectIslands(templateKey, node.children[i]!, acc);
+      }
+    }
+  };
+
   for (const key of Object.keys(config.templates)) {
+    const rootNode = config.templates[key]!;
     templateIndexByKey.set(key, wireTemplates.length);
-    wireTemplates.push({key, root: compileNode(config.templates[key]!)});
+    wireTemplates.push({key, root: compileNode(rootNode)});
+    const specs: NativeTemplateIslandSpec[] = [];
+    collectIslands(key, rootNode, specs);
+    if (specs.length > 0) {
+      islandsByTemplate.set(key, specs);
+    }
   }
   const defaultTemplateIndex = templateIndexByKey.get('default') ?? 0;
 
@@ -799,6 +874,8 @@ export function compileNativeTemplate<T>(config: NativeTemplateConfig<T>): Compi
     numberFieldMap,
     nativeIdFieldIdx,
     testIdFieldIdx,
+    hasIslands,
+    islandsByTemplate,
   };
 }
 

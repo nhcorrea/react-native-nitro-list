@@ -124,6 +124,10 @@ import {
   NitroListSlots,
   type NitroListSlotsSharedContext,
 } from './NitroListSlots';
+import {
+  NitroListIslandLayer,
+  type IslandLayerController,
+} from './NitroListIslandLayer';
 import {SlotStore} from './slotStore';
 import {
   createEdgeCallbacks,
@@ -3869,6 +3873,9 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       if (onFirstVisibleItemChangedRef.current != null) {
         emitFirstVisibleRef.current();
       }
+      if (nativeTemplateActiveRef.current && islandControllerRef.current != null) {
+        islandControllerRef.current.onRangeOrVelocity(rangeStart, rangeEnd, velocityDpS);
+      }
       if (initialTargetRef.current != null && !initialTargetRef.current.settled) {
         settleInitialTargetRef.current();
       }
@@ -4129,6 +4136,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     [nativeTemplateActive, nativeTemplate],
   );
   const nativeSlotContainerTagRef = useRef(-1);
+  const islandControllerRef = useRef<IslandLayerController | null>(null);
   const lastTemplateSchemaRef = useRef<string | null>(null);
   const lastTemplateDataRef = useRef<{
     items: ReadonlyArray<T>;
@@ -4167,6 +4175,10 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
           handlers.onPressIn?.(index, payload);
         } else if (kind === 'po') {
           handlers.onPressOut?.(index, payload);
+        } else if (kind === 'ih') {
+          islandControllerRef.current?.onNativeIslandPressHydrate(index, payload);
+        } else if (kind === 'il') {
+          islandControllerRef.current?.onNativeIslandLayout(index, payload);
         }
         return;
       }
@@ -4294,6 +4306,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       attachNativeSlotContainer(hostId, nativeSlotContainerTagRef.current, resolvedColumns, crossAxisGap);
     }
     if (
+      compiledNativeTemplate.hasIslands ||
       nativeTemplate.onPress != null ||
       nativeTemplate.onLongPress != null ||
       nativeTemplate.onPressIn != null ||
@@ -5109,12 +5122,29 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
             <MountMarkerSlot store={store} onMarker={handleMountMarker} />
           ) : null}
           {nativeTemplateActive ? (
-            <View
-              ref={attachNativeSlotContainerView}
-              collapsable={false}
-              pointerEvents="box-none"
-              style={StyleSheet.absoluteFill}
-            />
+            <>
+              <View
+                ref={attachNativeSlotContainerView}
+                collapsable={false}
+                pointerEvents="box-none"
+                style={StyleSheet.absoluteFill}
+              />
+              {compiledNativeTemplate != null &&
+              compiledNativeTemplate.hasIslands &&
+              nativeTemplate?.renderIsland != null ? (
+                <NitroListIslandLayer
+                  compiled={compiledNativeTemplate}
+                  config={nativeTemplate}
+                  items={items}
+                  itemCount={itemCount}
+                  horizontal={isHorizontal}
+                  crossViewportSize={crossViewportRef.current}
+                  readItemOffset={readItemOffset}
+                  readItemSize={readItemSize}
+                  controllerRef={islandControllerRef}
+                />
+              ) : null}
+            </>
           ) : nativeHostEligible ? (
             <NitroListSlots
               slotStore={slotStore}

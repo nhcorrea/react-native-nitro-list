@@ -512,6 +512,11 @@ struct CompiledVisualNode {
   int32_t strokeColorField = -1;
   CGFloat strokeWidth = 0.0;
   bool evenOdd = false;
+
+  // Island
+  std::string islandId;
+  int32_t islandHydrate = 0;
+  int32_t islandDragAxes = 0;
 };
 
 } // namespace
@@ -521,6 +526,7 @@ struct CompiledCanvasTemplate {
   std::vector<CompiledVisualNode> visuals;
   std::vector<int32_t> pressNodeIndices; // reverse visual draw order (top-most first)
   std::vector<int32_t> imageNodeIndices;
+  std::vector<int32_t> islandNodeIndices;
   CGFloat screenScale = 2.0;
 };
 
@@ -733,11 +739,19 @@ std::shared_ptr<CompiledCanvasTemplate> compileCanvasTemplateFromDict(
       if (ln.fallbackAspectRatio <= 0.0f) {
         ln.fallbackAspectRatio = static_cast<float>(vn.viewBoxW / vn.viewBoxH);
       }
+    } else if (kind == TemplateLayoutNode::kKindIsland) {
+      NSString* iid = optStr(dict, @"islId");
+      if (iid != nil) vn.islandId = iid.UTF8String;
+      vn.islandHydrate = optInt(dict, @"hyd", 0);
+      vn.islandDragAxes = optInt(dict, @"dAxes", 0);
+      out->islandNodeIndices.push_back(myIdx);
     }
 
     NSArray* chArr = dict[@"ch"];
     std::vector<int32_t> children;
-    if ([chArr isKindOfClass:[NSArray class]]) {
+    if (kind == TemplateLayoutNode::kKindIsland && [dict[@"fb"] isKindOfClass:[NSDictionary class]]) {
+      children.push_back(flatten((NSDictionary*)dict[@"fb"]));
+    } else if ([chArr isKindOfClass:[NSArray class]]) {
       children.reserve(chArr.count);
       for (NSDictionary* childDict in chArr) {
         if ([childDict isKindOfClass:[NSDictionary class]]) {
@@ -770,7 +784,8 @@ std::shared_ptr<CompiledCanvasTemplate> compileCanvasTemplateFromDict(
   // Collect press targets in visual draw order, then reverse so top-most zIndex wins
   std::function<void(int32_t)> collectPress = [&](int32_t idx) {
     const auto& v = out->visuals[static_cast<size_t>(idx)];
-    if (!v.pressAction.empty() || !v.longPressAction.empty()) {
+    if (!v.pressAction.empty() || !v.longPressAction.empty() ||
+        (v.kind == TemplateLayoutNode::kKindIsland && v.islandHydrate == 2 && !v.islandId.empty())) {
       out->pressNodeIndices.push_back(idx);
     }
     for (int32_t ci : v.drawOrderChildren) collectPress(ci);
@@ -881,6 +896,8 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
   BOOL _longPressTriggered;
   CGPoint _downPt;
   dispatch_block_t _longPressBlock;
+  std::string _lastEmittedIslandPayload;
+  int32_t _lastEmittedIslandItem;
 }
 
 - (instancetype)initWithCompiledTemplate:(std::shared_ptr<CompiledCanvasTemplate>)compiled
@@ -1384,6 +1401,38 @@ static void measureLeafTextCallback(int32_t nodeIdx,
       _right.data(),
       _bottom.data());
   _nlMeasuredSize = CGSizeMake(res.rootWidth, res.rootHeight);
+  // Emit native island layout rects (\x01il:) whenever this cell contains active islands
+  if (!_compiled->islandNodeIndices.empty() && _onPress && _currentItemIndex >= 0) {
+    std::string payload;
+    for (int32_t ni : _compiled->islandNodeIndices) {
+      const size_t i = static_cast<size_t>(ni);
+      if (!_nodeVisible[i]) continue;
+      const auto& vn = _compiled->visuals[i];
+      if (vn.islandId.empty()) continue;
+      const int w = static_cast<int>(std::lround(_right[i] - _left[i]));
+      const int h = static_cast<int>(std::lround(_bottom[i] - _top[i]));
+      if (w <= 0 || h <= 0) continue;
+      if (!payload.empty()) payload.push_back(';');
+      payload += vn.islandId;
+      payload.push_back(',');
+      payload += std::to_string(static_cast<int>(std::lround(_left[i])));
+      payload.push_back(',');
+      payload += std::to_string(static_cast<int>(std::lround(_top[i])));
+      payload.push_back(',');
+      payload += std::to_string(w);
+      payload.push_back(',');
+      payload += std::to_string(h);
+      payload.push_back(',');
+      payload += std::to_string(vn.islandHydrate);
+      payload.push_back(',');
+      payload += std::to_string(vn.islandDragAxes);
+    }
+    if (_currentItemIndex != _lastEmittedIslandItem || payload != _lastEmittedIslandPayload) {
+      _lastEmittedIslandItem = _currentItemIndex;
+      _lastEmittedIslandPayload = payload;
+      _onPress(static_cast<double>(_currentItemIndex), "\x01il:" + payload);
+    }
+  }
   return _nlMeasuredSize;
 }
 
@@ -1616,6 +1665,27 @@ static CGPathRef createRoundedRectPath(CGRect rect, const CompiledVisualNode& vn
       CGContextRestoreGState(ctx);
     }
     [self drawBordersInContext:ctx rect:rect vn:vn];
+  } else if (vn.kind == TemplateLayoutNode::kKindIsland) {
+    UIColor* bg = _nodeBgColors[idx];
+    if (bg != nil && bg != UIColor.clearColor && (vn.hasBg || vn.bgColorField >= 0)) {
+      CGContextSetFillColorWithColor(ctx, bg.CGColor);
+      CGPathRef p = createRoundedRectPath(rect, vn);
+      CGContextAddPath(ctx, p);
+      CGContextFillPath(ctx);
+      CGPathRelease(p);
+    }
+    if (!vn.drawOrderChildren.empty()) {
+      CGContextSaveGState(ctx);
+      CGPathRef cp = createRoundedRectPath(rect, vn);
+      CGContextAddPath(ctx, cp);
+      CGContextClip(ctx);
+      CGPathRelease(cp);
+      for (int32_t ci : vn.drawOrderChildren) {
+        [self drawNode:static_cast<size_t>(ci) inContext:ctx];
+      }
+      CGContextRestoreGState(ctx);
+    }
+    [self drawBordersInContext:ctx rect:rect vn:vn];
   }
 
   if (needsLayer) {
@@ -1721,7 +1791,10 @@ static CGPathRef createRoundedRectPath(CGRect rect, const CompiledVisualNode& vn
   }
   if (!wasLong && _nodeVisible[i] &&
       pt.x >= _left[i] && pt.x <= _right[i] && pt.y >= _top[i] && pt.y <= _bottom[i]) {
-    if (!vn.pressAction.empty() && _onPress && _currentItemIndex >= 0) {
+    if (vn.kind == TemplateLayoutNode::kKindIsland && vn.islandHydrate == 2 && !vn.islandId.empty() &&
+        _onPress && _currentItemIndex >= 0) {
+      _onPress(static_cast<double>(_currentItemIndex), "\x01ih:" + vn.islandId);
+    } else if (!vn.pressAction.empty() && _onPress && _currentItemIndex >= 0) {
       _onPress(static_cast<double>(_currentItemIndex), vn.pressAction);
     }
   }

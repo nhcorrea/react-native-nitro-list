@@ -981,6 +981,7 @@ internal class CompiledCanvasTemplate(
   val nodes: Array<CompiledCanvasNode>,
   val pressNodeIndices: IntArray, // reverse visual draw order (top-most first)
   val imageNodeIndices: IntArray,
+  val islandNodeIndices: IntArray,
   val hasSpans: Boolean,
   val hasGradients: Boolean,
   val hasPaths: Boolean,
@@ -995,6 +996,7 @@ internal class CompiledCanvasTemplate(
     ): CompiledCanvasTemplate {
       val list = ArrayList<CompiledCanvasNode>(8)
       val imgList = ArrayList<Int>(2)
+      val islandList = ArrayList<Int>(2)
       var hasSpans = false
       var hasGradients = false
       var hasPaths = false
@@ -1159,7 +1161,11 @@ internal class CompiledCanvasTemplate(
           ),
         )
 
-        val childIndices = IntArray(spec.children.size) { i -> flatten(spec.children[i]) }
+        val childIndices = if (kind == CompiledCanvasNode.KIND_ISLAND && spec.fallbackSpec != null) {
+          intArrayOf(flatten(spec.fallbackSpec))
+        } else {
+          IntArray(spec.children.size) { i -> flatten(spec.children[i]) }
+        }
         var hasAbs = false
         var hasNonZeroZ = false
         for (i in childIndices.indices) {
@@ -1343,6 +1349,7 @@ internal class CompiledCanvasTemplate(
         )
 
         if (kind == CompiledCanvasNode.KIND_IMAGE) imgList.add(myIdx)
+        if (kind == CompiledCanvasNode.KIND_ISLAND) islandList.add(myIdx)
         return myIdx
       }
 
@@ -1352,7 +1359,11 @@ internal class CompiledCanvasTemplate(
       val pressList = ArrayList<Int>(2)
       fun collectPress(idx: Int) {
         val node = list[idx]
-        if (!node.pressAction.isNullOrEmpty() || !node.longPressAction.isNullOrEmpty()) {
+        if (
+          !node.pressAction.isNullOrEmpty() ||
+          !node.longPressAction.isNullOrEmpty() ||
+          (node.kind == CompiledCanvasNode.KIND_ISLAND && node.islandHydrate == 2 && !node.islandId.isNullOrEmpty())
+        ) {
           pressList.add(idx)
         }
         val order = node.drawOrderChildren
@@ -1367,6 +1378,7 @@ internal class CompiledCanvasTemplate(
         nodes = list.toTypedArray(),
         pressNodeIndices = pressList.toIntArray(),
         imageNodeIndices = imgList.toIntArray(),
+        islandNodeIndices = islandList.toIntArray(),
         hasSpans = hasSpans,
         hasGradients = hasGradients,
         hasPaths = hasPaths,
@@ -1399,7 +1411,10 @@ internal class NitroTemplateCanvasCell(
 ) : View(context) {
 
   private val nodeCount = compiled.nodes.size
+  private val density = context.resources.displayMetrics.density
   private val scaledDensity = context.resources.displayMetrics.scaledDensity
+  private var lastEmittedIslandKey = ""
+  private var lastEmittedIslandItem = -1
 
   // Bound per-node state (pre-allocated once at cell creation; zero allocations on bind!)
   private val nodeVisible = BooleanArray(nodeCount) { true }
@@ -2104,6 +2119,38 @@ internal class NitroTemplateCanvasCell(
     treeMeasuredWidth = rw
     treeMeasuredHeight = rh
     displayListDirty = true
+    emitIslandLayoutsIfNeeded()
+  }
+
+  private fun emitIslandLayoutsIfNeeded() {
+    val islands = compiled.islandNodeIndices
+    if (islands.isEmpty() || currentItemIndex < 0) return
+    val invD = if (density > 0f) 1f / density else 1f
+    val sb = StringBuilder(64)
+    val nodes = compiled.nodes
+    for (k in islands.indices) {
+      val ni = islands[k]
+      if (!nodeVisible[ni]) continue
+      val n = nodes[ni]
+      val id = n.islandId ?: continue
+      val w = nodeRight[ni] - nodeLeft[ni]
+      val h = nodeBottom[ni] - nodeTop[ni]
+      if (w <= 0 || h <= 0) continue
+      if (sb.isNotEmpty()) sb.append(';')
+      sb.append(id).append(',')
+        .append((nodeLeft[ni] * invD).roundToInt()).append(',')
+        .append((nodeTop[ni] * invD).roundToInt()).append(',')
+        .append((w * invD).roundToInt()).append(',')
+        .append((h * invD).roundToInt()).append(',')
+        .append(n.islandHydrate).append(',')
+        .append(n.islandDragAxes)
+    }
+    val payload = sb.toString()
+    if (currentItemIndex != lastEmittedIslandItem || payload != lastEmittedIslandKey) {
+      lastEmittedIslandItem = currentItemIndex
+      lastEmittedIslandKey = payload
+      onPress(currentItemIndex, "\u0001il:$payload")
+    }
   }
 
   private fun clampDim(v: Int, minV: Int, maxV: Int): Int {
@@ -2473,6 +2520,18 @@ internal class NitroTemplateCanvasCell(
     val innerH = max(0, boxH - n.padT - n.padB)
     val children = n.childIndices
     val nodes = compiled.nodes
+
+    if (n.kind == CompiledCanvasNode.KIND_ISLAND) {
+      // Lay out native fallback subtree (if present) directly inside the island's bounds
+      if (n.childCount > 0) {
+        val fbIdx = n.childIndices[0]
+        val w = max(0, r - l)
+        val h = max(0, b - t)
+        measureNode(fbIdx, w, exactWidth = true, maxHeight = h)
+        layoutNode(fbIdx, l, t, r, b)
+      }
+      return
+    }
 
     if (n.kind == CompiledCanvasNode.KIND_ROW) {
       var flowCount = 0
@@ -3086,8 +3145,19 @@ internal class NitroTemplateCanvasCell(
         drawBoxBorders(canvas, n, l, t, r, b)
       }
 
+      CompiledCanvasNode.KIND_ISLAND -> {
+        // Paint native fallback subtree inside the island's exact bounds while unhydrated / flinging!
+        val bg = nodeBgColors[idx]
+        if (bg != Color.TRANSPARENT && (n.hasBg || n.bgColorField >= 0)) {
+          fillPaint.color = bg
+          drawShapeFill(canvas, n, l, t, r, b, fillPaint)
+        }
+        drawChildrenWithClip(canvas, n, l, t, r, b, hardwareCanvas)
+        drawBoxBorders(canvas, n, l, t, r, b)
+      }
+
       else -> {
-        // KIND_DRAW / KIND_ISLAND / KIND_CUSTOM placeholder background (populated in Cycles 9 & 11)
+        // KIND_DRAW / KIND_CUSTOM (populated in Cycle 11)
         val bg = nodeBgColors[idx]
         if (bg != Color.TRANSPARENT && (n.hasBg || n.bgColorField >= 0)) {
           fillPaint.color = bg
@@ -3203,7 +3273,10 @@ internal class NitroTemplateCanvasCell(
             val x = event.x
             val y = event.y
             if (x >= nodeLeft[ni] && x <= nodeRight[ni] && y >= nodeTop[ni] && y <= nodeBottom[ni]) {
-              if (act != null && idx >= 0) {
+              if (node.kind == CompiledCanvasNode.KIND_ISLAND && node.islandHydrate == 2 && !node.islandId.isNullOrEmpty() && idx >= 0) {
+                playSoundEffect(SoundEffectConstants.CLICK)
+                onPress(idx, "\u0001ih:${node.islandId}")
+              } else if (act != null && idx >= 0) {
                 playSoundEffect(SoundEffectConstants.CLICK)
                 onPress(idx, act)
               }
