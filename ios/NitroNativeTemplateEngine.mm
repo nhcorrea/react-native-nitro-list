@@ -1,4 +1,5 @@
 #import "NitroNativeTemplateEngine.h"
+#import "NLTemplateCanvasCell.h"
 
 #import <CoreText/CoreText.h>
 #import <QuartzCore/QuartzCore.h>
@@ -316,6 +317,7 @@ struct TemplateSchema {
   int32_t testIdFieldIdx = -1;
   std::vector<int32_t> imageFieldIndices;
   std::vector<NodeSpec> roots;
+  std::vector<std::shared_ptr<ios_canvas::CompiledCanvasTemplate>> compiledCanvasTemplates;
 };
 
 NodeSpec parseNodeSpec(NSDictionary* obj) {
@@ -410,11 +412,15 @@ std::shared_ptr<TemplateSchema> parseTemplateSchema(NSString* jsonStr) {
     schema->imageFieldIndices.push_back(n.intValue);
   }
   NSArray* tmpls = [root[@"tmpls"] isKindOfClass:[NSArray class]] ? root[@"tmpls"] : nil;
+  const CGFloat screenScale = UIScreen.mainScreen.scale > 0.0 ? UIScreen.mainScreen.scale : 2.0;
   for (id item in tmpls) {
     if ([item isKindOfClass:[NSDictionary class]]) {
       NSDictionary* entry = (NSDictionary*)item;
       if ([entry[@"root"] isKindOfClass:[NSDictionary class]]) {
-        schema->roots.push_back(parseNodeSpec((NSDictionary*)entry[@"root"]));
+        NSDictionary* rootDict = (NSDictionary*)entry[@"root"];
+        schema->roots.push_back(parseNodeSpec(rootDict));
+        schema->compiledCanvasTemplates.push_back(
+            ios_canvas::compileCanvasTemplateFromDict(rootDict, screenScale));
       }
     }
   }
@@ -1430,7 +1436,9 @@ struct NodeBinding {
 
 struct PooledCell {
   int32_t templateIdx = 0;
-  UIView<NLTemplateLayoutNode>* root = nil;
+  UIView* root = nil;
+  UIView<NLTemplateLayoutNode>* legacyRoot = nil;
+  NLTemplateCanvasCell* canvasCell = nil;
   std::vector<NodeBinding> bindings;
   std::vector<NLTemplateTapTarget*> tapTargets;
   int32_t boundItemIndex = -1;
@@ -1608,6 +1616,7 @@ struct ItemFieldPatchRecord {
     pos += 8;
 
     auto& entry = _patchStore[itemIndex];
+    ios_canvas::ItemFieldPatch deltaPatch;
     for (uint16_t s = 0; s < numStr; ++s) {
       if (pos + 12 > strPoolOffset) break;
       const int32_t fieldIdx = static_cast<int32_t>(readUInt16LE(bytes, pos));
@@ -1622,6 +1631,7 @@ struct ItemFieldPatchRecord {
                                         encoding:NSUTF8StringEncoding] ?: @"";
       }
       entry.strOverrides[fieldIdx] = strVal;
+      deltaPatch.strOverrides[fieldIdx] = strVal;
     }
     for (uint16_t n = 0; n < numNum; ++n) {
       if (pos + 8 > strPoolOffset) break;
@@ -1629,10 +1639,21 @@ struct ItemFieldPatchRecord {
       const float numVal = readFloatLE(bytes, pos + 4);
       pos += 8;
       entry.numOverrides[fieldIdx] = numVal;
+      deltaPatch.numOverrides[fieldIdx] = numVal;
     }
 
     for (auto& cell : _slotCells) {
       if (cell == nullptr || cell->boundItemIndex != itemIndex) continue;
+      if (cell->canvasCell != nil) {
+        const BOOL remeasure = [cell->canvasCell applyFieldPatch:deltaPatch
+                                                  preserveLayout:effectivePreserve ? YES : NO
+                                                     slotWidthPt:cell->measuredSlotWidth];
+        if (remeasure || !effectivePreserve) {
+          cell->boundGen = -1;
+          needsLayoutSync = YES;
+        }
+        continue;
+      }
       // Apply overrides directly onto bound views (and on Cycle 8 NLTemplateCanvasCell in-place!)
       for (const auto& b : cell->bindings) {
         if (b.kind == BindingKind::Text) {
@@ -1887,7 +1908,25 @@ struct ItemFieldPatchRecord {
                                              rootSpec:(const NodeSpec&)rootSpec {
   auto cell = std::make_shared<PooledCell>();
   cell->templateIdx = tmplIdx;
-  cell->root = [self buildViewForSpec:rootSpec cell:cell.get()];
+  if (_schema != nullptr &&
+      static_cast<size_t>(tmplIdx) < _schema->compiledCanvasTemplates.size() &&
+      _schema->compiledCanvasTemplates[static_cast<size_t>(tmplIdx)] != nullptr) {
+    auto compiled = _schema->compiledCanvasTemplates[static_cast<size_t>(tmplIdx)];
+    __weak NLNativeTemplateEngine* weakSelf = self;
+    NLTemplateCanvasCell* canvasCell = [[NLTemplateCanvasCell alloc]
+        initWithCompiledTemplate:compiled
+                         onPress:[weakSelf](double idx, const std::string& action) {
+                           NLNativeTemplateEngine* strong = weakSelf;
+                           if (strong != nil && strong->_pressHandler) {
+                             strong->_pressHandler(idx, action);
+                           }
+                         }];
+    cell->canvasCell = canvasCell;
+    cell->root = canvasCell;
+    return cell;
+  }
+  cell->legacyRoot = [self buildViewForSpec:rootSpec cell:cell.get()];
+  cell->root = cell->legacyRoot;
   return cell;
 }
 
@@ -1895,7 +1934,8 @@ struct ItemFieldPatchRecord {
        itemIndex:(int32_t)itemIndex
         localIdx:(int32_t)localIdx
            chunk:(DataChunk*)chunk
-          schema:(const TemplateSchema&)schema {
+          schema:(const TemplateSchema&)schema
+     slotWidthPt:(double)slotWidthPt {
   cell->currentPressItemIndex = itemIndex;
 
   NSString* ident = nil;
@@ -1908,6 +1948,29 @@ struct ItemFieldPatchRecord {
   }
   if (ident != nil) {
     cell->root.accessibilityIdentifier = ident;
+  }
+
+  if (cell->canvasCell != nil) {
+    ios_canvas::ChunkFieldView fv;
+    fv.chunkId = chunk->chunkId;
+    fv.getString = [chunk, localIdx](int32_t f) -> NSString* { return chunk->getString(localIdx, f); };
+    fv.getStringOffset = [chunk, localIdx](int32_t f) -> int32_t { return chunk->getStringOffset(localIdx, f); };
+    fv.getStringLength = [chunk, localIdx](int32_t f) -> int32_t { return chunk->getStringLength(localIdx, f); };
+    fv.getNumber = [chunk, localIdx](int32_t f) -> float { return chunk->getNumber(localIdx, f); };
+
+    ios_canvas::ItemFieldPatch patchCopy;
+    const ios_canvas::ItemFieldPatch* patchPtr = nullptr;
+    auto pit = _patchStore.find(itemIndex);
+    if (pit != _patchStore.end()) {
+      patchCopy.strOverrides = pit->second.strOverrides;
+      patchCopy.numOverrides = pit->second.numOverrides;
+      patchPtr = &patchCopy;
+    }
+    [cell->canvasCell bindItemIndex:itemIndex
+                          fieldView:fv
+                       patchOverlay:patchPtr
+                        slotWidthPt:slotWidthPt];
+    return;
   }
 
   for (const auto& b : cell->bindings) {
@@ -1981,15 +2044,16 @@ struct ItemFieldPatchRecord {
 - (void)requestMissingChunkMin:(int32_t)minIdx max:(int32_t)maxIdx {
   if (!_dataRequestHandler || _dataStore.totalCount <= 0) return;
   const int32_t total = _dataStore.totalCount;
+  const int32_t chunkSize = total > 2048 ? 512 : 256;
   const int32_t cMin = std::max(0, std::min(total - 1, minIdx));
   const int32_t cMax = std::max(cMin, std::min(total - 1, maxIdx));
-  const int32_t bucket = cMin / 256;
+  const int32_t bucket = cMin / chunkSize;
   const CFTimeInterval now = CACurrentMediaTime();
   auto it = _requestedChunkTimes.find(bucket);
   if (it != _requestedChunkTimes.end() && (now - it->second) < 1.0) return;
   _requestedChunkTimes[bucket] = now;
-  const int32_t reqStart = bucket * 256;
-  const int32_t reqEnd = std::min(total, std::max(reqStart + 256, ((cMax / 256) + 1) * 256));
+  const int32_t reqStart = bucket * chunkSize;
+  const int32_t reqEnd = std::min(total, std::max(reqStart + chunkSize, ((cMax / chunkSize) + 1) * chunkSize));
   const int32_t reqCount = reqEnd - reqStart;
   if (reqCount > 0) {
     _dataRequestHandler(static_cast<double>(reqStart), static_cast<double>(reqCount));
@@ -1998,7 +2062,8 @@ struct ItemFieldPatchRecord {
 
 - (void)prefetchLookaheadWithSchema:(const TemplateSchema&)schema
                           minActive:(int32_t)minActive
-                          maxActive:(int32_t)maxActive {
+                          maxActive:(int32_t)maxActive
+                        slotWidthPt:(double)slotWidthPt {
   const int32_t lookBehind = _numColumns > 1 ? _numColumns * 3 : 4;
   const int32_t lookAhead = _numColumns > 1 ? _numColumns * 5 : 8;
   const int32_t start = std::max(0, minActive - lookBehind);
@@ -2008,6 +2073,8 @@ struct ItemFieldPatchRecord {
   const int32_t prevEnd = _lastPrefetchEnd;
   _lastPrefetchStart = start;
   _lastPrefetchEnd = end;
+  const CGFloat scale = UIScreen.mainScreen.scale > 0.0 ? UIScreen.mainScreen.scale : 2.0;
+  const int32_t bucketPx = ios_canvas::quantizeImageBucketPx(slotWidthPt, scale);
   for (int32_t idx = start; idx <= end; ++idx) {
     if (idx >= prevStart && idx <= prevEnd) continue;
     DataChunk* chunk = _dataStore.findChunk(idx);
@@ -2017,8 +2084,8 @@ struct ItemFieldPatchRecord {
       const int32_t off = chunk->getStringOffset(local, f);
       if (off < 0 || !chunk->prefetchedOffsets.insert(off).second) continue;
       NSString* uri = chunk->getString(local, f);
-      if (uri != nil && uri.length > 0 && [sharedTemplateImageCache() objectForKey:uri] == nil) {
-        fetchTemplateImage(uri, nil);
+      if (uri != nil && uri.length > 0) {
+        ios_canvas::prefetchThumbnailImage(uri, bucketPx);
       }
     }
   }
@@ -2155,16 +2222,23 @@ struct ItemFieldPatchRecord {
                                 std::abs(cell->measuredSlotWidth - slotWidth) > 0.25;
 
     if (needsRebind) {
-      [self bindCell:cell.get() itemIndex:itemIndex localIdx:localIdx chunk:chunk schema:*_schema];
+      [self bindCell:cell.get() itemIndex:itemIndex localIdx:localIdx chunk:chunk schema:*_schema slotWidthPt:slotWidth];
       cell->boundItemIndex = itemIndex;
       cell->boundChunkId = chunk->chunkId;
     }
     if (needsRemeasure) {
       cell->boundGen = expectedGen;
       cell->measuredSlotWidth = slotWidth;
-      const CGSize measured = [cell->root nlMeasureForMaxWidth:slotWidth exactWidth:YES];
+      CGSize measured = CGSizeZero;
       cell->root.transform = CGAffineTransformIdentity;
-      [cell->root nlLayoutInRect:CGRectMake(slotLeft, 0.0, measured.width, measured.height)];
+      if (cell->canvasCell != nil) {
+        measured = [cell->canvasCell measureAndLayoutForWidth:slotWidth];
+        cell->canvasCell.frame = CGRectMake(slotLeft, 0.0, measured.width, measured.height);
+        [cell->canvasCell setNeedsDisplay];
+      } else if (cell->legacyRoot != nil) {
+        measured = [cell->legacyRoot nlMeasureForMaxWidth:slotWidth exactWidth:YES];
+        [cell->legacyRoot nlLayoutInRect:CGRectMake(slotLeft, 0.0, measured.width, measured.height)];
+      }
       cell->appliedTargetPt = NAN;
       const double sizePt = horizontal ? measured.width : measured.height;
       if (measures && sizePt > 0.0) {
@@ -2243,8 +2317,9 @@ struct ItemFieldPatchRecord {
     if (missingMin <= missingMax) {
       [self requestMissingChunkMin:missingMin max:missingMax];
     } else if (maxActiveItem >= minActiveItem && _dataStore.totalCount > 256) {
-      const int32_t ahead = std::min(_dataStore.totalCount - 1, maxActiveItem + 48);
-      const int32_t behind = std::max(0, minActiveItem - 48);
+      const int32_t lookahead = _dataStore.totalCount > 2048 ? 128 : 64;
+      const int32_t ahead = std::min(_dataStore.totalCount - 1, maxActiveItem + lookahead);
+      const int32_t behind = std::max(0, minActiveItem - lookahead);
       if (_dataStore.findChunk(ahead) == nullptr) {
         [self requestMissingChunkMin:ahead max:ahead];
       } else if (_dataStore.findChunk(behind) == nullptr) {
@@ -2254,7 +2329,13 @@ struct ItemFieldPatchRecord {
   }
 
   if (!_schema->imageFieldIndices.empty() && maxActiveItem >= minActiveItem) {
-    [self prefetchLookaheadWithSchema:*_schema minActive:minActiveItem maxActive:maxActiveItem];
+    const double defaultSlotW = _numColumns > 1
+                                    ? std::max(1.0, std::round(parentW / static_cast<double>(_numColumns)) - _crossAxisGapPt)
+                                    : parentW;
+    [self prefetchLookaheadWithSchema:*_schema
+                            minActive:minActiveItem
+                            maxActive:maxActiveItem
+                          slotWidthPt:defaultSlotW];
   }
 
   return NLTemplateSyncResult{

@@ -1482,6 +1482,9 @@ internal class NativeTemplateEngine {
 
     // Step 5: Native UI-thread bitmap-cache prefetch for lookahead items (0 JS calls!)
     if (curSchema.imageFieldIndices.isNotEmpty() && maxActiveItem >= minActiveItem) {
+      if (useCanvasRenderer && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        NitroTemplateBitmapCache.updateViewportWindow(minActiveItem, maxActiveItem)
+      }
       val defaultSlotW = if (numColumns > 1) {
         ((parentWidthPx.toDouble() / numColumns.toDouble()).roundToInt() - crossGapPx).coerceAtLeast(1)
       } else {
@@ -1554,7 +1557,7 @@ internal class NativeTemplateEngine {
           val fixedDp = if (fi < fixedWidths.size) fixedWidths[fi] else -1f
           val reqW = if (fixedDp > 0f) (fixedDp * densityF).roundToInt() else slotWidthPx
           val bucket = NitroTemplateBitmapCache.quantizeBucket(reqW)
-          NitroTemplateBitmapCache.prefetch(context, rawUri, bucket)
+          NitroTemplateBitmapCache.prefetch(context, rawUri, bucket, itemIndex = idx)
         }
       }
       return

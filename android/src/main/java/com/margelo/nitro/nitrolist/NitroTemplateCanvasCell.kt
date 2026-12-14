@@ -54,10 +54,12 @@ import com.facebook.imagepipeline.image.CloseableImage
 import com.facebook.imagepipeline.request.ImageRequestBuilder
 import com.facebook.react.views.imagehelper.ResourceDrawableIdHelper
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.PriorityBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -104,6 +106,12 @@ internal object NitroScratchBitmaps {
 
   fun release(bitmap: Bitmap) {
     if (bitmap.isRecycled || !bitmap.isMutable || bitmap.config != Bitmap.Config.ARGB_8888) return
+    // Restore hasAlpha=true so future transparent PNG decodes reusing this scratch buffer keep alpha!
+    if (!bitmap.hasAlpha()) {
+      try {
+        bitmap.setHasAlpha(true)
+      } catch (_: Throwable) {}
+    }
     val bytes = bitmap.allocationByteCount
     if (bytes <= 0 || bytes > MAX_POOL_BYTES / 2) return
     synchronized(lock) {
@@ -148,12 +156,39 @@ internal object NitroTemplateBitmapCache {
 
   private val mainHandler = Handler(Looper.getMainLooper())
   private val threadSeq = AtomicInteger(1)
+  private val taskSeq = AtomicLong(1L)
+  private val viewportCenterItem = AtomicInteger(-1)
+  private val viewportSpanItems = AtomicInteger(12)
+
+  private class PriorityDecodeTask(
+    val priority: Int,
+    val seq: Long,
+    private val body: () -> Unit,
+  ) : Runnable {
+    override fun run() = body()
+  }
+
+  private val decodeQueue = PriorityBlockingQueue<Runnable>(
+    32,
+    Comparator { a, b ->
+      val pa = if (a is PriorityDecodeTask) a.priority else 10
+      val pb = if (b is PriorityDecodeTask) b.priority else 10
+      if (pa != pb) {
+        pa.compareTo(pb)
+      } else {
+        val sa = if (a is PriorityDecodeTask) a.seq else 0L
+        val sb = if (b is PriorityDecodeTask) b.seq else 0L
+        sa.compareTo(sb)
+      }
+    },
+  )
+
   private val decodeExecutor = ThreadPoolExecutor(
     2,
     2,
     30L,
     TimeUnit.SECONDS,
-    LinkedBlockingQueue(),
+    decodeQueue,
   ) { r ->
     Thread(r, "NitroTplImg-${threadSeq.getAndIncrement()}").apply {
       isDaemon = true
@@ -161,6 +196,14 @@ internal object NitroTemplateBitmapCache {
     }
   }.apply {
     allowCoreThreadTimeOut(true)
+  }
+
+  /** Called on UI thread during scroll sync (lock-free atomic lazySet) to prioritize & cull queued decodes. */
+  fun updateViewportWindow(minActiveItem: Int, maxActiveItem: Int) {
+    if (maxActiveItem >= minActiveItem && minActiveItem >= 0) {
+      viewportCenterItem.lazySet((minActiveItem + maxActiveItem) ushr 1)
+      viewportSpanItems.lazySet((maxActiveItem - minActiveItem + 1).coerceAtLeast(6))
+    }
   }
 
   // IMPORTANT: Never call bitmap.recycle() in entryRemoved! RenderThread may still hold a
@@ -221,17 +264,26 @@ internal object NitroTemplateBitmapCache {
     return if (bmp != null && !bmp.isRecycled) bmp else null
   }
 
-  fun prefetch(context: Context, rawUri: String, bucket: Int) {
+  fun prefetch(context: Context, rawUri: String, bucket: Int, itemIndex: Int = -1) {
     if (rawUri.isEmpty()) return
     val key = cacheKey(rawUri, bucket)
     if (getCached(key) != null) return
-    requestInternal(context.applicationContext, rawUri, bucket, key, callback = null)
+    requestInternal(
+      appContext = context.applicationContext,
+      rawUri = rawUri,
+      bucket = bucket,
+      key = key,
+      itemIndex = itemIndex,
+      isPrefetch = true,
+      callback = null,
+    )
   }
 
   fun loadAsync(
     context: Context,
     rawUri: String,
     bucket: Int,
+    itemIndex: Int = -1,
     onLoaded: (Bitmap?) -> Unit,
   ) {
     if (rawUri.isEmpty()) {
@@ -243,7 +295,22 @@ internal object NitroTemplateBitmapCache {
       onLoaded(it)
       return
     }
-    requestInternal(context.applicationContext, rawUri, bucket, key, callback = onLoaded)
+    requestInternal(
+      appContext = context.applicationContext,
+      rawUri = rawUri,
+      bucket = bucket,
+      key = key,
+      itemIndex = itemIndex,
+      isPrefetch = false,
+      callback = onLoaded,
+    )
+  }
+
+  private fun hasActiveWaiters(key: String): Boolean {
+    synchronized(inFlightLock) {
+      val list = inFlight[key]
+      return list != null && list.isNotEmpty()
+    }
   }
 
   private fun requestInternal(
@@ -251,11 +318,12 @@ internal object NitroTemplateBitmapCache {
     rawUri: String,
     bucket: Int,
     key: String,
+    itemIndex: Int,
+    isPrefetch: Boolean,
     callback: ((Bitmap?) -> Unit)?,
   ) {
     val shouldStart: Boolean
     synchronized(inFlightLock) {
-      // Double-check LRU inside lock to avoid racing with a just-completed decode
       val hit = getCached(key)
       if (hit != null) {
         if (callback != null) {
@@ -279,19 +347,38 @@ internal object NitroTemplateBitmapCache {
     val isLocalDrawable = rawUri.indexOf(':') < 0 && !rawUri.startsWith("/")
     val isLocalFile = rawUri.startsWith("file://") || rawUri.startsWith("/")
     if (isLocalDrawable || isLocalFile) {
-      decodeExecutor.execute {
-        val decoded = try {
-          if (isLocalDrawable) {
-            decodeLocalDrawable(appContext, rawUri, bucket)
-          } else {
-            val path = if (rawUri.startsWith("file://")) Uri.parse(rawUri).path else rawUri
-            if (path != null) decodeLocalFile(path, bucket) else null
-          }
-        } catch (_: Throwable) {
-          null
-        }
-        finishRequest(key, decoded)
+      val center = viewportCenterItem.get()
+      val priority = if (!isPrefetch) {
+        0
+      } else if (itemIndex >= 0 && center >= 0) {
+        1000 + abs(itemIndex - center)
+      } else {
+        1500
       }
+      decodeExecutor.execute(
+        PriorityDecodeTask(priority, taskSeq.getAndIncrement()) {
+          // Stale prefetch cancellation: drop decodes > 3 viewports away if no visible cell awaits them
+          if (isPrefetch && itemIndex >= 0 && !hasActiveWaiters(key)) {
+            val curCenter = viewportCenterItem.get()
+            val maxDist = max(24, viewportSpanItems.get() * 3)
+            if (curCenter >= 0 && abs(itemIndex - curCenter) > maxDist) {
+              finishRequest(key, null)
+              return@PriorityDecodeTask
+            }
+          }
+          val decoded = try {
+            if (isLocalDrawable) {
+              decodeLocalDrawable(appContext, rawUri, bucket)
+            } else {
+              val path = if (rawUri.startsWith("file://")) Uri.parse(rawUri).path else rawUri
+              if (path != null) decodeLocalFile(path, bucket) else null
+            }
+          } catch (_: Throwable) {
+            null
+          }
+          finishRequest(key, decoded)
+        },
+      )
     } else {
       fetchViaFresco(appContext, rawUri, bucket, key)
     }
@@ -336,7 +423,15 @@ internal object NitroTemplateBitmapCache {
   private fun promoteToHardwareAndRecycleScratch(
     decoded: Bitmap,
     usedScratch: Boolean,
+    opaqueHint: Boolean,
   ): Bitmap {
+    // Opaque RGBX GPU fast-path: mark JPEG/opaque bitmaps as hasAlpha=false BEFORE promoting to
+    // HARDWARE so HWUI / Skia marks the AHardwareBuffer kOpaque_SkAlphaType and skips GPU alpha blending!
+    if (opaqueHint && decoded.hasAlpha() && decoded.config == Bitmap.Config.ARGB_8888) {
+      try {
+        decoded.setHasAlpha(false)
+      } catch (_: Throwable) {}
+    }
     if (
       decoded.config != Bitmap.Config.HARDWARE &&
       decoded.width in 1..4096 &&
@@ -354,10 +449,13 @@ internal object NitroTemplateBitmapCache {
         return hw
       }
     }
-    // Could not promote to HARDWARE; publish decoded bitmap as-is (do NOT return to scratch pool)
     @Suppress("UNUSED_EXPRESSION")
     usedScratch
     return decoded
+  }
+
+  private fun isOpaqueMimeType(mime: String?): Boolean {
+    return mime == "image/jpeg" || mime == "image/jpg" || mime == "image/bmp"
   }
 
   private fun decodeLocalDrawable(appContext: Context, rawUri: String, bucket: Int): Bitmap? {
@@ -373,6 +471,7 @@ internal object NitroTemplateBitmapCache {
     val srcW = boundsOpts.outWidth
     val srcH = boundsOpts.outHeight
     if (srcW <= 0 || srcH <= 0) return null
+    val opaqueHint = isOpaqueMimeType(boundsOpts.outMimeType)
 
     val sample = computeInSampleSize(srcW, srcH, bucket)
     val estW = max(1, (srcW + sample - 1) / sample)
@@ -393,7 +492,6 @@ internal object NitroTemplateBitmapCache {
     var decoded: Bitmap? = try {
       BitmapFactory.decodeResource(res, resId, opts)
     } catch (_: IllegalArgumentException) {
-      // inBitmap incompatibility fallback (e.g. non-reusable codec): retry without inBitmap
       if (scratch != null) NitroScratchBitmaps.release(scratch)
       opts.inBitmap = null
       BitmapFactory.decodeResource(res, resId, opts)
@@ -405,7 +503,7 @@ internal object NitroTemplateBitmapCache {
     if (scratch != null && decoded !== scratch) {
       NitroScratchBitmaps.release(scratch)
     }
-    return promoteToHardwareAndRecycleScratch(decoded, decoded === scratch)
+    return promoteToHardwareAndRecycleScratch(decoded, decoded === scratch, opaqueHint)
   }
 
   private fun decodeLocalFile(path: String, bucket: Int): Bitmap? {
@@ -416,6 +514,7 @@ internal object NitroTemplateBitmapCache {
     val srcW = boundsOpts.outWidth
     val srcH = boundsOpts.outHeight
     if (srcW <= 0 || srcH <= 0) return null
+    val opaqueHint = isOpaqueMimeType(boundsOpts.outMimeType)
 
     val sample = computeInSampleSize(srcW, srcH, bucket)
     val estW = max(1, (srcW + sample - 1) / sample)
@@ -444,7 +543,7 @@ internal object NitroTemplateBitmapCache {
     if (scratch != null && decoded !== scratch) {
       NitroScratchBitmaps.release(scratch)
     }
-    return promoteToHardwareAndRecycleScratch(decoded, decoded === scratch)
+    return promoteToHardwareAndRecycleScratch(decoded, decoded === scratch, opaqueHint)
   }
 
   private fun fetchViaFresco(
@@ -1318,6 +1417,7 @@ internal class NitroTemplateCanvasCell(
   private val nodeAspects = FloatArray(nodeCount) { compiled.nodes[it].fallbackAspect }
   private val nodeBitmaps = arrayOfNulls<Bitmap>(nodeCount)
   private val nodeImageKeys = arrayOfNulls<String>(nodeCount)
+  private val nodeRawUris = arrayOfNulls<String>(nodeCount)
   private val nodeTintColors = IntArray(nodeCount) { compiled.nodes[it].tintColor }
   private val nodeTintFilters = arrayOfNulls<PorterDuffColorFilter>(nodeCount)
   private val nodeTintFilterColors = IntArray(nodeCount)
@@ -1354,6 +1454,7 @@ internal class NitroTemplateCanvasCell(
   private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val gradientPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+  private val opaqueBitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
   private val rectF = RectF()
   private val srcRect = Rect()
   private val clipPath = Path()
@@ -1420,6 +1521,39 @@ internal class NitroTemplateCanvasCell(
       activePressVisualIdx = -1
       displayListDirty = true
       invalidate()
+    }
+  }
+
+  override fun onWindowVisibilityChanged(visibility: Int) {
+    super.onWindowVisibilityChanged(visibility)
+    // Screen-return retry for previously failed/cancelled image loads (Nitro UI #1390 insight)
+    if (visibility == VISIBLE && isAttachedToWindow && compiled.imageNodeIndices.isNotEmpty()) {
+      val token = bindToken
+      val ctx = context
+      for (ni in compiled.imageNodeIndices) {
+        if (!nodeVisible[ni]) continue
+        val bmp = nodeBitmaps[ni]
+        val uri = nodeRawUris[ni]
+        val bucket = nodeUriBuckets[ni]
+        if ((bmp == null || bmp.isRecycled) && !uri.isNullOrEmpty() && bucket > 0) {
+          val key = NitroTemplateBitmapCache.cacheKey(uri, bucket)
+          val cached = NitroTemplateBitmapCache.getCached(key)
+          if (cached != null) {
+            nodeBitmaps[ni] = cached
+            displayListDirty = true
+            invalidate()
+          } else {
+            val idxCopy = ni
+            NitroTemplateBitmapCache.loadAsync(ctx, uri, bucket, itemIndex = currentItemIndex) { loaded ->
+              if (bindToken == token && loaded != null && !loaded.isRecycled) {
+                nodeBitmaps[idxCopy] = loaded
+                displayListDirty = true
+                invalidate()
+              }
+            }
+          }
+        }
+      }
     }
   }
 
@@ -1616,6 +1750,7 @@ internal class NitroTemplateCanvasCell(
             if (uriOff < 0 || !nodeVisible[i]) {
               nodeBitmaps[i] = null
               nodeImageKeys[i] = null
+              nodeRawUris[i] = null
               nodeUriChunkIds[i] = -1
               nodeUriOffsets[i] = -1
               nodeUriBuckets[i] = -1
@@ -1630,11 +1765,13 @@ internal class NitroTemplateCanvasCell(
               if (rawUri.isNullOrEmpty()) {
                 nodeBitmaps[i] = null
                 nodeImageKeys[i] = null
+                nodeRawUris[i] = null
                 nodeUriChunkIds[i] = -1
                 nodeUriOffsets[i] = -1
                 nodeUriBuckets[i] = -1
               } else {
                 val key = NitroTemplateBitmapCache.cacheKey(rawUri, bucket)
+                nodeRawUris[i] = rawUri
                 nodeUriChunkIds[i] = chunk.chunkId
                 nodeUriOffsets[i] = uriOff
                 nodeUriBuckets[i] = bucket
@@ -1646,7 +1783,7 @@ internal class NitroTemplateCanvasCell(
                   } else {
                     nodeBitmaps[i] = null
                     val nodeIdx = i
-                    NitroTemplateBitmapCache.loadAsync(ctx, rawUri, bucket) { bmp ->
+                    NitroTemplateBitmapCache.loadAsync(ctx, rawUri, bucket, itemIndex = itemIndex) { bmp ->
                       if (bindToken == token && bmp != null && !bmp.isRecycled) {
                         nodeBitmaps[nodeIdx] = bmp
                         displayListDirty = true
@@ -1662,8 +1799,11 @@ internal class NitroTemplateCanvasCell(
             if (rawUri.isNullOrEmpty() || !nodeVisible[i]) {
               nodeBitmaps[i] = null
               nodeImageKeys[i] = null
+              nodeRawUris[i] = null
             } else {
               val key = NitroTemplateBitmapCache.cacheKey(rawUri, bucket)
+              nodeRawUris[i] = rawUri
+              nodeUriBuckets[i] = bucket
               if (nodeImageKeys[i] != key || nodeBitmaps[i] == null || nodeBitmaps[i]!!.isRecycled) {
                 nodeImageKeys[i] = key
                 val cached = NitroTemplateBitmapCache.getCached(key)
@@ -1672,7 +1812,7 @@ internal class NitroTemplateCanvasCell(
                 } else {
                   nodeBitmaps[i] = null
                   val nodeIdx = i
-                  NitroTemplateBitmapCache.loadAsync(ctx, rawUri, bucket) { bmp ->
+                  NitroTemplateBitmapCache.loadAsync(ctx, rawUri, bucket, itemIndex = itemIndex) { bmp ->
                     if (bindToken == token && bmp != null && !bmp.isRecycled) {
                       nodeBitmaps[nodeIdx] = bmp
                       displayListDirty = true
@@ -2890,6 +3030,8 @@ internal class NitroTemplateCanvasCell(
             }
 
             val tint = nodeTintColors[idx]
+            val useOpaquePaint = tint == Color.TRANSPARENT && !bmp.hasAlpha() && radii8 == null && rad <= 0f
+            val drawPaint = if (useOpaquePaint) opaqueBitmapPaint else bitmapPaint
             if (tint != Color.TRANSPARENT) {
               var filter = nodeTintFilters[idx]
               if (filter == null || nodeTintFilterColors[idx] != tint) {
@@ -2909,12 +3051,12 @@ internal class NitroTemplateCanvasCell(
                 val dx = l + (dw - fw) * 0.5f
                 val dy = t + (dh - fh) * 0.5f
                 rectF.set(dx, dy, dx + fw, dy + fh)
-                canvas.drawBitmap(bmp, null, rectF, bitmapPaint)
+                canvas.drawBitmap(bmp, null, rectF, drawPaint)
               }
               2 -> {
                 // stretch (FIT_XY)
                 rectF.set(l, t, r, b)
-                canvas.drawBitmap(bmp, null, rectF, bitmapPaint)
+                canvas.drawBitmap(bmp, null, rectF, drawPaint)
               }
               else -> {
                 // cover (CENTER_CROP)
@@ -2927,7 +3069,7 @@ internal class NitroTemplateCanvasCell(
                 val ey = (sy + cropH).roundToInt().coerceIn(sy + 1, bh)
                 srcRect.set(sx, sy, ex, ey)
                 rectF.set(l, t, r, b)
-                canvas.drawBitmap(bmp, srcRect, rectF, bitmapPaint)
+                canvas.drawBitmap(bmp, srcRect, rectF, drawPaint)
               }
             }
 
