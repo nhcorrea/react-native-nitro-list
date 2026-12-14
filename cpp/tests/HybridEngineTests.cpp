@@ -770,5 +770,55 @@ int main() {
     alignEngine.dispose();
   }
 
+  // Verify zero-viewport native scroll does not emit bogus 0-slot JS wakes (prevents chat mount wipe)
+  {
+    HybridNitroListEngine zeroVpEngine;
+    const int64_t zeroVpId = static_cast<int64_t>(zeroVpEngine.getEngineId());
+    auto zeroVpState = EngineRegistry::instance().find(zeroVpId);
+    assert(zeroVpState != nullptr);
+
+    zeroVpEngine.updateData(
+        doubles({1, 200, 88, 250, 0, 1, 0, 1, 1, -1, -1, 0, 0, 0, 0, 0, 0}),
+        empty, empty, empty, empty);
+    zeroVpEngine.configureSlots(8, 0, 0);
+
+    std::vector<SlotDelta> zeroVpDeltas;
+    auto zeroRes = zeroVpState->onNativeScroll(0.0, 0.0, 0, true, zeroVpDeltas, 8.0);
+    assert(!zeroRes.changed);
+    assert(zeroRes.deltaCount == 0);
+    assert(zeroRes.slotCount == 0);
+    zeroVpEngine.dispose();
+  }
+
+  // Verify multi-column grid JSX mode uses hysteresis refill and O(1) row-aligned range window
+  {
+    HybridNitroListEngine gridEngine;
+    const int64_t gridId = static_cast<int64_t>(gridEngine.getEngineId());
+    auto gridState = EngineRegistry::instance().find(gridId);
+    assert(gridState != nullptr);
+
+    gridEngine.updateData(
+        doubles({1, 300, 120, 400, 0, 3, 0, 1, 1, -1, -1, 0, 0, 0, 0, 0, 0}),
+        empty, empty, empty, empty);
+    gridEngine.setViewport(360, 600);
+    gridEngine.configureSlots(12, 0, 0);
+
+    std::vector<SlotDelta> gridDeltas;
+    auto first = gridState->onNativeScroll(1200.0, 1800.0, 0, true, gridDeltas, 8.0);
+    assert(first.changed && first.slotCount > 0);
+    // Small scroll step inside the committed grid hysteresis window must reuse committed range (0 wakes!)
+    auto smallStep = gridState->onNativeScroll(1260.0, 1800.0, 0, true, gridDeltas, 8.0);
+    assert(!smallStep.changed);
+    assert(smallStep.deltaCount == 0);
+    assert(smallStep.rangeStart == first.rangeStart && smallStep.rangeEnd == first.rangeEnd);
+
+    // Multi-column range window cache must match direct engagement on repeated mid-row queries
+    auto rA = gridState->core.getEngagedRange(1220.0, 600.0, 400.0);
+    auto rB = gridState->core.getEngagedRange(1235.0, 600.0, 400.0);
+    assert(rA.start == rB.start && rA.end == rB.end);
+    assert(rA.start % 3 == 0 && (rA.end + 1) % 3 == 0);
+    gridEngine.dispose();
+  }
+
   std::cout << "Hybrid engine tests passed\n";
 }

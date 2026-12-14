@@ -570,6 +570,8 @@ void HybridNitroListEngine::setItemSpans(const std::shared_ptr<ArrayBuffer>& spa
       }
       state_->sparseItemTypes.clear();
     }
+    state_->committedStart = -1;
+    state_->committedEnd = -2;
     stateGuard.unlock();
     maybeEmitRange();
   }

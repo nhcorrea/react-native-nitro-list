@@ -171,6 +171,7 @@ struct EngineCoreState {
       scrollOffset = engineOffset;
     }
     const double vp = mainViewportLocked();
+    if (vp <= 0.0) return res;
     const double total = core.getTotalSize();
 
     // Hysteresis window ("lazy refill"): skip slotPool.reconcile & Fabric commits while
@@ -187,7 +188,8 @@ struct EngineCoreState {
     const bool jsSlow = !nativeSync && std::isfinite(jsLatencyMs) && jsLatencyMs > 22.0;
     const double slowRefillScale = jsLatencyMs > 40.0 ? 1.85 : 1.55;
 
-    if (itemCount > 0 && vp > 0.0 && drawDistance > 0.0 && numColumns <= 1 &&
+    const bool allowHysteresis = !nativeSync || numColumns <= 1;
+    if (itemCount > 0 && vp > 0.0 && drawDistance > 0.0 && allowHysteresis &&
         committedEnd >= committedStart && committedStart >= 0 && committedEnd < itemCount &&
         !slotPool.hasMorePending() && budgetSlots == 0) {
       const double visTop = std::max(0.0, scrollOffset);
@@ -204,7 +206,8 @@ struct EngineCoreState {
         triggerMargin = std::min(drawDistance * 0.92, std::max(drawDistance * 0.40, frameStep));
       }
       const double covTop = core.getOffset(committedStart);
-      const double covBottom = core.getOffset(committedEnd) + core.getSize(committedEnd);
+      const double covBottom =
+          (committedEnd + 1 < itemCount) ? core.getOffset(committedEnd + 1) : total;
       const bool topCovered = committedStart == 0 || covTop <= visTop - triggerMargin;
       const bool botCovered = committedEnd == itemCount - 1 || covBottom >= visBottom + triggerMargin;
       if (topCovered && botCovered) {
@@ -217,7 +220,7 @@ struct EngineCoreState {
     if (!reusedCommitted) {
       const double refillScale = jsSlow ? slowRefillScale : 1.40;
       const double refillDraw =
-          (!nativeSync && numColumns <= 1 && (jsSlow || std::abs(velocityDpS) > 200.0))
+          (!nativeSync && (jsSlow || std::abs(velocityDpS) > 200.0))
               ? drawDistance * refillScale
               : drawDistance;
       const auto range = core.getEngagedRange(scrollOffset, vp, refillDraw);

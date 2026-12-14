@@ -1712,7 +1712,35 @@ LayoutCore::EngagedRange LayoutCore::computeEngagedRangeLocked(double scrollOffs
         end++;
       }
     }
-    hasRangeWindow_ = false;
+    double lower = offsetAtLocked(end) - viewportHeight - bottomBuffer;
+    if (start > 0) {
+      lower = std::max(lower, offsetAtLocked(start) + topBuffer);
+    }
+    int32_t nextRowAfterStart = itemCount_;
+    if (sparseMode_) {
+      nextRowAfterStart = std::min(itemCount_, start + columnCount_);
+    } else {
+      nextRowAfterStart = start + 1;
+      while (nextRowAfterStart < itemCount_ && rowStart_[nextRowAfterStart] == start) {
+        ++nextRowAfterStart;
+      }
+    }
+    const double startRowBottom =
+        nextRowAfterStart < itemCount_ ? offsetAtLocked(nextRowAfterStart) : totalSize_;
+    double upper = startRowBottom + topBuffer;
+    if (end < itemCount_ - 1) {
+      upper = std::min(upper, offsetAtLocked(end + 1) - viewportHeight - bottomBuffer);
+    }
+    cachedStart_ = start;
+    cachedEnd_ = end;
+    cachedVersion_ = layoutVersion_;
+    cachedRegime_ = regime;
+    rangeWindowMin_ = lower;
+    rangeWindowMax_ = upper;
+    rangeWindowViewport_ = viewportHeight;
+    rangeWindowDraw_ = drawDistance;
+    rangeWindowAhead_ = ahead;
+    hasRangeWindow_ = !atEdge && upper > lower;
     return EngagedRange{start, end, layoutVersion_};
   }
   double lower = offsetAtLocked(end) - viewportHeight - bottomBuffer;
