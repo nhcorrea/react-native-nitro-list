@@ -482,7 +482,7 @@ How it works in 3.0:
 - **Custom vector drawing & native registries:** Encode 15 binary `'NLD1'` opcodes with `NitroDrawWriter` / `buildNitroDrawOps` for `<Nitro.Draw>`, or register custom Kotlin (`NitroTemplateRegistry`) / Objective-C & Swift (`NLTemplateRegistry`) painters for `type: 'custom'` nodes.
 - **Scales to 1M+ items & zero-race 100k jumps:** Lock-free JSI chunk streaming and destination window pre-packing keep 100,000-item dynamic jumps at **27.68 ms** `frameP95` (**2.35× faster** than v2.x) with **0** mounts and **0** renders.
 
-> **Verified on physical Android 13 hardware (Redmi 10C, 5-rep PMU medians):** `nativeTemplate` uses **3.72×–6.47× less JS CPU** than LegendList and FlashList, maintains **0.00% blank frames**, **0 mounts**, **0 JS renders**, and **`longestHitchMs = 16.6 ms`** across feed, grid, chat, 100 ms JS freeze (`busy100`), and live prepend. Full guide at [nitrolist.dev/features/native-templates](https://nitrolist.dev/features/native-templates/).
+> **Verified on low-end Android hardware (Android 13, 5-rep PMU medians):** `nativeTemplate` uses **3.72×–6.47× less JS CPU** than LegendList and FlashList, maintains **0.00% blank frames**, **0 mounts**, **0 JS renders**, and **`longestHitchMs = 16.6 ms`** across feed, grid, chat, 100 ms JS freeze (`busy100`), and live prepend. Full guide at [nitrolist.dev/features/native-templates](https://nitrolist.dev/features/native-templates/).
 
 ## Native image prefetching
 
@@ -717,9 +717,9 @@ Dev builds print a one-time `[nitro-list]` warning, with the fix, when they dete
 
 ## Benchmarks
 
-To validate real-world behavior under tight CPU/GPU budgets, we run paired **5-repetition** benchmarks on a low-end physical Android 13 device (**Xiaomi Redmi 10C / Snapdragon 680**, `arm64-v8a` release APK, `60 Hz`, **135/135 valid runs** in the v3.0.0 shootout) measuring per-thread PMU runtime CPU (`JS CPU`, `UI CPU`, `Render CPU`, `Total CPU`), Android `FrameTimeline` (`Jank`, `Frame P95`, `Overrun`, `longestHitchMs`), mounts/renders, and visual coverage (`Blank %`). **LegendList** and **FlashList** run in the exact same release APK with each library's documented recommended props (`recycleItems`, `getItemType`, `estimatedItemSize`).
+To validate real-world behavior under tight CPU/GPU budgets, we run paired **5-repetition** benchmarks on a low-end Android device (`Android 13`, `arm64-v8a` release APK, `60 Hz`, **135/135 valid runs** in the v3.0.0 shootout) measuring per-thread PMU runtime CPU (`JS CPU`, `UI CPU`, `Render CPU`, `Total CPU`), Android `FrameTimeline` (`Jank`, `Frame P95`, `Overrun`, `longestHitchMs`), mounts/renders, and visual coverage (`Blank %`). **LegendList** and **FlashList** run in the exact same release APK with each library's documented recommended props (`recycleItems`, `getItemType`, `estimatedItemSize`).
 
-### v3.0.0 3-Way Scroll Fluidity Shootout (Redmi 10C, 5-rep Medians)
+### v3.0.0 3-Way Scroll Fluidity Shootout (Low-End Android 13, 5-rep Medians)
 
 | Scenario | Implementation | Jank | Frame P95 | Overrun | Blank % | Mounts / Renders | JS CPU | Total CPU |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -745,7 +745,7 @@ To validate real-world behavior under tight CPU/GPU budgets, we run paired **5-r
 | | FlashList | 3 | 21.58 ms | 9.93 ms | 0.00% | 0 / 42 | 391.04 ms | 1,156.54 ms |
 | **100,000-item dynamic jump** *(`flu-feed100k-g8`)* | **NitroList 3.0 (`nativeTemplate`, 5/5 PASS)** | **5** | **27.68 ms** | **47.85 ms** | 41.18% | **0 / 0** | **208.72 ms** | **723.43 ms** |
 
-### Cold Mount Latency (`compare`, Redmi 10C, 5-rep Medians)
+### Cold Mount Latency (`compare`, Low-End Android 13, 5-rep Medians)
 
 | Scenario | Implementation | `firstRowLayoutMs` | `listReadyMs` | `contentFrameCommitMs` | JS CPU | Total CPU |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -758,7 +758,7 @@ To validate real-world behavior under tight CPU/GPU budgets, we run paired **5-r
 
 > Lower is better for every metric above. Across all five 1,000-item scenarios, `nativeTemplate` hit `longestHitchMs = 16.59–16.62 ms` (zero hitches beyond a single 60 Hz frame), **0** mounts, **0** renders, and **0.00%** blank frames. See [nitrolist.dev/benchmarks](https://nitrolist.dev/benchmarks/) for speedup multipliers, 1M `NitroListDataSource`, and `androidHardwareBitmap` memory benchmarks.
 
-### 1,000,000-Item `NitroListDataSource` & Zero-Blank Benchmarks (Redmi 10C, 5 repetitions)
+### 1,000,000-Item `NitroListDataSource` & Zero-Blank Benchmarks (Low-End Android 13 / `arm64-v8a`, 5 repetitions)
 
 | Operation *(1,000,000 items)* | On-Device `NitroListDataSource` (JSX, 5-rep median) | On-Device `NitroListDataSource` (`nativeTemplate` + HW bitmap, 5-rep median) | C++ `SparseLayoutCore` Host Microbench |
 | --- | --- | --- | --- |

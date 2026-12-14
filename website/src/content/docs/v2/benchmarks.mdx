@@ -11,7 +11,7 @@ keywords:
   - androidHardwareBitmap memory benchmark
 faq:
   - question: How were the NitroList benchmarks measured?
-    answer: Each scenario was run across 5 repetitions on a low-end Android 13 arm64-v8a release APK (Redmi 10C / Snapdragon 680) using Linux simpleperf hardware instruction counters, Android FrameTimeline, mounted-row coverage probes, and process PSS memory telemetry.
+    answer: Each scenario was run across 5 repetitions on a low-end Android 13 device (arm64-v8a release APK) using Linux simpleperf hardware instruction counters, Android FrameTimeline, mounted-row coverage probes, and process PSS memory telemetry.
   - question: How fast is NitroList with 1,000,000 items?
     answer: Using NitroListDataSource backed by C++ SparseLayoutCore, 1,000,000 items mount in 8.94 ms (9 getItem calls, 1 parent render, 72 B C++ layout footprint), jump to index 500,000 in 60.01 ms with 0 px error, and prepend 100 anchored items in 0.407 ms with 0 px drift and 0 parent renders.
   - question: When should I use default JSX mode versus opt-in nativeTemplate?
@@ -47,7 +47,7 @@ To validate real-world behavior under tight CPU and GPU budgets, benchmarks are 
 
 ## v2.7.0 feature benchmarks (physical Android 13, 5 repetitions)
 
-Measured on physical **Android 13 (`arm64-v8a` release APK, Redmi 10C / Snapdragon 680)** across **5 repetitions** (medians reported below).
+Measured on a **low-end Android 13 device (`arm64-v8a` release APK)** across **5 repetitions** (medians reported below).
 
 ### 1,000,000-item `NitroListDataSource` & C++ `SparseLayoutCore`
 

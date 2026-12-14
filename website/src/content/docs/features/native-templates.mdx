@@ -29,7 +29,7 @@ When you want **maximum native throughput** on data-driven feeds, chats, tickers
   - **iOS:** `NLTemplateCanvasCell` runs layout directly on the shared **C++20 `TemplateLayoutEngine`** with 1-pass `CGImageSourceCreateThumbnailAtIndex` thumbnails and non-blocking `NLTemplatePressObserver` touch handling.
 - **Lock-free JSI chunk streaming & 100k jump pre-packing:** Binary chunks enqueue through a lock-free queue and pre-pack destination windows ahead of programmatic `scrollToIndex` / `scrollToOffset` jumps, achieving **27.68 ms** `frameP95` and **0** mounts/renders on 100,000-item dynamic jumps.
 
-<Aside type="tip" title="Verified on physical Android 13 (Redmi 10C, 5-rep PMU medians)">
+<Aside type="tip" title="Verified on low-end Android hardware (Android 13, 5-rep PMU medians)">
   Across feed, 3-column grid, bidirectional chat, 100 ms JS freeze, and live prepend, `nativeTemplate` uses **3.72×–6.47× less JS CPU** than LegendList and FlashList, holds **0.00% blank frames**, **0 mounts**, **0 JS renders**, and **`longestHitchMs = 16.6 ms`** (zero hitches beyond a single 60 Hz frame).
 </Aside>
 

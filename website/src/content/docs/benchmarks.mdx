@@ -11,16 +11,16 @@ keywords:
   - single view native canvas benchmark
 faq:
   - question: How were the NitroList 3.0.0 benchmarks measured?
-    answer: All 135 runs were executed across 5 alternating repetitions per scenario on a low-end Android 13 arm64-v8a release APK (Xiaomi Redmi 10C / Snapdragon 680, 60 Hz) using per-thread PMU runtime CPU counters, Android FrameTimeline, mounted-row coverage probes, and process PSS memory telemetry.
+    answer: All 135 runs were executed across 5 alternating repetitions per scenario on a low-end Android 13 device (arm64-v8a release APK, 60 Hz) using per-thread PMU runtime CPU counters, Android FrameTimeline, mounted-row coverage probes, and process PSS memory telemetry.
   - question: How much faster is NitroList 3.0.0 than LegendList and FlashList?
-    answer: On the Redmi 10C shootout, NitroList 3.0 JSX uses 1.87x-3.36x less JS CPU than LegendList and 1.99x-2.83x less than FlashList, with 154x-172x less frame overrun in bidirectional chat (1 jank vs 41-45). Opt-in nativeTemplate cuts JS CPU 3.72x-6.47x with 0 mounts, 0 renders, and 0.00% blank frames across all 5 core scenarios.
+    answer: On the low-end Android 13 shootout, NitroList 3.0 JSX uses 1.87x-3.36x less JS CPU than LegendList and 1.99x-2.83x less than FlashList, with 154x-172x less frame overrun in bidirectional chat (1 jank vs 41-45). Opt-in nativeTemplate cuts JS CPU 3.72x-6.47x with 0 mounts, 0 renders, and 0.00% blank frames across all 5 core scenarios.
   - question: How fast is NitroList 3.0.0 with 100,000 to 1,000,000 items?
     answer: On 100,000 dynamic items with nativeTemplate (flu-feed100k-g8), NitroList 3.0 achieves 27.68 ms frameP95 (2.35x faster than v2.x) with 0 px error (5/5 pass). On 1,000,000 items via NitroListDataSource, initial mount takes 8.94 ms (9 getItem calls, 72 B C++ footprint) and anchored prepends take 0.407 ms with 0 px drift.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-To validate real-world behavior under tight CPU and GPU budgets, benchmarks run as paired **5-repetition** sessions on a **low-end physical Android 13 device** (**Xiaomi Redmi 10C / Snapdragon 680**, `arm64-v8a` release APK, `60 Hz`, unmodified `nitrolist-bench/2.33.0` harness) with **135/135 valid runs** in the final v3.0.0 shootout.
+To validate real-world behavior under tight CPU and GPU budgets, benchmarks run as paired **5-repetition** sessions on a **low-end Android device** (`Android 13`, `arm64-v8a` release APK, `60 Hz`, unmodified `nitrolist-bench/2.33.0` harness) with **135/135 valid runs** in the final v3.0.0 shootout.
 
 ## Methodology & metrics
 
@@ -29,7 +29,7 @@ To validate real-world behavior under tight CPU and GPU budgets, benchmarks run 
 - **Visual coverage & work:** Blank frame percentage (`Blank %`), mounted rows (`Mounts`), and React cell renders (`Renders`).
 - **Reference baselines:** **LegendList** and **FlashList**, configured with each library's documented recommended props (`recycleItems`, `getItemType`, `estimatedItemSize`) in the exact same release binary.
 
-## v3.0.0 3-way scroll fluidity shootout (Redmi 10C, 5-rep medians)
+## v3.0.0 3-way scroll fluidity shootout (low-end Android 13, 5-rep medians)
 
 | Scenario | Implementation | Jank | Frame P95 | Overrun | Blank % | Mounts / Renders | JS CPU | UI CPU | Render CPU | Total CPU |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -72,7 +72,7 @@ To validate real-world behavior under tight CPU and GPU budgets, benchmarks run 
 | `flu-chat-g2-prepend` JS CPU | **4.33× less** | **3.63× less** | **3.36× less** | **2.81× less** |
 | `flu-chat-g2-prepend` Total CPU | **1.70× less** | 1.17× less | **1.55× less** | 1.07× less |
 
-## Cold mount latency (Redmi 10C, 5-rep medians)
+## Cold mount latency (low-end Android 13, 5-rep medians)
 
 | Scenario | Implementation | `firstRowLayoutMs` | `listReadyMs` | `contentFrameCommitMs` | Mounted Rows | JS CPU | Total CPU |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -87,7 +87,7 @@ In `mount-dynamic`, NitroList 3.0 reaches `listReadyMs` **2.66× faster than Leg
 
 ## v3.0.0 improvements over v2.x
 
-| Improvement *(Redmi 10C, 5-rep median)* | Before (v2.x / pre-v3.1) | NitroList 3.0.0 | Gain |
+| Improvement *(low-end Android 13, 5-rep median)* | Before (v2.x / pre-v3.1) | NitroList 3.0.0 | Gain |
 | --- | --- | --- | --- |
 | **`flu-feed-g3-busy100` (JSX)** — `jsSlow` `drawDistance` budget fix | 145 jank · 38.0 ms P95 · 1 mount | **3 jank** · **22.04 ms P95** · **0 mounts** | **48× fewer jank frames (-97.9%)** |
 | **`flu-feed100k-g8` (`nativeTemplate`, 5/5 PASS)** — lock-free JSI queue + jump pre-pack | 65.1 ms P95 · 132.8 ms overrun | **27.68 ms P95** · **47.85 ms overrun** | **2.35× faster P95 · 2.78× less overrun** |
@@ -95,7 +95,7 @@ In `mount-dynamic`, NitroList 3.0 reaches `listReadyMs` **2.66× faster than Leg
 
 ## 1,000,000-item `NitroListDataSource` & C++ `SparseLayoutCore`
 
-Measured on physical **Android 13 (`arm64-v8a` release APK, Redmi 10C)** across **5 repetitions**:
+Measured on a **low-end Android 13 device (`arm64-v8a` release APK)** across **5 repetitions**:
 
 | Operation *(1,000,000 items)* | On-Device `NitroListDataSource` (JSX, 5-rep median) | On-Device `NitroListDataSource` (`nativeTemplate` + HW bitmap, 5-rep median) | C++ `SparseLayoutCore` Host Microbench |
 | --- | --- | --- | --- |
