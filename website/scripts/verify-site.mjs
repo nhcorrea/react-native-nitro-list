@@ -120,9 +120,30 @@ if (homeHtml) {
     'application/ld+json',
     'SoftwareSourceCode',
     'nitro-hero-stage',
+    'C++ lists for React Native.',
+    'nl-editorial-grid',
   ]) {
     if (!homeHtml.includes(token)) {
       fail(`dist/index.html is missing "${token}"`);
+    }
+  }
+  for (const unwanted of ['Only requires', 'iOS &amp; Android Fabric', '#eab308', '#10b981']) {
+    if (homeHtml.includes(unwanted)) {
+      fail(`dist/index.html still contains removed token "${unwanted}"`);
+    }
+  }
+}
+
+// Verify built CSS bundles have transitioned away from the old gold/emerald palette
+const astroDir = join(distDir, '_astro');
+if (existsSync(astroDir)) {
+  for (const entry of readdirSync(astroDir)) {
+    if (!entry.endsWith('.css')) continue;
+    const css = readFileSync(join(astroDir, entry), 'utf8');
+    for (const oldColor of ['#eab308', '#fde047', '#10b981', '#047857']) {
+      if (css.toLowerCase().includes(oldColor)) {
+        fail(`dist/_astro/${entry} still contains legacy color ${oldColor}`);
+      }
     }
   }
 }

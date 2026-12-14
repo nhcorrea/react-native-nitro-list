@@ -1,5 +1,5 @@
 ---
-import { INSTALL_COMMAND, PACKAGE_VERSION } from '../config/site';
+import { INSTALL_COMMAND } from '../config/site';
 import HeroStage from './HeroStage.astro';
 
 const { data } = Astro.locals.starlightRoute.entry;
@@ -8,11 +8,6 @@ const { title = data.title, tagline, actions = [] } = data.hero || {};
 
 <section class="nl-hero">
   <div class="nl-hero-copy">
-    <span class="nl-eyebrow">
-      <span class="nl-eyebrow-dot" aria-hidden="true"></span>
-      v{PACKAGE_VERSION} · C++ / Nitro Modules · iOS &amp; Android Fabric
-    </span>
-
     <h1 id="_top" class="nl-hero-title" data-page-title set:html={title} />
 
     {tagline && <p class="nl-hero-tagline" set:html={tagline} />}

@@ -23,7 +23,8 @@ export default defineConfig({
       description: DEFAULT_DESCRIPTION,
       favicon: '/favicon.svg',
       logo: {
-        src: './src/assets/logo.svg',
+        dark: './src/assets/logo-dark.svg',
+        light: './src/assets/logo-light.svg',
         alt: 'NitroList',
         replacesTitle: false,
       },
@@ -47,6 +48,7 @@ export default defineConfig({
       ],
       components: {
         Head: './src/components/Head.astro',
+        Header: './src/components/Header.astro',
         PageTitle: './src/components/PageTitle.astro',
         Hero: './src/components/Hero.astro',
       },

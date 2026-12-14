@@ -12,21 +12,12 @@ const mdHref = `/${cleanId}.md`;
 
 {
   showActions && (
-    <div class="nl-doc-actions" aria-label="AI and Markdown tools">
+    <div class="nl-doc-actions" aria-label="Markdown tools">
       <button type="button" class="nl-doc-btn" data-copy-md={mdHref}>
         Copy Markdown
       </button>
       <a class="nl-doc-link" href={mdHref}>
         View .md
-      </a>
-      <a class="nl-doc-link" href="/llms.txt">
-        llms.txt
-      </a>
-      <a class="nl-doc-link" href="/llms-full.txt">
-        llms-full.txt
-      </a>
-      <a class="nl-doc-link" href="/llms/">
-        AI Guide
       </a>
     </div>
   )

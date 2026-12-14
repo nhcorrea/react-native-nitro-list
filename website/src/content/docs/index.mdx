@@ -1,10 +1,10 @@
 ---
-title: NitroList — Ultra-fast C++ FlatList Replacement for React Native
-description: Ultra-fast C++ drop-in FlatList replacement for React Native (iOS & Android, New Architecture) powered by Nitro Modules — UI-thread scroll host, native image prefetching, and opt-in zero-JS native templates.
+title: NitroList — C++ lists for React Native
+description: Drop-in FlatList replacement for React Native with shared C++ layout, UI-thread recycling, and opt-in zero-JS native templates.
 template: splash
 hero:
-  title: Ultra-fast C++ lists for React Native
-  tagline: A drop-in FlatList replacement powered by Nitro Modules. Layout, double-precision prefix sums, and cell recycling run in shared C++ with a UI-thread native host — plus opt-in zero-JS native templates that hold 0.0% blank frames under 100 ms JS freezes.
+  title: C++ lists for React Native.
+  tagline: Drop-in FlatList replacement with UI-thread recycling and opt-in zero-JS native templates.
   actions:
     - text: Get Started
       link: /getting-started/quick-start/
@@ -12,41 +12,18 @@ hero:
     - text: Benchmarks
       link: /benchmarks/
       variant: secondary
-    - text: llms.txt
-      link: /llms.txt
-      variant: secondary
 ---
 
-import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-<div class="nl-telemetry-strip">
-  <div class="nl-stat-card">
-    <div class="nl-stat-value">0.0%</div>
-    <div class="nl-stat-label">Blank frames under 100 ms JS thread freezes with opt-in <code>nativeTemplate</code></div>
-  </div>
-  <div class="nl-stat-card">
-    <div class="nl-stat-value">10×–31×</div>
-    <div class="nl-stat-label">Fewer JS instructions during flings vs reference lists on Android 13</div>
-  </div>
-  <div class="nl-stat-card">
-    <div class="nl-stat-value">0 px</div>
-    <div class="nl-stat-label">Convergent <code>scrollToIndex</code> error on dynamic-height 100,000-item lists</div>
-  </div>
-  <div class="nl-stat-card">
-    <div class="nl-stat-value">1 peer</div>
-    <div class="nl-stat-label">Only requires <code>react-native-nitro-modules</code> — no Reanimated required</div>
-  </div>
-</div>
+## Drop-in JSX or zero-JS native views
 
-## Drop in, keep your JSX — or go zero-JS
-
+<Tabs>
+  <TabItem label="JSX Drop-in">
 ```tsx
 import { NitroList, type NitroListRenderItem } from '@nhcorrea/react-native-nitro-list';
 
-type Item = { id: string; title: string };
-
 const renderItem: NitroListRenderItem<Item> = ({ item }) => <Row title={item.title} />;
-const keyExtractor = (item: Item) => item.id;
 
 export function Feed({ items }: { items: Item[] }) {
   return (
@@ -54,85 +31,111 @@ export function Feed({ items }: { items: Item[] }) {
       data={items}
       renderItem={renderItem}
       estimatedItemSize={64}
-      keyExtractor={keyExtractor}
+      keyExtractor={(item) => item.id}
       recycleItems
     />
   );
 }
 ```
+  </TabItem>
+  <TabItem label="Zero-JS Native Template">
+```tsx
+import { NitroList, type NativeTemplateConfig } from '@nhcorrea/react-native-nitro-list';
 
-## Built for production React Native apps
+const nativeTemplate: NativeTemplateConfig<Item> = {
+  enabled: true,
+  templates: {
+    default: {
+      type: 'column',
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      children: [{ type: 'text', textField: 'title', fontSize: 15, fontWeight: '600' }],
+    },
+  },
+  extractFields: (item) => ({ title: item.title }),
+};
 
-<CardGrid>
-  <Card title="C++ LayoutCore & SlotPool" icon="rocket">
-    Item sizes, block-indexed double-precision prefix sums (O(log n)), sticky headers, and cell recycling run in shared C++ compiled for both iOS and Android.
-  </Card>
-  <Card title="UI-Thread Native Host" icon="setting">
-    With <code>recycleItems</code>, NitroList attaches directly to <code>UIScrollView</code> (iOS) and <code>ScrollView</code> (Android) so scroll events, MVCP anchoring, and positioning run on the UI thread before draw.
-  </Card>
-  <Card title="Opt-in Zero-JS Templates" icon="lightning">
-    Enable <code>nativeTemplate</code> per list or via feature flag to render recycled Android Views and iOS UIKit Views with zero JS calls during scroll.
-  </Card>
-  <Card title="Chat, Grids & Sections" icon="list-format">
-    Native <code>maintainVisibleContentPosition</code>, <code>anchoredEndSpace</code>, <code>/keyboard</code> chat wrapper, <code>/section-list</code>, sticky headers, and variable-span grids.
-  </Card>
-  <Card title="Directional Image Prefetching" icon="approve-check">
-    Provide <code>getImageUris</code> to warm Fresco (Android) and <code>NSURLSession</code> (iOS) caches ahead of the finger and cancel stale fetches on reversal.
-  </Card>
-  <Card title="First-Class AI & LLM Context" icon="open-book">
-    Consume clean Markdown for every doc page or load the full corpus via <code>/llms.txt</code> and <code>/llms-full.txt</code> in Cursor, Claude Code, and Windsurf.
-  </Card>
-</CardGrid>
+<NitroList
+  data={items}
+  renderItem={renderItem}
+  nativeTemplate={nativeTemplate}
+  estimatedItemSize={64}
+  keyExtractor={(item) => item.id}
+  recycleItems
+/>;
+```
+  </TabItem>
+</Tabs>
 
-## Verified Android 13 benchmark snapshot
+## Built for speed under pressure
 
-Measured across 5 alternating repetitions per scenario on a low-end Android 13 (`arm64-v8a`) release APK using Linux `simpleperf` hardware counters and Android `FrameTimeline`:
+<div class="nl-editorial-grid">
+  <div class="nl-editorial-item">
+    <div>
+      <div class="nl-editorial-index">01</div>
+      <h3 class="nl-editorial-title">C++ LayoutCore &amp; Prefix Sums</h3>
+    </div>
+    <p class="nl-editorial-desc">
+      Block-indexed double-precision prefix sums resolve visible ranges in <code>O(log n)</code> across 100k+ items, with convergent <code>scrollToIndex</code> landing at <code>0 px</code> error.
+    </p>
+    <a class="nl-editorial-link" href="/getting-started/introduction/">Architecture →</a>
+  </div>
 
-| Scenario | NitroList *(JSX default)* | NitroList *(`nativeTemplate`)* | FlashList 2.3.3 | LegendList 3.7.1 |
+  <div class="nl-editorial-item">
+    <div>
+      <div class="nl-editorial-index">02</div>
+      <h3 class="nl-editorial-title">UI-Thread Native Host</h3>
+    </div>
+    <p class="nl-editorial-desc">
+      With <code>recycleItems</code>, scroll events, measurements, <code>maintainVisibleContentPosition</code>, and sticky headers run synchronously on the UI thread before draw.
+    </p>
+    <a class="nl-editorial-link" href="/getting-started/quick-start/">Quick Start →</a>
+  </div>
+
+  <div class="nl-editorial-item">
+    <div>
+      <div class="nl-editorial-index">03</div>
+      <h3 class="nl-editorial-title">Opt-in Zero-JS Templates</h3>
+    </div>
+    <p class="nl-editorial-desc">
+      Render recycled Android Views and iOS UIKit views with zero JS calls during scroll — holding <code>0.0%</code> blank frames even during 100 ms JS thread freezes.
+    </p>
+    <a class="nl-editorial-link" href="/features/native-templates/">Native Templates →</a>
+  </div>
+
+  <div class="nl-editorial-item">
+    <div>
+      <div class="nl-editorial-index">04</div>
+      <h3 class="nl-editorial-title">Chat, Grids &amp; Sections</h3>
+    </div>
+    <p class="nl-editorial-desc">
+      Includes <code>NitroSectionList</code>, <code>KeyboardAwareNitroList</code>, <code>anchoredEndSpace</code> for streaming replies, custom grid spans, and directional <code>getImageUris</code> prefetching.
+    </p>
+    <a class="nl-editorial-link" href="/guides/recipes/">Recipes →</a>
+  </div>
+</div>
+
+## Paired benchmark snapshot
+
+Measured across 5 alternating repetitions on Android 13 (`arm64-v8a` release APK) with Linux `simpleperf` and Android `FrameTimeline`:
+
+| Scenario | NitroList *(JSX)* | NitroList *(`nativeTemplate`)* | FlashList 2.3.3 | LegendList 3.7.1 |
 | --- | --- | --- | --- | --- |
 | **Dynamic feed fling** *(1k mixed)* | **120 M JS** · **0.0% blank** | **26 M JS** · **566 M tot** · **0.0% blank** | 474 M JS · 1,208 M tot | 478 M JS · 1,184 M tot |
 | **100 ms JS freeze** *(`busy100`)* | **2,494 M JS** · 2.6% blank | **2,386 M JS** · **0.0% blank (5/5)** | 2,714 M JS · 2.6%–3.9% blank | 2,768 M JS · 3.2% blank |
 | **3-column photo grid fling** | **324 M JS** · **0.0% blank** | **30 M JS** · **932 M tot** · **0.0% blank** | 778 M JS · 1,674 M tot | 932 M JS · 1,862 M tot |
 | **100,000-item dynamic jump** | **92 M JS** · **0 px (5/5)** | **106 M UI** · **0 px (5/5)** | 2,080 M JS · 0 px (5/5) | 5,870 M JS · 0/5 FAIL |
 
-See the complete 7-scenario methodology and metrics on the [Benchmarks](/benchmarks/) page.
+[View all 7 scenarios & methodology →](/benchmarks/)
 
-<div class="nl-llm-banner">
-  <div>
-    <h3 style="margin: 0 0 0.35rem 0;">Use NitroList documentation inside your AI workflow</h3>
-    <p style="margin: 0; color: var(--sl-color-gray-2);">
-      Every documentation page exposes a raw <code>.md</code> endpoint, alongside structured indexes built to the <code>llmstxt.org</code> specification.
-    </p>
-  </div>
-  <div class="nl-llm-links">
+<div class="nl-ai-strip">
+  <span class="nl-ai-strip-label">
+    <strong>AI &amp; LLM documentation</strong> — clean Markdown context for Cursor, Claude Code, and agents.
+  </span>
+  <div class="nl-ai-strip-links">
     <a class="nl-doc-link" href="/llms.txt">/llms.txt</a>
     <a class="nl-doc-link" href="/llms-full.txt">/llms-full.txt</a>
     <a class="nl-doc-link" href="/llms-small.txt">/llms-small.txt</a>
-    <a class="nl-doc-link" href="/llms/">Read AI Integration Guide →</a>
+    <a class="nl-doc-link" href="/llms/">Guide →</a>
   </div>
 </div>
-
-## Explore the documentation
-
-<CardGrid>
-  <LinkCard
-    title="Quick Start"
-    description="Install NitroList, configure your first recycled list, and avoid the three most common setup pitfalls."
-    href="/getting-started/quick-start/"
-  />
-  <LinkCard
-    title="Migrating from FlatList"
-    description="Prop mapping table and differences from React Native's built-in FlatList."
-    href="/guides/migrating-from-flatlist/"
-  />
-  <LinkCard
-    title="Opt-in Native Templates"
-    description="Render recycled native views directly on the UI thread with zero JS calls during scroll."
-    href="/features/native-templates/"
-  />
-  <LinkCard
-    title="Props & Imperative Handle"
-    description="Full TypeScript reference for NitroListProps, NitroListHandle, /section-list, /keyboard, and /dev."
-    href="/reference/props/"
-  />
-</CardGrid>

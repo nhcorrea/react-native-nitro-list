@@ -107,14 +107,14 @@ export interface DocSectionSpec {
 
 export const DOC_SECTIONS: DocSectionSpec[] = [
   {
-    id: 'start-here',
-    label: 'Start Here',
+    id: 'getting-started',
+    label: 'Getting Started',
     items: [
       {
         slug: 'getting-started/introduction',
         label: 'Introduction',
         summary:
-          'Architecture overview, key highlights, C++ LayoutCore & SlotPool design, and comparison against FlashList v2, LegendList, and FlatList.',
+          'Architecture overview, C++ LayoutCore & SlotPool design, and comparison against FlashList v2, LegendList, and FlatList.',
       },
       {
         slug: 'getting-started/installation',
@@ -128,6 +128,12 @@ export const DOC_SECTIONS: DocSectionSpec[] = [
         summary:
           'Minimal TypeScript usage, the three essential rules (estimatedItemSize, bounded height, recycleItems), and callback stability guidance.',
       },
+      {
+        slug: 'guides/migrating-from-flatlist',
+        label: 'Migrating from FlatList',
+        summary:
+          'Drop-in FlatList compatibility, prop-by-prop differences, and practical migration steps for existing React Native screens.',
+      },
     ],
   },
   {
@@ -135,16 +141,10 @@ export const DOC_SECTIONS: DocSectionSpec[] = [
     label: 'Guides',
     items: [
       {
-        slug: 'guides/migrating-from-flatlist',
-        label: 'Migrating from FlatList',
+        slug: 'features/native-templates',
+        label: 'Native Templates',
         summary:
-          'Drop-in FlatList compatibility, prop-by-prop differences, and practical migration steps for existing React Native screens.',
-      },
-      {
-        slug: 'guides/recipes',
-        label: 'Recipes',
-        summary:
-          'Copy-paste recipes for streaming AI chat, uniform feeds, auto-learned dynamic rows, multi-column grids, sticky headers, and zero-rerender updates.',
+          'Opt-in zero-JS declarative nativeTemplate renderer on Android Views and iOS UIKit with runtime enabled flag and 0.0% blank frames under 100 ms JS stalls.',
       },
       {
         slug: 'guides/chat-and-keyboard',
@@ -153,46 +153,34 @@ export const DOC_SECTIONS: DocSectionSpec[] = [
           'KeyboardAwareNitroList (/keyboard), maintainVisibleContentPosition, alignItemsAtEnd, maintainScrollAtEnd, and anchoredEndSpace for streaming chats.',
       },
       {
-        slug: 'guides/troubleshooting',
-        label: 'Troubleshooting & Warnings',
-        summary:
-          'Symptom/cause table, complete catalog of [nitro-list] development warnings, and Android prepared text layout guidance.',
-      },
-    ],
-  },
-  {
-    id: 'core-features',
-    label: 'Core Features',
-    items: [
-      {
-        slug: 'features/native-templates',
-        label: 'Native Templates (Zero-JS)',
-        summary:
-          'Opt-in zero-JS declarative nativeTemplate renderer on Android Views and iOS UIKit with runtime enabled flag and 0.0% blank frames under 100 ms JS stalls.',
-      },
-      {
         slug: 'features/section-list',
-        label: 'Section List (/section-list)',
+        label: 'Section List',
         summary:
           'NitroSectionList entry point with typed flattened rows, sticky section headers, scrollToLocation, and flattenSections / flatIndexForLocation helpers.',
       },
       {
         slug: 'features/image-prefetching',
-        label: 'Image Prefetching & prepareItem',
+        label: 'Image Prefetching',
         summary:
           'Directional native image prefetching via getImageUris / imagePrefetchConfig, imperative helpers, and experimental prepareItem off-window warm-up.',
       },
       {
         slug: 'features/ui-thread-scroll',
-        label: 'UI-Thread Scroll (Experimental)',
+        label: 'UI-Thread Scroll',
         summary:
           'Reanimated worklet scroll driver (experimentalUiThreadScroll), onScrollWorklet, scrollOffsetSharedValue, and app-side commit flags.',
       },
       {
-        slug: 'features/performance-monitoring',
-        label: 'Performance Monitoring (/dev)',
+        slug: 'guides/recipes',
+        label: 'Recipes',
         summary:
-          'NitroListPerfMonitor snapshots, compile-time instrumentation switches, NitroListBenchmarkScreen, and NitroListDevFlags.',
+          'Copy-paste recipes for streaming AI chat, uniform feeds, auto-learned dynamic rows, multi-column grids, sticky headers, and zero-rerender updates.',
+      },
+      {
+        slug: 'guides/troubleshooting',
+        label: 'Troubleshooting',
+        summary:
+          'Symptom/cause table, complete catalog of [nitro-list] development warnings, and Android prepared text layout guidance.',
       },
     ],
   },
@@ -202,7 +190,7 @@ export const DOC_SECTIONS: DocSectionSpec[] = [
     items: [
       {
         slug: 'reference/props',
-        label: 'Props Reference',
+        label: 'Props',
         summary:
           'Complete NitroListProps API grouped by data rendering, layout, structural components, scroll anchoring, sticky headers, viewability, callbacks, and UI-thread scrolling.',
       },
@@ -213,16 +201,22 @@ export const DOC_SECTIONS: DocSectionSpec[] = [
           'NitroListHandle methods for Promise-based convergent scrolling, layout queries, average item sizes, and native scroll interop.',
       },
       {
+        slug: 'features/performance-monitoring',
+        label: 'Performance Monitor',
+        summary:
+          'NitroListPerfMonitor snapshots, compile-time instrumentation switches, NitroListBenchmarkScreen, and NitroListDevFlags.',
+      },
+      {
         slug: 'reference/exported-types',
-        label: 'Exported Types & Entry Points',
+        label: 'Exported Types',
         summary:
           'All exports and TypeScript types across the root entry point, /section-list, /keyboard, and /dev.',
       },
     ],
   },
   {
-    id: 'performance-and-ai',
-    label: 'Performance & AI',
+    id: 'resources',
+    label: 'Resources',
     items: [
       {
         slug: 'benchmarks',
@@ -232,7 +226,7 @@ export const DOC_SECTIONS: DocSectionSpec[] = [
       },
       {
         slug: 'llms',
-        label: 'LLMs & AI Documentation',
+        label: 'LLMs & AI',
         summary:
           'Machine-readable documentation endpoints (/llms.txt, /llms-full.txt, /llms-small.txt, per-page .md) for Cursor, Claude Code, Windsurf, and AI assistants.',
       },

@@ -1,7 +1,7 @@
 ---
 title: Introduction
 description: Learn how NitroList uses a shared C++ LayoutCore, SlotPool recycling, a UI-thread native scroll host, and opt-in zero-JS templates to replace FlatList on React Native New Architecture.
-section: Start Here
+section: Getting Started
 keywords:
   - nitro list architecture
   - c++ layout engine react native
@@ -19,7 +19,6 @@ Built as a high-performance alternative to `FlatList`, `FlashList`, and `LegendL
 
 - **Fast out of the box with any React JSX (`renderItem`):** Shared C++ layout and recycling pool paired with a UI-thread Native Host keep JS-thread work minimal, eliminate parent container re-renders on scroll, and deliver fast first-viewport paint.
 - **Opt-in Zero-JS Native Templates (`nativeTemplate`):** Render recycled native Android Views (`ViewGroup` + `TextView` + Fresco) and iOS UIKit Views (`UIView` + `UILabel` + `UIImageView`) directly on the UI thread with **zero JS calls during scroll** and **0.0% blank frames even under 100 ms JS stalls**. Toggle on or off per list or via a feature flag (`enabled: true | false`).
-- **Only one required peer dependency:** Requires only `react-native-nitro-modules` — **no Reanimated or Worklets required** unless you opt into `experimentalUiThreadScroll` or worklet callbacks.
 - **100k+ items & pixel-exact `scrollToIndex`:** Double-precision C++ prefix sums resolve ranges in `O(log n)` and converge to **0 px error** on dynamic-height 100k lists — every scroll command returns a `Promise`.
 - **Production chat, grids & sections:** Native UI-thread `maintainVisibleContentPosition` (**0 px drift** on prepends), `anchoredEndSpace`, [`/keyboard`](/guides/chat-and-keyboard/), [`/section-list`](/features/section-list/), multi-column grids with custom `span`, UI-thread sticky headers (`0 dp` lag), and native image prefetching (`getImageUris`).
 
