@@ -186,6 +186,7 @@ internal class NativeTemplateEngine {
     val nativeIdPrefix: String,
     val testIdFieldIdx: Int,
     val imageFieldIndices: IntArray,
+    val imageFieldFixedWidthDp: FloatArray,
     val hwImageFieldIndices: IntArray,
     val roots: Array<NodeSpec>,
   ) {
@@ -846,6 +847,7 @@ internal class NativeTemplateEngine {
     val root: View,
     val bindings: Array<NodeBinding>,
     val pressViews: Array<Pair<View, String>>,
+    val canvasCell: NitroTemplateCanvasCell? = null,
   ) {
     var boundItemIndex = -1
     var boundChunkId = -1
@@ -860,6 +862,8 @@ internal class NativeTemplateEngine {
   // ---- Engine Instance State (Owned by HostSession on UI Thread) ----
 
   private var schema: TemplateSchema? = null
+  private val useCanvasRenderer: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+  private var compiledCanvasTemplates: Array<CompiledCanvasTemplate?>? = null
   private val dataStore = DataStore()
   private var containerViewTag = -1
   private var containerView: ViewGroup? = null
@@ -905,6 +909,7 @@ internal class NativeTemplateEngine {
     requestedChunkTimesMs.clear()
     lastPrefetchStart = -1
     lastPrefetchEnd = -1
+    compiledCanvasTemplates = null
     schema = parseSchema(schemaJson)
   }
 
@@ -914,8 +919,8 @@ internal class NativeTemplateEngine {
       lastPrefetchStart = -1
       lastPrefetchEnd = -1
     } else {
-      val firstBucket = startIndex / 512
-      val lastBucket = (startIndex + count - 1) / 512
+      val firstBucket = startIndex / 256
+      val lastBucket = (startIndex + count - 1) / 256
       for (b in firstBucket..lastBucket) {
         requestedChunkTimesMs.delete(b)
       }
@@ -938,12 +943,18 @@ internal class NativeTemplateEngine {
         if (shifted in 0 until totalCount) {
           cell.boundItemIndex = shifted
           cell.currentPressItemIndex = shifted
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            cell.canvasCell?.setItemIndexForPress(shifted)
+          }
           if (updatePrefixTag) {
             cell.root.setTag(R.id.view_tag_native_id, "${curSchema!!.nativeIdPrefix}$shifted")
           }
         } else {
           cell.boundItemIndex = -1
           cell.currentPressItemIndex = -1
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            cell.canvasCell?.setItemIndexForPress(-1)
+          }
         }
       }
     }
@@ -956,6 +967,7 @@ internal class NativeTemplateEngine {
     requestedChunkTimesMs.clear()
     lastPrefetchStart = -1
     lastPrefetchEnd = -1
+    compiledCanvasTemplates = null
     schema = null
     containerViewTag = -1
     containerView = null
@@ -1234,13 +1246,13 @@ internal class NativeTemplateEngine {
       }
     }
 
-    // Step 4: On-demand chunk pull for large datasets (>4096 items) + proactive boundary prefetch
+    // Step 4: On-demand chunk pull for windowed datasets (>256 items) + proactive boundary prefetch
     if (!suppressDataRequest && dataStore.totalCount > 0 && dataRequestHandler != null) {
       if (missingMin <= missingMax) {
         requestMissingChunk(missingMin, missingMax)
-      } else if (maxActiveItem >= minActiveItem && dataStore.totalCount > 4096) {
-        val ahead = min(dataStore.totalCount - 1, maxActiveItem + 96)
-        val behind = max(0, minActiveItem - 96)
+      } else if (maxActiveItem >= minActiveItem && dataStore.totalCount > 256) {
+        val ahead = min(dataStore.totalCount - 1, maxActiveItem + 48)
+        val behind = max(0, minActiveItem - 48)
         if (dataStore.findChunk(ahead) == null) {
           requestMissingChunk(ahead, ahead)
         } else if (dataStore.findChunk(behind) == null) {
@@ -1249,9 +1261,14 @@ internal class NativeTemplateEngine {
       }
     }
 
-    // Step 5: Native UI-thread Fresco bitmap-cache prefetch for lookahead items (0 JS calls!)
+    // Step 5: Native UI-thread bitmap-cache prefetch for lookahead items (0 JS calls!)
     if (curSchema.imageFieldIndices.isNotEmpty() && maxActiveItem >= minActiveItem) {
-      prefetchLookahead(curSchema, context, minActiveItem, maxActiveItem, parentWidthPx)
+      val defaultSlotW = if (numColumns > 1) {
+        ((parentWidthPx.toDouble() / numColumns.toDouble()).roundToInt() - crossGapPx).coerceAtLeast(1)
+      } else {
+        parentWidthPx
+      }
+      prefetchLookahead(curSchema, context, minActiveItem, maxActiveItem, defaultSlotW, densityF)
     }
 
     return SyncResult(
@@ -1270,13 +1287,13 @@ internal class NativeTemplateEngine {
     if (total <= 0) return
     val clampedMin = minIdx.coerceIn(0, total - 1)
     val clampedMax = maxIdx.coerceIn(clampedMin, total - 1)
-    val bucket = clampedMin / 512
+    val bucket = clampedMin / 256
     val now = SystemClock.uptimeMillis()
     val last = requestedChunkTimesMs.get(bucket, 0L)
     if (last > 0L && now - last < 1000L) return
     requestedChunkTimesMs.put(bucket, now)
-    val reqStart = bucket * 512
-    val reqEnd = min(total, max(reqStart + 1024, ((clampedMax / 512) + 1) * 512))
+    val reqStart = bucket * 256
+    val reqEnd = min(total, max(reqStart + 256, ((clampedMax / 256) + 1) * 256))
     val reqCount = reqEnd - reqStart
     if (reqCount > 0) {
       handler.invoke(reqStart.toDouble(), reqCount.toDouble())
@@ -1288,7 +1305,8 @@ internal class NativeTemplateEngine {
     context: Context,
     minActive: Int,
     maxActive: Int,
-    parentWidthPx: Int,
+    slotWidthPx: Int,
+    densityF: Float,
   ) {
     val lookBehind = if (numColumns > 1) numColumns * 3 else 4
     val lookAhead = if (numColumns > 1) numColumns * 5 else 8
@@ -1299,13 +1317,34 @@ internal class NativeTemplateEngine {
     val prevEnd = lastPrefetchEnd
     lastPrefetchStart = start
     lastPrefetchEnd = end
+    val imgFields = curSchema.imageFieldIndices
+    val fixedWidths = curSchema.imageFieldFixedWidthDp
+
+    if (useCanvasRenderer && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      for (idx in start..end) {
+        if (idx in prevStart..prevEnd) continue
+        val chunk = dataStore.findChunk(idx) ?: continue
+        val local = idx - chunk.startIndex
+        for (fi in imgFields.indices) {
+          val f = imgFields[fi]
+          val off = chunk.getStringOffset(local, f)
+          if (off < 0 || !chunk.markPrefetched(off)) continue
+          val rawUri = chunk.getString(local, f) ?: continue
+          if (rawUri.isEmpty()) continue
+          val fixedDp = if (fi < fixedWidths.size) fixedWidths[fi] else -1f
+          val reqW = if (fixedDp > 0f) (fixedDp * densityF).roundToInt() else slotWidthPx
+          val bucket = NitroTemplateBitmapCache.quantizeBucket(reqW)
+          NitroTemplateBitmapCache.prefetch(context, rawUri, bucket)
+        }
+      }
+      return
+    }
+
     val pipeline = try {
       Fresco.getImagePipeline()
     } catch (_: Throwable) {
       return
     }
-    val imgFields = curSchema.imageFieldIndices
-    val targetW = if (numColumns > 1) parentWidthPx / numColumns else parentWidthPx
     for (idx in start..end) {
       if (idx in prevStart..prevEnd) continue
       val chunk = dataStore.findChunk(idx) ?: continue
@@ -1317,8 +1356,8 @@ internal class NativeTemplateEngine {
           localIdx = local,
           fieldIdx = f,
           context = context,
-          resizeW = targetW,
-          resizeH = targetW,
+          resizeW = slotWidthPx,
+          resizeH = slotWidthPx,
           hardwareBitmap = curSchema.isHwImageField(f),
         ) ?: continue
         val inCache = try {
@@ -1360,6 +1399,12 @@ internal class NativeTemplateEngine {
       if (testId != null) {
         cell.root.setTag(R.id.react_test_id, testId)
       }
+    }
+
+    val canvas = cell.canvasCell
+    if (canvas != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      canvas.bind(itemIndex, localIdx, chunk, slotWidthPx)
+      return
     }
 
     val bindings = cell.bindings
@@ -1472,6 +1517,30 @@ internal class NativeTemplateEngine {
     tmplIdx: Int,
     density: Float,
   ): PooledCell {
+    if (useCanvasRenderer && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val curSchema = schema
+      val rootCount = curSchema?.roots?.size ?: (tmplIdx + 1)
+      var cache = compiledCanvasTemplates
+      if (cache == null || cache.size < rootCount) {
+        cache = arrayOfNulls(rootCount)
+        compiledCanvasTemplates = cache
+      }
+      val compiled = cache[tmplIdx] ?: CompiledCanvasTemplate.compile(
+        rootSpec = rootSpec,
+        density = density,
+        scaledDensity = context.resources.displayMetrics.scaledDensity,
+      ).also { cache[tmplIdx] = it }
+      val canvasCell = NitroTemplateCanvasCell(context, compiled) { idx, action ->
+        pressHandler?.invoke(idx.toDouble(), action)
+      }
+      return PooledCell(
+        templateIdx = tmplIdx,
+        root = canvasCell,
+        bindings = emptyArray(),
+        pressViews = emptyArray(),
+        canvasCell = canvasCell,
+      )
+    }
     val bindings = ArrayList<NodeBinding>(8)
     val pressViews = ArrayList<Pair<View, String>>(2)
     val root = buildView(context, rootSpec, density, bindings, pressViews)
@@ -1640,7 +1709,19 @@ internal class NativeTemplateEngine {
     val roots = Array(tmplsArr.length()) { i ->
       parseNode(tmplsArr.getJSONObject(i).getJSONObject("root"))
     }
-    return TemplateSchema(ns, nn, nidF, nidP, tidF, imgFs, hwImgFs, roots)
+    val fixedWidths = FloatArray(imgFs.size) { -1f }
+    fun collectFixedWidths(node: NodeSpec) {
+      if (node.type == "image" && node.uriField >= 0 && node.widthDp > 0f) {
+        for (i in imgFs.indices) {
+          if (imgFs[i] == node.uriField && fixedWidths[i] <= 0f) {
+            fixedWidths[i] = node.widthDp
+          }
+        }
+      }
+      for (child in node.children) collectFixedWidths(child)
+    }
+    for (r in roots) collectFixedWidths(r)
+    return TemplateSchema(ns, nn, nidF, nidP, tidF, imgFs, fixedWidths, hwImgFs, roots)
   }
 
   private fun parseNode(obj: JSONObject): NodeSpec {

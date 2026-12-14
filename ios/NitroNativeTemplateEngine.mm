@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -137,6 +138,48 @@ UIImage* loadLocalImageSync(NSString* rawUri) {
   return nil;
 }
 
+using NLImageCompletion = void (^)(UIImage* _Nullable image);
+
+std::mutex& sharedInFlightImageMutex() {
+  static std::mutex mu;
+  return mu;
+}
+
+NSMutableDictionary<NSString*, NSMutableArray<NLImageCompletion>*>* sharedInFlightImageRequests() {
+  static NSMutableDictionary<NSString*, NSMutableArray<NLImageCompletion>*>* map = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    map = [NSMutableDictionary dictionaryWithCapacity:32];
+  });
+  return map;
+}
+
+void finishTemplateImageRequest(NSString* rawUri, UIImage* _Nullable image) {
+  if (image != nil) {
+    [sharedTemplateImageCache() setObject:image forKey:rawUri cost:estimateImageCost(image)];
+  }
+  NSArray<NLImageCompletion>* waiters = nil;
+  {
+    std::lock_guard<std::mutex> lock(sharedInFlightImageMutex());
+    NSMutableDictionary<NSString*, NSMutableArray<NLImageCompletion>*>* map =
+        sharedInFlightImageRequests();
+    NSMutableArray<NLImageCompletion>* list = map[rawUri];
+    if (list != nil) {
+      if (list.count > 0) {
+        waiters = [list copy];
+      }
+      [map removeObjectForKey:rawUri];
+    }
+  }
+  if (waiters != nil && waiters.count > 0) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      for (NLImageCompletion cb in waiters) {
+        cb(image);
+      }
+    });
+  }
+}
+
 void fetchTemplateImage(NSString* rawUri, void (^completion)(UIImage* _Nullable image)) {
   if (rawUri == nil || rawUri.length == 0) {
     if (completion != nil) completion(nil);
@@ -148,23 +191,44 @@ void fetchTemplateImage(NSString* rawUri, void (^completion)(UIImage* _Nullable 
     if (completion != nil) completion(cached);
     return;
   }
+
+  // Coalesce concurrent requests (prefetch + multiple visible cells) for the same URI.
+  bool shouldStart = false;
+  UIImage* raceHit = nil;
+  {
+    std::lock_guard<std::mutex> lock(sharedInFlightImageMutex());
+    raceHit = [cache objectForKey:rawUri];
+    if (raceHit == nil) {
+      NSMutableDictionary<NSString*, NSMutableArray<NLImageCompletion>*>* map =
+          sharedInFlightImageRequests();
+      NSMutableArray<NLImageCompletion>* existing = map[rawUri];
+      if (existing != nil) {
+        if (completion != nil) [existing addObject:[completion copy]];
+        shouldStart = false;
+      } else {
+        NSMutableArray<NLImageCompletion>* list = [NSMutableArray arrayWithCapacity:2];
+        if (completion != nil) [list addObject:[completion copy]];
+        map[rawUri] = list;
+        shouldStart = true;
+      }
+    }
+  }
+  if (raceHit != nil) {
+    if (completion != nil) completion(raceHit);
+    return;
+  }
+  if (!shouldStart) return;
+
   if (![rawUri hasPrefix:@"http://"] && ![rawUri hasPrefix:@"https://"]) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
       UIImage* loaded = decodeImageOffThread(loadLocalImageSync(rawUri));
-      if (loaded != nil) {
-        [cache setObject:loaded forKey:rawUri cost:estimateImageCost(loaded)];
-      }
-      if (completion != nil) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-          completion(loaded);
-        });
-      }
+      finishTemplateImageRequest(rawUri, loaded);
     });
     return;
   }
   NSURL* url = [NSURL URLWithString:rawUri];
   if (url == nil) {
-    if (completion != nil) completion(nil);
+    finishTemplateImageRequest(rawUri, nil);
     return;
   }
   NSMutableURLRequest* req =
@@ -179,15 +243,8 @@ void fetchTemplateImage(NSString* rawUri, void (^completion)(UIImage* _Nullable 
               if (error == nil && data != nil && data.length > 0) {
                 UIImage* raw = [UIImage imageWithData:data];
                 decoded = decodeImageOffThread(raw);
-                if (decoded != nil) {
-                  [cache setObject:decoded forKey:rawUri cost:estimateImageCost(decoded)];
-                }
               }
-              if (completion != nil) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                  completion(decoded);
-                });
-              }
+              finishTemplateImageRequest(rawUri, decoded);
             }];
   [task resume];
 }
@@ -610,6 +667,25 @@ private:
 - (void)nlSetTextString:(NSString*)text;
 @end
 
+static NSParagraphStyle* cachedParagraphStyle(CGFloat lineHeight, BOOL truncates) {
+  static NSMutableDictionary<NSNumber*, NSParagraphStyle*>* psCache = nil;
+  if (psCache == nil) psCache = [NSMutableDictionary dictionaryWithCapacity:16];
+  const int64_t keyVal = (static_cast<int64_t>(std::llround(lineHeight * 10.0)) << 1) |
+                         (truncates ? 1LL : 0LL);
+  NSNumber* key = @(keyVal);
+  NSParagraphStyle* existing = psCache[key];
+  if (existing != nil) return existing;
+  NSMutableParagraphStyle* ps = [[NSMutableParagraphStyle alloc] init];
+  ps.minimumLineHeight = lineHeight;
+  ps.maximumLineHeight = lineHeight;
+  ps.lineBreakMode = truncates ? NSLineBreakByTruncatingTail : NSLineBreakByWordWrapping;
+  NSParagraphStyle* immutable = [ps copy];
+  if (psCache.count < 64) {
+    psCache[key] = immutable;
+  }
+  return immutable;
+}
+
 @implementation NLTemplateLabel
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -626,10 +702,7 @@ private:
 - (void)nlSetTextString:(NSString*)text {
   NSString* safe = text != nil ? text : @"";
   if (_nlLineHeight > 0.0) {
-    NSMutableParagraphStyle* ps = [[NSMutableParagraphStyle alloc] init];
-    ps.minimumLineHeight = _nlLineHeight;
-    ps.maximumLineHeight = _nlLineHeight;
-    ps.lineBreakMode = self.numberOfLines > 0 ? NSLineBreakByTruncatingTail : NSLineBreakByWordWrapping;
+    NSParagraphStyle* ps = cachedParagraphStyle(_nlLineHeight, self.numberOfLines > 0);
     self.attributedText = [[NSAttributedString alloc]
         initWithString:safe
             attributes:@{
@@ -706,6 +779,60 @@ private:
 }
 
 @end
+
+// Bounded CTLine cache (256 entries) for repeated single-line CoreText strings (authors, badges, timestamps).
+@interface NLTemplateCachedCTLine : NSObject
+@property(nonatomic, assign) CGFloat ascent;
+@property(nonatomic, assign) CGFloat descent;
+@property(nonatomic, assign) CGFloat leading;
+@property(nonatomic, assign) CGFloat intrinsicWidth;
+@property(nonatomic, assign) CGFloat glyphMinY;
+@property(nonatomic, assign) CGFloat glyphMaxY;
+- (instancetype)initWithLine:(CTLineRef)line;
+- (CTLineRef)line;
+@end
+
+@implementation NLTemplateCachedCTLine {
+  CTLineRef _line;
+}
+- (instancetype)initWithLine:(CTLineRef)line {
+  if ((self = [super init])) {
+    _line = line != NULL ? (CTLineRef)CFRetain(line) : NULL;
+  }
+  return self;
+}
+- (void)dealloc {
+  if (_line != NULL) {
+    CFRelease(_line);
+    _line = NULL;
+  }
+}
+- (CTLineRef)line {
+  return _line;
+}
+@end
+
+static NSCache<NSString*, NLTemplateCachedCTLine*>* sharedCoreTextLineCache() {
+  static NSCache<NSString*, NLTemplateCachedCTLine*>* cache = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    cache = [[NSCache alloc] init];
+    cache.countLimit = 256;
+  });
+  return cache;
+}
+
+static uint32_t rgbaPackColor(UIColor* color) {
+  CGFloat r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+  if ([color getRed:&r green:&g blue:&b alpha:&a]) {
+    const uint32_t ri = static_cast<uint32_t>(std::lround(std::clamp<CGFloat>(r, 0.0, 1.0) * 255.0));
+    const uint32_t gi = static_cast<uint32_t>(std::lround(std::clamp<CGFloat>(g, 0.0, 1.0) * 255.0));
+    const uint32_t bi = static_cast<uint32_t>(std::lround(std::clamp<CGFloat>(b, 0.0, 1.0) * 255.0));
+    const uint32_t ai = static_cast<uint32_t>(std::lround(std::clamp<CGFloat>(a, 0.0, 1.0) * 255.0));
+    return (ri << 24) | (gi << 16) | (bi << 8) | ai;
+  }
+  return static_cast<uint32_t>(color.hash);
+}
 
 @interface NLTemplateCoreTextView : UIView <NLTemplateTextNode>
 @property(nonatomic, assign) CGFloat nlMarginTop;
@@ -847,6 +974,31 @@ private:
   if (!_lineDirty && _drawnMaxWidth >= 0.0 && std::abs(_drawnMaxWidth - avail) < 0.25) {
     return;
   }
+  const int32_t availBucket = static_cast<int32_t>(std::lround(avail));
+  NSString* cacheKey = nil;
+  if (_text.length > 0 && _text.length <= 160) {
+    cacheKey = [NSString stringWithFormat:@"%@|%.1f|%u|%d|%@",
+                                          _font.fontName,
+                                          _font.pointSize,
+                                          rgbaPackColor(_textColor),
+                                          availBucket,
+                                          _text];
+    NLTemplateCachedCTLine* hit = [sharedCoreTextLineCache() objectForKey:cacheKey];
+    if (hit != nil && hit.line != NULL) {
+      if (_drawnLine != NULL) CFRelease(_drawnLine);
+      _drawnLine = (CTLineRef)CFRetain(hit.line);
+      _ascent = hit.ascent;
+      _descent = hit.descent;
+      _leading = hit.leading;
+      _intrinsicWidth = hit.intrinsicWidth;
+      _glyphMinY = hit.glyphMinY;
+      _glyphMaxY = hit.glyphMaxY;
+      _drawnMaxWidth = avail;
+      _lineDirty = NO;
+      [_lineLayer setCTLine:_drawnLine];
+      return;
+    }
+  }
   [self ensureFullLine];
   if (_drawnLine != NULL) {
     CFRelease(_drawnLine);
@@ -873,6 +1025,16 @@ private:
     }
   } else {
     _drawnLine = (CTLineRef)CFRetain(_fullLine);
+  }
+  if (cacheKey != nil && _drawnLine != NULL) {
+    NLTemplateCachedCTLine* entry = [[NLTemplateCachedCTLine alloc] initWithLine:_drawnLine];
+    entry.ascent = _ascent;
+    entry.descent = _descent;
+    entry.leading = _leading;
+    entry.intrinsicWidth = _intrinsicWidth;
+    entry.glyphMinY = _glyphMinY;
+    entry.glyphMaxY = _glyphMaxY;
+    [sharedCoreTextLineCache() setObject:entry forKey:cacheKey];
   }
   [_lineLayer setCTLine:_drawnLine];
 }
@@ -1359,8 +1521,8 @@ struct PooledCell {
     _lastPrefetchStart = -1;
     _lastPrefetchEnd = -1;
   } else {
-    const int32_t firstBucket = startIndex / 512;
-    const int32_t lastBucket = (startIndex + count - 1) / 512;
+    const int32_t firstBucket = startIndex / 256;
+    const int32_t lastBucket = (startIndex + count - 1) / 256;
     for (int32_t b = firstBucket; b <= lastBucket; ++b) {
       _requestedChunkTimes.erase(b);
     }
@@ -1657,13 +1819,13 @@ struct PooledCell {
   const int32_t total = _dataStore.totalCount;
   const int32_t cMin = std::max(0, std::min(total - 1, minIdx));
   const int32_t cMax = std::max(cMin, std::min(total - 1, maxIdx));
-  const int32_t bucket = cMin / 512;
+  const int32_t bucket = cMin / 256;
   const CFTimeInterval now = CACurrentMediaTime();
   auto it = _requestedChunkTimes.find(bucket);
   if (it != _requestedChunkTimes.end() && (now - it->second) < 1.0) return;
   _requestedChunkTimes[bucket] = now;
-  const int32_t reqStart = bucket * 512;
-  const int32_t reqEnd = std::min(total, std::max(reqStart + 1024, ((cMax / 512) + 1) * 512));
+  const int32_t reqStart = bucket * 256;
+  const int32_t reqEnd = std::min(total, std::max(reqStart + 256, ((cMax / 256) + 1) * 256));
   const int32_t reqCount = reqEnd - reqStart;
   if (reqCount > 0) {
     _dataRequestHandler(static_cast<double>(reqStart), static_cast<double>(reqCount));
@@ -1915,9 +2077,9 @@ struct PooledCell {
   if (!suppressDataRequest && _dataStore.totalCount > 0 && _dataRequestHandler) {
     if (missingMin <= missingMax) {
       [self requestMissingChunkMin:missingMin max:missingMax];
-    } else if (maxActiveItem >= minActiveItem && _dataStore.totalCount > 4096) {
-      const int32_t ahead = std::min(_dataStore.totalCount - 1, maxActiveItem + 96);
-      const int32_t behind = std::max(0, minActiveItem - 96);
+    } else if (maxActiveItem >= minActiveItem && _dataStore.totalCount > 256) {
+      const int32_t ahead = std::min(_dataStore.totalCount - 1, maxActiveItem + 48);
+      const int32_t behind = std::max(0, minActiveItem - 48);
       if (_dataStore.findChunk(ahead) == nullptr) {
         [self requestMissingChunkMin:ahead max:ahead];
       } else if (_dataStore.findChunk(behind) == nullptr) {
