@@ -22,16 +22,17 @@ Built as a high-performance alternative to `FlatList`, `FlashList`, and `LegendL
 
 ## Highlights
 
-- **Fast out of the box with any React JSX (`renderItem`):** Shared C++ layout and recycling pool paired with a UI-thread Native Host keep JS-thread work minimal, eliminate parent container re-renders on scroll, and deliver fast first-viewport paint.
-- **Opt-in Zero-JS Native Templates (`nativeTemplate`):** Render recycled native Android Views (`ViewGroup` + `TextView` + Fresco) and iOS UIKit Views (`UIView` + `UILabel` + `UIImageView`) directly on the UI thread with **zero JS calls during scroll** and **0.0% blank frames even under 100 ms JS stalls**. Toggle on or off per list or via a feature flag (`enabled: true | false`).
-- **100k+ items & pixel-exact `scrollToIndex`:** Double-precision C++ prefix sums resolve ranges in `O(log n)` and converge to **0 px error** on dynamic-height 100k lists — every scroll command returns a `Promise`.
-- **Production chat, grids & sections:** Native UI-thread `maintainVisibleContentPosition` (**0 px drift** on prepends), `anchoredEndSpace`, [`/keyboard`](/guides/chat-and-keyboard/), [`/section-list`](/features/section-list/), multi-column grids with custom `span`, UI-thread sticky headers (`0 dp` lag), and native image prefetching (`getImageUris`).
+- **Fast out of the box with any React JSX (`renderItem`):** Shared C++ layout and recycling pool paired with a UI-thread Native Host keep JS-thread work minimal, eliminate parent container re-renders on scroll, and deliver fast first-viewport paint. Opt into `hideItemsUntilMeasured` and `preventBlanking` to cut blank frames by **80%** under 100 ms JS freezes in pure JSX.
+- **1,000,000-item `NitroListDataSource` & sparse C++ layout:** Virtualized `dataSource` backed by a C++ B-tree / piece-tree (`SparseLayoutCore`) handles **1,000,000 items** with **8.94 ms** mount (`9` `getItem` calls, `1` parent render, `72 B` C++ layout footprint), **0.407 ms** anchored prepends (`0 px` drift, `0` parent renders), and **0 px** `scrollToIndex(500_000)` error — plus automatic sparse lazy mode for plain `data` arrays with `>= 20,000` items.
+- **Opt-in Zero-JS Native Templates (`nativeTemplate`):** Render recycled native Android Views (`ViewGroup` + `TextView` + Fresco, with opt-in `androidHardwareBitmap` saving **~14 MB / ~11% PSS**) and iOS UIKit Views (`UIView` + `UILabel` / opt-in 1-line `CoreText` + `UIImageView`) directly on the UI thread with **zero JS calls during scroll** and **0.0% blank frames even under 100 ms JS stalls**. Toggle on or off per list or via a feature flag (`enabled: true | false`).
+- **Pixel-exact `scrollToIndex` & clean resets (`dataKey`):** Double-precision C++ prefix sums resolve ranges in `O(log n)` and converge to **0 px error** on dynamic-height 100k–1M lists — every scroll command returns a `Promise`, supports `viewPositionFallback`, and `dataKey` resets list state cleanly across screen/conversation switches.
+- **Production chat, grids & sections:** Native UI-thread `maintainVisibleContentPosition` (**0 px drift** on prepends), `maintainScrollAtEnd` (**0 px drift** across 600 streaming updates), `anchoredEndSpace`, [`/keyboard`](/guides/chat-and-keyboard/), [`/section-list`](/features/section-list/), multi-column grids with custom `span`, UI-thread sticky headers (`0 dp` lag), and native image prefetching (`getImageUris`).
 
 ## Why it's fast
 
-### Shared C++ `LayoutCore` & `SlotPool`
+### Shared C++ `LayoutCore`, `SparseLayoutCore` & `SlotPool`
 
-Item sizes, prefix offsets, total content size, sticky headers, and the slot recycling pool live in a shared C++ core compiled into both iOS and Android (`LayoutCore` + `SlotPool`). Resolving which items belong on screen is a binary search over block-indexed double-precision prefix sums (`O(log n)`), so a 100k-item list resolves its range in the same time as a 1k-item list and positions its last item to the exact pixel.
+Item sizes, prefix offsets, total content size, sticky headers, and the slot recycling pool live in a shared C++ core compiled into both iOS and Android (`LayoutCore` + `SparseLayoutCore` + `SlotPool`). Resolving which items belong on screen is a binary search over block-indexed double-precision prefix sums (`O(log n)`), and large datasets (`dataSource` or plain arrays `>= 20,000` items) switch to a C++ piece-tree that compresses unmeasured runs into uniform segments (`O(log B)` `splice`, `move`, and `update` mutations) so a 1,000,000-item list mounts in milliseconds and positions its target item to the exact pixel.
 
 ### Native UI-thread scroll host
 
@@ -62,11 +63,13 @@ The engaged range extends in the direction of travel, a fling is projected ahead
 | Capability | NitroList | FlashList v2 | LegendList | FlatList |
 | --- | :---: | :---: | :---: | :---: |
 | C++ layout engine & recycling pool (JSI / Nitro) | Yes | JS / native view | JS | JS |
+| 1M-item sparse C++ piece-tree & `dataSource` mutations | Yes (O(log B)) | No | No | No |
 | UI-thread scroll, measurement, MVCP & sticky host | Yes (built-in) | Partial | Partial | No |
+| Opt-in Zero-Blank JSX (`hideItemsUntilMeasured` + `preventBlanking`) | Yes | No | Partial | No |
 | Opt-in Zero-JS native cell templates (`nativeTemplate`) | Yes (Android + iOS) | No | No | No |
 | Native directional image prefetch (`getImageUris`) | Yes (Fresco / URLSession) | No | No | No |
 | Works without Reanimated / Worklets | Yes | Yes | Yes | Yes |
-| Convergent `Promise` `scrollToIndex` on 100k dynamic items | Yes (0 px) | Yes | Approximate | Needs `getItemLayout` |
+| Convergent `Promise` `scrollToIndex` on 100k–1M dynamic items | Yes (0 px) | Yes | Approximate | Needs `getItemLayout` |
 
 <Aside type="tip" title="Ready to install?">
   Continue to [Installation](/getting-started/installation/) or jump straight to the [Quick Start](/getting-started/quick-start/) guide.

@@ -21,7 +21,8 @@ faq:
 | Symptom | Likely cause |
 | --- | --- |
 | **Nothing renders** | The viewport measures `0` — give the list a bounded height (`flex: 1` inside a flex parent, or an explicit height). |
-| **Blank space during fast scrolls** | Raise `drawDistance` (default `250`), turn on `recycleItems`, use `nativeTemplate` for data-driven cells, or simplify off-idle cells with `adaptiveRenderMode`. |
+| **Blank space during fast scrolls** | Raise `drawDistance` (default `250`), turn on `recycleItems`, enable opt-in `preventBlanking` + `hideItemsUntilMeasured` for JSX lists, use `nativeTemplate` for data-driven cells, or simplify off-idle cells with `adaptiveRenderMode`. |
+| **Stale scroll position when switching chats/tabs** | Pass `dataKey={conversationId}` (or active tab ID) to reset scroll position, measurements, and sticky state cleanly without remounting the `ScrollView`. |
 | **Scroll position jumps after data updates** | Add a `keyExtractor`; for prepends, enable `maintainVisibleContentPosition={{ data: true }}`. |
 | **Items overlap or leave gaps** | `getFixedItemSize` disagrees with the real rendered cell layout — check the `[nitro-list]` dev warning. |
 | **Rows re-render on every data update** | Pass a stable `itemsAreEqual`, and keep `renderItem` referentially stable (`useCallback` or module scope). |
@@ -43,3 +44,6 @@ Dev builds print a one-time `[nitro-list]` warning — along with the suggested 
 8. **A plain JS `onScroll` callback under `experimentalUiThreadScroll`** — prefer `onScrollWorklet`.
 9. **`renderItem` changing identity on 10 consecutive renders** — every mounted cell re-renders each time.
 10. **`recycleItems` left unset** on a list that has mounted 100 new cells after its first window — every entering item creates native views from scratch. Set `recycleItems`, or explicitly pass `recycleItems={false}` to keep fresh cells and silence the warning.
+11. **Slow JS render exceeding the 120 Hz frame budget (`> 8.333 ms`)** — sampled cleanly in `__DEV__` to surface heavy cell renders early.
+
+Hidden `0×0` list containers (for example inactive tabs or `display: 'none'`) automatically preserve existing measured sizes and type means instead of corrupting estimates with `0 dp` samples.

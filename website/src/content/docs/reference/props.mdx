@@ -14,8 +14,9 @@ keywords:
 
 | Prop | Type | Description |
 | --- | --- | --- |
-| `data` | `ReadonlyArray<T> \| null \| undefined` | The items to render. |
-| `renderItem` | `({ item, index, target, renderMode }) => ReactElement \| null` | Renders one cell. `target` is `'Cell'` or `'StickyHeader'`; `renderMode` is present only when `adaptiveRenderMode` is enabled. |
+| `data` | `ReadonlyArray<T> \| null \| undefined` | The items to render. Arrays with `>= 20,000` items automatically engage C++ sparse lazy layout (`SparseLayoutCore`) to avoid upfront `O(N)` scanning. |
+| `dataSource` | `NitroListDataSource<T>` | Virtualized external data source for 100k–1M+ lists and incremental `O(log B)` `splice`/`move`/`update`/`reset` mutations without allocating or diffing a JS array. Takes precedence over `data`. See [1M+ Items & Zero-Blank](/features/data-source/). |
+| `renderItem` | `({ item, index, target, renderMode }) => ReactElement \| null` | Renders one cell. `target` is `'Cell'` or `'StickyHeader'`; `renderMode` is present only when `adaptiveRenderMode` is enabled. With `dataSource`, `item` may be `undefined` for unloaded indices so you can render a placeholder. |
 | `estimatedItemSize` | `number` | **Required.** Estimated cell size in dp (height when vertical, width when `horizontal`). |
 | `keyExtractor` | `(item, index) => string` | Stable identity per item. Strongly recommended for prepend/insert tracking and `maintainVisibleContentPosition`; without it, data changes drop measured sizes back to estimates. |
 | `getItemType` | `(item, index) => string \| number` | Segments recycling pools and React keys by cell type so a header is never recycled into a row cell, and gives each type its own size statistics. |
@@ -23,6 +24,7 @@ keywords:
 | `autoFixedItemSizes` | `boolean` | Opt-in (requires `getItemType`). After at least 32 near-identical samples, a type uses a learned fixed size scoped by tag, cross-axis constraints, font scale, and list/template instance, while keeping `onLayout` verification. Disabled when `overrideItemLayout` is set. |
 | `itemsAreEqual` | `(prev, next, index) => boolean` | Prevents row re-renders when a new data array carries equal items. Always uses the latest function without requiring a stable identity. Compare visual content only (key equality is guaranteed). |
 | `dataVersion` | `unknown` | Escape hatch for in-place array mutations: changing this value forces NitroList to treat `data` as changed even when array identity is unchanged. |
+| `dataKey` | `string \| number` | Logical dataset identity (for example `conversationId` or active tab). Changing `dataKey` cleanly resets scroll position, measurements, sticky state, and pending scroll commands without remounting the native `ScrollView`. |
 | `getImageUris` | `(item, index) => string \| readonly string[] \| null \| undefined` | Supplies image URIs per item so the native host prefetches lookahead images into Fresco (Android) or `NSURLSession` cache (iOS) in the scroll direction and cancels stale requests on reversal. |
 | `imagePrefetchConfig` | `{ lookaheadItems?, width?, height? }` | Tuning for `getImageUris`. `lookaheadItems` defaults to `8`; `width` and `height` in dp set native resize bounds. |
 | `nativeTemplate` | `NativeTemplateConfig<T>` | Opt-in zero-JS declarative native cell renderer (requires `recycleItems`). Toggle at runtime via `nativeTemplate.enabled`. See [Native Templates](/features/native-templates/). |
@@ -41,6 +43,8 @@ Cells are keyed by item key, so passing inline `keyExtractor`, `getItemType`, `g
 | --- | --- | --- |
 | `drawDistance` | `number` | How far beyond the viewport to render, in dp. Default `250`. At top or bottom edges, unused budget on one side shifts to the other. Without `getFixedItemSize`, mounting at the top commits the first 3 items alone and fills the window on the next frame. |
 | `recycleItems` | `boolean` | Reuse mounted cells of matching `getItemType` instead of unmounting/mounting on scroll. Default `false`. Derive cell state from `item` or reset via an inner React `key`. |
+| `hideItemsUntilMeasured` | `boolean` | Opt-in (`false` default). Keeps freshly bound dynamic-height items hidden natively (`INVISIBLE` / `hidden`) before paint until their real size is measured, preventing single-frame overlap flashes without extra React renders. |
+| `preventBlanking` | `boolean \| { maxHoldMs?: number }` | Opt-in (`false` default, requires `recycleItems`). Soft UI-thread boundary pacing during momentum flings while React/Fabric mounts leading-edge cells (`maxHoldMs` defaults to `32 ms`, clamped `0–120 ms`; never blocks the UI thread). Cuts blank frames by ~80% under 100 ms JS freezes in pure JSX. |
 | `clipItemsToBounds` | `boolean` | Android only. Clips each item to its bounds so off-viewport items skip drawing replay. Default `true`. Set `false` if items draw outside their own bounds. |
 | `experimentalEagerMount` | `boolean` | Android only, experimental. Mounts each committed Fabric batch as soon as the UI thread is idle instead of waiting for the next frame. Default `false`. No effect on iOS. |
 | `horizontal` | `boolean` | Row layout: offsets, measurements, sticky headers, and viewability run along the x axis. |

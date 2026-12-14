@@ -24,7 +24,7 @@ await ref.current?.scrollToIndex({ index: 500, animated: true });
 | Method | Description |
 | --- | --- |
 | `scrollToOffset({ offset, animated? })` | Scroll to an absolute offset in dp. |
-| `scrollToIndex({ index, animated?, viewPosition?, viewOffset? })` | Scroll to an item. `viewPosition` places it in the viewport (`0` top, `0.5` center, `1` bottom); `viewOffset` adds a dp nudge. Renders the destination window, then measures and corrects until the offset is exact. |
+| `scrollToIndex({ index, animated?, viewPosition?, viewOffset?, viewPositionFallback? })` | Scroll to an item. `viewPosition` places it in the viewport (`0` top, `0.5` center, `1` bottom); `viewOffset` adds a dp nudge. When an item is taller than the viewport and `viewPosition` is omitted or ambiguous, `viewPositionFallback` (`'start'` default, or `'end'`) chooses which edge aligns. Renders the destination window, then measures and corrects until the offset is exact. |
 | `scrollToEnd(animated?)` | Scroll to the end of the content. |
 | `scrollIndexIntoView({ index, animated?, viewOffset? })` | Scroll **only if** the item is off-screen, aligning to the nearest edge by direction. |
 | `scrollItemIntoView({ item, animated?, viewOffset? })` | Same as `scrollIndexIntoView`, resolving the index from the item by identity. |

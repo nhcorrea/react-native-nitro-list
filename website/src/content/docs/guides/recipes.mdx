@@ -128,3 +128,51 @@ When immutable state updates produce a new array containing mostly equal item re
   recycleItems
 />
 ```
+
+## Zero-blank JSX under heavy JS work
+
+When cells must stay in React JSX (`renderItem`), combine `hideItemsUntilMeasured` and `preventBlanking` to eliminate single-frame height overlap flashes and cut blank frames by 80% during JS freezes:
+
+```tsx
+<NitroList
+  data={posts}
+  renderItem={renderPost}
+  estimatedItemSize={220}
+  keyExtractor={(post) => post.id}
+  recycleItems
+  hideItemsUntilMeasured
+  preventBlanking={{ maxHoldMs: 32 }}
+/>
+```
+
+## Switching conversations or tabs cleanly with `dataKey`
+
+Reset scroll offset, cached measurements, and sticky state without remounting the native `ScrollView`:
+
+```tsx
+<NitroList
+  dataKey={conversationId}
+  data={messages}
+  renderItem={renderMessage}
+  estimatedItemSize={72}
+  keyExtractor={(m) => m.id}
+  initialScrollAtEnd
+  recycleItems
+/>
+```
+
+## 1M+ virtualized items with `NitroListDataSource`
+
+Use `dataSource` for 100k–1M+ datasets or live incremental `splice`/`move`/`update` batches in `O(log B)` without cloning a JS array (see [1M+ Items & Zero-Blank](/features/data-source/)):
+
+```tsx
+<NitroList
+  dataSource={source}
+  renderItem={({ item, index }) =>
+    item ? <Row item={item} /> : <RowSkeleton index={index} />
+  }
+  estimatedItemSize={72}
+  maintainVisibleContentPosition={{ data: true }}
+  recycleItems
+/>
+```

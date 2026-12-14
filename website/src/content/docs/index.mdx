@@ -73,21 +73,21 @@ const nativeTemplate: NativeTemplateConfig<Item> = {
   <div class="nl-editorial-item">
     <div>
       <div class="nl-editorial-index">01</div>
-      <h3 class="nl-editorial-title">C++ LayoutCore &amp; Prefix Sums</h3>
+      <h3 class="nl-editorial-title">C++ SparseLayoutCore &amp; 1M DataSource</h3>
     </div>
     <p class="nl-editorial-desc">
-      Block-indexed double-precision prefix sums resolve visible ranges in <code>O(log n)</code> across 100k+ items, with convergent <code>scrollToIndex</code> landing at <code>0 px</code> error.
+      Piece-tree <code>O(log B)</code> layout scales to <code>1,000,000</code> items with <code>8.94 ms</code> mount, <code>0.407 ms</code> anchored prepends, and <code>0 px</code> <code>scrollToIndex</code> error.
     </p>
-    <a class="nl-editorial-link" href="/getting-started/introduction/">Architecture →</a>
+    <a class="nl-editorial-link" href="/features/data-source/">1M+ DataSource →</a>
   </div>
 
   <div class="nl-editorial-item">
     <div>
       <div class="nl-editorial-index">02</div>
-      <h3 class="nl-editorial-title">UI-Thread Native Host</h3>
+      <h3 class="nl-editorial-title">UI-Thread Host &amp; Zero-Blank JSX</h3>
     </div>
     <p class="nl-editorial-desc">
-      With <code>recycleItems</code>, scroll events, measurements, <code>maintainVisibleContentPosition</code>, and sticky headers run synchronously on the UI thread before draw.
+      Scroll events, measurements, MVCP, and sticky headers run on the UI thread — and opt-in <code>preventBlanking</code> + <code>hideItemsUntilMeasured</code> cut JSX blank frames by <code>80%</code> under 100 ms freezes.
     </p>
     <a class="nl-editorial-link" href="/getting-started/quick-start/">Quick Start →</a>
   </div>
@@ -98,7 +98,7 @@ const nativeTemplate: NativeTemplateConfig<Item> = {
       <h3 class="nl-editorial-title">Opt-in Zero-JS Templates</h3>
     </div>
     <p class="nl-editorial-desc">
-      Render recycled Android Views and iOS UIKit views with zero JS calls during scroll — holding <code>0.0%</code> blank frames even during 100 ms JS thread freezes.
+      Recycled Android Views (with <code>androidHardwareBitmap</code> saving <code>~14 MB</code> PSS) and iOS UIKit (with 1-line CoreText) hold <code>0.0%</code> blank frames during 100 ms JS freezes.
     </p>
     <a class="nl-editorial-link" href="/features/native-templates/">Native Templates →</a>
   </div>
@@ -109,7 +109,7 @@ const nativeTemplate: NativeTemplateConfig<Item> = {
       <h3 class="nl-editorial-title">Chat, Grids &amp; Sections</h3>
     </div>
     <p class="nl-editorial-desc">
-      Includes <code>NitroSectionList</code>, <code>KeyboardAwareNitroList</code>, <code>anchoredEndSpace</code> for streaming replies, custom grid spans, and directional <code>getImageUris</code> prefetching.
+      Includes <code>NitroSectionList</code>, <code>KeyboardAwareNitroList</code>, <code>dataKey</code> resets, <code>0 px</code> streaming chat anchoring, custom grid spans, and directional <code>getImageUris</code> prefetching.
     </p>
     <a class="nl-editorial-link" href="/guides/recipes/">Recipes →</a>
   </div>
@@ -124,9 +124,10 @@ Measured across 5 alternating repetitions on Android 13 (`arm64-v8a` release APK
 | **Dynamic feed fling** *(1k mixed)* | **120 M JS** · **0.0% blank** | **26 M JS** · **566 M tot** · **0.0% blank** | 474 M JS · 1,208 M tot | 478 M JS · 1,184 M tot |
 | **100 ms JS freeze** *(`busy100`)* | **2,494 M JS** · 2.6% blank | **2,386 M JS** · **0.0% blank (5/5)** | 2,714 M JS · 2.6%–3.9% blank | 2,768 M JS · 3.2% blank |
 | **3-column photo grid fling** | **324 M JS** · **0.0% blank** | **30 M JS** · **932 M tot** · **0.0% blank** | 778 M JS · 1,674 M tot | 932 M JS · 1,862 M tot |
-| **100,000-item dynamic jump** | **92 M JS** · **0 px (5/5)** | **106 M UI** · **0 px (5/5)** | 2,080 M JS · 0 px (5/5) | 5,870 M JS · 0/5 FAIL |
+| **100,000-item dynamic jump** | **90 M JS** · **434 M tot** · **0 px (5/5)** | **106 M UI** · **0 px (5/5)** | 2,080 M JS · 0 px (5/5) | 5,870 M JS · 0/5 FAIL |
+| **1,000,000-item `dataSource`** *(v2.7)* | **8.94 ms mount** · **0.407 ms prepend** · **0 px (5/5)** | **102.8 ms 500k jump** · **0 px (5/5)** | — | — |
 
-[View all 7 scenarios & methodology →](/benchmarks/)
+[View all benchmarks, 1M dataSource & zero-blank methodology →](/benchmarks/)
 
 <div class="nl-ai-strip">
   <span class="nl-ai-strip-label">

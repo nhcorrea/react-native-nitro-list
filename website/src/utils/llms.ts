@@ -281,9 +281,9 @@ export function MyList({ items }: { items: Item[] }) {
 
 ## Essential Props
 
-- Core: \`data\`, \`renderItem\`, \`estimatedItemSize\`, \`keyExtractor\`, \`getItemType\`, \`getFixedItemSize\`, \`autoFixedItemSizes\`, \`itemsAreEqual\`, \`dataVersion\`
-- Recycling & Performance: \`recycleItems\`, \`drawDistance\` (default \`250\`), \`clipItemsToBounds\` (Android, default \`true\`), \`adaptiveRenderMode\`, \`experimentalEagerMount\`, \`prepareItem\`
-- Native Media & Templates: \`getImageUris\`, \`imagePrefetchConfig\`, \`nativeTemplate\` (requires \`recycleItems\`; toggle via \`nativeTemplate.enabled\`)
+- Core: \`data\` (auto-sparse \`>= 20,000\` items), \`dataSource\` (\`NitroListDataSource<T>\` for 100k–1M+ lists with \`O(log B)\` \`splice\`/\`move\`/\`update\`/\`reset\`), \`dataKey\` (clean dataset reset without remount), \`renderItem\`, \`estimatedItemSize\`, \`keyExtractor\`, \`getItemType\`, \`getFixedItemSize\`, \`autoFixedItemSizes\`, \`itemsAreEqual\`, \`dataVersion\`
+- Recycling, Zero-Blank & Performance: \`recycleItems\`, \`drawDistance\` (default \`250\`), \`hideItemsUntilMeasured\` (native pre-draw gate), \`preventBlanking\` (\`boolean | { maxHoldMs?: number }\`, default \`32 ms\`, clamped \`0–120 ms\`), \`clipItemsToBounds\` (Android, default \`true\`), \`adaptiveRenderMode\`, \`experimentalEagerMount\`, \`prepareItem\`
+- Native Media & Templates: \`getImageUris\`, \`imagePrefetchConfig\`, \`nativeTemplate\` (requires \`recycleItems\`; toggle via \`nativeTemplate.enabled\`; supports \`androidHardwareBitmap\` on image nodes, \`iosRenderer: 'core-text'\` on 1-line text nodes with \`maxLines: 1\`, \`borderWidth\`/\`borderColor\`, and row \`flex\`/\`flexShrink\`)
 - Grids & Sticky: \`horizontal\`, \`numColumns\`, \`overrideItemLayout\`, \`columnWrapperStyle\`, \`snapToIndices\`, \`stickyHeaderIndices\`, \`stickyHeaderConfig\`, \`onChangeStickyIndex\`
 - Anchoring & Chat: \`initialScrollIndex\`, \`initialScrollOffset\`, \`initialScrollAtEnd\`, \`maintainVisibleContentPosition\`, \`alignItemsAtEnd\`, \`maintainScrollAtEnd\`, \`anchoredEndSpace\`, \`alwaysRender\`
 - Events & Viewability: \`viewabilityConfig\`, \`onViewableItemsChanged\`, \`onEndReached\`, \`onEndReachedThreshold\`, \`onStartReached\`, \`onStartReachedThreshold\`, \`onLoad\`, \`onFirstVisibleItemChanged\`, \`onItemSizeChanged\`
@@ -323,7 +323,7 @@ const nativeTemplate: NativeTemplateConfig<Post> = {
 
 All scroll commands return a \`Promise<void>\` that resolves when scrolling settles (or immediately if superseded):
 - \`scrollToOffset({ offset, animated? })\`
-- \`scrollToIndex({ index, animated?, viewPosition?, viewOffset? })\`
+- \`scrollToIndex({ index, animated?, viewPosition?, viewOffset?, viewPositionFallback? })\`
 - \`scrollToEnd(animated?)\`
 - \`scrollIndexIntoView({ index, animated?, viewOffset? })\`
 - \`scrollItemIntoView({ item, animated?, viewOffset? })\`

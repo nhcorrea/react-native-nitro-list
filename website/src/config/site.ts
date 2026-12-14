@@ -95,7 +95,7 @@ export const INSTALL_COMMANDS = [
 ] as const;
 
 export const DEFAULT_DESCRIPTION =
-  'Ultra-fast C++ drop-in FlatList replacement for React Native (iOS & Android, New Architecture) powered by Nitro Modules — UI-thread scroll/recycling host, native image prefetching, and opt-in zero-JS native templates.';
+  'Ultra-fast C++ drop-in FlatList replacement for React Native (iOS & Android, New Architecture) powered by Nitro Modules — 1M-item sparse dataSource, UI-thread scroll/recycling host, zero-blank JSX pacing, and opt-in zero-JS native templates.';
 
 export const DEFAULT_KEYWORDS = [
   'react-native-nitro-list',
@@ -110,6 +110,8 @@ export const DEFAULT_KEYWORDS = [
   'c++ list virtualization',
   'native template react native',
   'ui thread scroll react native',
+  '1 million items react native list',
+  'NitroListDataSource',
 ];
 
 export interface DocPageSpec {
@@ -160,10 +162,16 @@ export const DOC_SECTIONS: DocSectionSpec[] = [
     label: 'Guides',
     items: [
       {
+        slug: 'features/data-source',
+        label: '1M+ Items & Zero-Blank',
+        summary:
+          'Scale to 1,000,000+ rows with NitroListDataSource and C++ SparseLayoutCore O(log B) mutations, dataKey resets, plus opt-in hideItemsUntilMeasured and preventBlanking for pure JSX.',
+      },
+      {
         slug: 'features/native-templates',
         label: 'Native Templates',
         summary:
-          'Opt-in zero-JS declarative nativeTemplate renderer on Android Views and iOS UIKit with runtime enabled flag and 0.0% blank frames under 100 ms JS stalls.',
+          'Opt-in zero-JS declarative nativeTemplate renderer on Android Views (with androidHardwareBitmap) and iOS UIKit (with 1-line CoreText) holding 0.0% blank frames under 100 ms JS stalls.',
       },
       {
         slug: 'guides/chat-and-keyboard',
@@ -241,7 +249,7 @@ export const DOC_SECTIONS: DocSectionSpec[] = [
         slug: 'benchmarks',
         label: 'Benchmarks',
         summary:
-          'Paired Android 13 hardware simpleperf and FrameTimeline benchmarks comparing NitroList JSX and nativeTemplate against FlashList 2.3.3 and LegendList 3.7.1.',
+          'Paired Android 13 hardware simpleperf, FrameTimeline, 1M NitroListDataSource, zero-blank JSX, and Android hardware bitmap benchmarks comparing NitroList against FlashList 2.3.3 and LegendList 3.7.1.',
       },
       {
         slug: 'llms',
