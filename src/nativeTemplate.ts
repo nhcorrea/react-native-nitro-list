@@ -374,8 +374,22 @@ export function compileNativeTemplate<T>(config: NativeTemplateConfig<T>): Compi
   };
 }
 
-function writeUtf8(str: string, out: Uint8Array, pos: number): number {
+let scratchUtf8Pool = new Uint8Array(65536);
+
+function ensureScratchUtf8(needed: number): Uint8Array {
+  if (needed <= scratchUtf8Pool.length) return scratchUtf8Pool;
+  let cap = scratchUtf8Pool.length;
+  while (cap < needed) cap *= 2;
+  const next = new Uint8Array(cap);
+  next.set(scratchUtf8Pool);
+  scratchUtf8Pool = next;
+  return next;
+}
+
+function writeUtf8ToScratch(str: string, pos: number): number {
   const len = str.length;
+  // Worst-case UTF-8 expansion for UTF-16 code units is 3 bytes/unit (surrogate pairs are 2 units -> 4 bytes).
+  const out = ensureScratchUtf8(pos + len * 3);
   let p = pos;
   for (let i = 0; i < len; i++) {
     let code = str.charCodeAt(i);
@@ -400,26 +414,11 @@ function writeUtf8(str: string, out: Uint8Array, pos: number): number {
   return p - pos;
 }
 
-function utf8ByteLength(str: string): number {
-  const len = str.length;
-  let bytes = 0;
-  for (let i = 0; i < len; i++) {
-    const code = str.charCodeAt(i);
-    if (code < 0x80) bytes += 1;
-    else if (code < 0x800) bytes += 2;
-    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
-      bytes += 4;
-      i++;
-    } else bytes += 3;
-  }
-  return bytes;
-}
-
 /**
  * Packs a contiguous slice `[start, start + count)` of items into a single compact little-endian
  * binary `ArrayBuffer` for zero-JS UI-thread binding. Repeated short strings (image URIs, author
- * names, colors, alignments) are deduplicated so native code can cache parsed `ImageRequest` /
- * `Color` / `String` objects by byte offset in O(1).
+ * names, colors, alignments) are deduplicated in a single UTF-8 scratch pass so native code can
+ * cache parsed `ImageRequest` / `Color` / `String` objects by byte offset in O(1).
  */
 export function packNativeTemplateChunk<T>(
   items: ReadonlyArray<T>,
@@ -435,36 +434,13 @@ export function packNativeTemplateChunk<T>(
   const strTableBytes = count * S * 8;
   const strPoolOffset = 16 + tmplAligned + numBytes + strTableBytes;
 
-  // Collect string values and compute exact UTF-8 pool length in pass 1 (deduping short strings).
+  // Single-pass binary encoding into scratch UTF-8 pool (zero per-string wrapper allocations).
   const tmplIds = new Uint8Array(count);
-  const numVals = new Float32Array(count * F);
-  const strOffs = new Int32Array(count * S);
-  const strLens = new Int32Array(count * S);
-  const dedup = new Map<string, {off: number; len: number}>();
-  const poolStrings: string[] = [];
-  const poolOffs: number[] = [];
+  const numVals = F > 0 ? new Float32Array(count * F) : null;
+  const strTable = S > 0 ? new Int32Array(count * S * 2) : null;
+  const dedupOff = new Map<string, number>();
+  const dedupLen = new Map<string, number>();
   let poolCursor = 0;
-
-  const internString = (val: string): {off: number; len: number} => {
-    if (val.length === 0) return {off: 0, len: 0};
-    if (val.length <= 160) {
-      const existing = dedup.get(val);
-      if (existing !== undefined) return existing;
-      const len = utf8ByteLength(val);
-      const entry = {off: poolCursor, len};
-      dedup.set(val, entry);
-      poolStrings.push(val);
-      poolOffs.push(poolCursor);
-      poolCursor += len;
-      return entry;
-    }
-    const len = utf8ByteLength(val);
-    const off = poolCursor;
-    poolStrings.push(val);
-    poolOffs.push(off);
-    poolCursor += len;
-    return {off, len};
-  };
 
   const getTemplateKey = config.getTemplateKey;
   const extractFields = config.extractFields;
@@ -482,10 +458,16 @@ export function packNativeTemplateChunk<T>(
     const item = items[idx];
     if (item === undefined) {
       tmplIds[i] = defTmpl;
-      for (let f = 0; f < F; f++) numVals[i * F + f] = Number.NaN;
-      for (let s = 0; s < S; s++) {
-        strOffs[i * S + s] = 0;
-        strLens[i * S + s] = -1;
+      if (numVals != null) {
+        const nBase = i * F;
+        for (let f = 0; f < F; f++) numVals[nBase + f] = Number.NaN;
+      }
+      if (strTable != null) {
+        const sBase = i * S * 2;
+        for (let s = 0; s < S; s++) {
+          strTable[sBase + s * 2] = 0;
+          strTable[sBase + s * 2 + 1] = -1;
+        }
       }
       continue;
     }
@@ -493,34 +475,61 @@ export function packNativeTemplateChunk<T>(
       getTemplateKey != null ? (tmplMap.get(getTemplateKey(item, idx)) ?? defTmpl) : defTmpl;
     const fields = extractFields(item, idx);
 
-    for (let f = 0; f < F; f++) {
-      const raw = fields[numFields[f]!];
-      if (typeof raw === 'number') {
-        numVals[i * F + f] = raw;
-      } else if (typeof raw === 'boolean') {
-        numVals[i * F + f] = raw ? 1 : 0;
-      } else {
-        numVals[i * F + f] = Number.NaN;
+    if (numVals != null) {
+      const nBase = i * F;
+      for (let f = 0; f < F; f++) {
+        const raw = fields[numFields[f]!];
+        if (typeof raw === 'number') {
+          numVals[nBase + f] = raw;
+        } else if (typeof raw === 'boolean') {
+          numVals[nBase + f] = raw ? 1 : 0;
+        } else {
+          numVals[nBase + f] = Number.NaN;
+        }
       }
     }
 
-    for (let s = 0; s < S; s++) {
-      let raw: NativeTemplateFieldValue;
-      if (s === nidIdx) {
-        raw = getNativeId!(item, idx);
-      } else if (s === tidIdx) {
-        raw = getTestId!(item, idx);
-      } else {
-        raw = fields[strFields[s]!];
-      }
-      if (raw == null) {
-        strOffs[i * S + s] = 0;
-        strLens[i * S + s] = -1;
-      } else {
-        const str = typeof raw === 'string' ? raw : String(raw);
-        const entry = internString(str);
-        strOffs[i * S + s] = entry.off;
-        strLens[i * S + s] = entry.len;
+    if (strTable != null) {
+      const sBase = i * S * 2;
+      for (let s = 0; s < S; s++) {
+        let raw: NativeTemplateFieldValue;
+        if (s === nidIdx) {
+          raw = getNativeId!(item, idx);
+        } else if (s === tidIdx) {
+          raw = getTestId!(item, idx);
+        } else {
+          raw = fields[strFields[s]!];
+        }
+        if (raw == null) {
+          strTable[sBase + s * 2] = 0;
+          strTable[sBase + s * 2 + 1] = -1;
+        } else {
+          const str = typeof raw === 'string' ? raw : String(raw);
+          if (str.length === 0) {
+            strTable[sBase + s * 2] = 0;
+            strTable[sBase + s * 2 + 1] = 0;
+          } else if (str.length <= 160) {
+            const existingOff = dedupOff.get(str);
+            if (existingOff !== undefined) {
+              strTable[sBase + s * 2] = existingOff;
+              strTable[sBase + s * 2 + 1] = dedupLen.get(str)!;
+            } else {
+              const off = poolCursor;
+              const byteLen = writeUtf8ToScratch(str, off);
+              poolCursor = off + byteLen;
+              dedupOff.set(str, off);
+              dedupLen.set(str, byteLen);
+              strTable[sBase + s * 2] = off;
+              strTable[sBase + s * 2 + 1] = byteLen;
+            }
+          } else {
+            const off = poolCursor;
+            const byteLen = writeUtf8ToScratch(str, off);
+            poolCursor = off + byteLen;
+            strTable[sBase + s * 2] = off;
+            strTable[sBase + s * 2 + 1] = byteLen;
+          }
+        }
       }
     }
   }
@@ -536,21 +545,23 @@ export function packNativeTemplateChunk<T>(
   const u8 = new Uint8Array(buffer);
   u8.set(tmplIds, 16);
 
-  if (F > 0) {
+  if (numVals != null) {
     const f32 = new Float32Array(buffer, 16 + tmplAligned, count * F);
     f32.set(numVals);
   }
 
-  if (S > 0) {
+  if (strTable != null) {
     const i32 = new Int32Array(buffer, 16 + tmplAligned + numBytes, count * S * 2);
-    for (let k = 0; k < count * S; k++) {
-      i32[k * 2] = strOffs[k]!;
-      i32[k * 2 + 1] = strLens[k]!;
-    }
+    i32.set(strTable);
   }
 
-  for (let p = 0; p < poolStrings.length; p++) {
-    writeUtf8(poolStrings[p]!, u8, strPoolOffset + poolOffs[p]!);
+  if (poolCursor > 0) {
+    u8.set(scratchUtf8Pool.subarray(0, poolCursor), strPoolOffset);
+  }
+
+  // Keep long-lived scratch pool bounded to 256 KiB after unusually huge chunks.
+  if (scratchUtf8Pool.length > 262144) {
+    scratchUtf8Pool = new Uint8Array(65536);
   }
 
   return buffer;

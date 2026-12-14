@@ -4189,11 +4189,15 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         return;
       }
       const range = packedNativeRangeRef.current;
-      if (dataSource == null && (centerIndex < range.headEnd || centerIndex >= range.tailStart)) {
+      if (
+        dataSource == null &&
+        ((range.headEnd > 0 && centerIndex < range.headEnd) ||
+          (range.tailStart < liveCount && centerIndex >= range.tailStart))
+      ) {
         return;
       }
-      const start = Math.max(0, centerIndex - 512);
-      const end = Math.min(liveCount, centerIndex + 512);
+      const start = Math.max(0, centerIndex - 48);
+      const end = Math.min(liveCount, centerIndex + 144);
       const count = end - start;
       if (count <= 0) return;
       const buf = packNativeTemplateChunk(liveItems, start, count, compiled, nativeTemplate);
@@ -4276,21 +4280,24 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       if (items[delta] === prev.items[0] && items[itemCount - 1] === prev.items[prevLen - 1]) {
         // Pure prepend of `delta` items at index 0
         shiftNativeTemplateData(hostId, delta, itemCount);
-        const packCount = Math.min(delta, 1024);
+        const packCount = Math.min(delta, 256);
         const buf = packNativeTemplateChunk(items, 0, packCount, compiledNativeTemplate, nativeTemplate);
         setNativeTemplateData(hostId, 0, packCount, itemCount, false, buf);
         packedNativeRangeRef.current = {
-          headEnd: packedNativeRangeRef.current.headEnd + delta,
+          headEnd:
+            packedNativeRangeRef.current.headEnd > 0
+              ? packedNativeRangeRef.current.headEnd + delta
+              : packCount,
           tailStart:
-            packedNativeRangeRef.current.tailStart === 0
-              ? 0
+            packedNativeRangeRef.current.tailStart >= prevLen
+              ? itemCount
               : packedNativeRangeRef.current.tailStart + delta,
         };
         return;
       }
       if (items[0] === prev.items[0] && items[prevLen - 1] === prev.items[prevLen - 1]) {
         // Pure append of `delta` items at the end
-        const packStart = itemCount <= 4096 ? prevLen : Math.max(prevLen, itemCount - 1024);
+        const packStart = itemCount <= 256 ? prevLen : Math.max(prevLen, itemCount - 256);
         const packCount = itemCount - packStart;
         if (packCount > 0) {
           const buf = packNativeTemplateChunk(
@@ -4302,8 +4309,8 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
           );
           setNativeTemplateData(hostId, packStart, packCount, itemCount, false, buf);
         }
-        if (itemCount <= 4096) {
-          packedNativeRangeRef.current = {headEnd: itemCount, tailStart: 0};
+        if (itemCount <= 256) {
+          packedNativeRangeRef.current = {headEnd: itemCount, tailStart: itemCount};
         } else {
           packedNativeRangeRef.current = {
             headEnd: packedNativeRangeRef.current.headEnd,
@@ -4314,23 +4321,21 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       }
     }
 
-    const SYNC_LIMIT = 4096;
-    if (itemCount <= SYNC_LIMIT) {
+    const WINDOW_SLICE = 256;
+    if (itemCount <= WINDOW_SLICE) {
       const buf = packNativeTemplateChunk(items, 0, itemCount, compiledNativeTemplate, nativeTemplate);
       setNativeTemplateData(hostId, 0, itemCount, itemCount, true, buf);
-      packedNativeRangeRef.current = {headEnd: itemCount, tailStart: 0};
+      packedNativeRangeRef.current = {headEnd: itemCount, tailStart: itemCount};
       return;
     }
 
-    // Large dataset (e.g. 100k): pack head + tail synchronously (~2ms total); any middle slice is
-    // pulled on-demand via `setNativeDataRequestHandler` or `packNativeTemplateAroundIndex` so we
-    // never burn JS CPU packing 98k untouched items in the background!
-    const EDGE_SLICE = 1024;
-    const headBuf = packNativeTemplateChunk(items, 0, EDGE_SLICE, compiledNativeTemplate, nativeTemplate);
-    setNativeTemplateData(hostId, 0, EDGE_SLICE, itemCount, true, headBuf);
-    const tailStart = Math.max(EDGE_SLICE, itemCount - EDGE_SLICE);
-    const tailCount = itemCount - tailStart;
-    if (tailCount > 0) {
+    // Windowed lazy packing: pack ONLY the active 256-item viewport window synchronously (~0.3ms);
+    // any other slice is pulled on-demand via `setNativeDataRequestHandler` or `packNativeTemplateAroundIndex`!
+    const startAtEnd = Boolean(alignItemsAtEnd || initialScrollAtEnd || maintainScrollAtEnd);
+    const initIdx = initialTargetRef.current?.index;
+    if (startAtEnd) {
+      const tailStart = Math.max(0, itemCount - WINDOW_SLICE);
+      const tailCount = itemCount - tailStart;
       const tailBuf = packNativeTemplateChunk(
         items,
         tailStart,
@@ -4338,24 +4343,21 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         compiledNativeTemplate,
         nativeTemplate,
       );
-      setNativeTemplateData(hostId, tailStart, tailCount, itemCount, false, tailBuf);
+      setNativeTemplateData(hostId, tailStart, tailCount, itemCount, true, tailBuf);
+      packedNativeRangeRef.current = {headEnd: 0, tailStart};
+      return;
     }
-    packedNativeRangeRef.current = {headEnd: EDGE_SLICE, tailStart};
-    const initIdx = initialTargetRef.current?.index;
-    if (initIdx != null && initIdx >= EDGE_SLICE && initIdx < tailStart) {
-      const start = Math.max(EDGE_SLICE, initIdx - 256);
-      const end = Math.min(tailStart, initIdx + 512);
-      if (end > start) {
-        const initBuf = packNativeTemplateChunk(
-          items,
-          start,
-          end - start,
-          compiledNativeTemplate,
-          nativeTemplate,
-        );
-        setNativeTemplateData(hostId, start, end - start, itemCount, false, initBuf);
-      }
+    if (initIdx != null && initIdx >= WINDOW_SLICE) {
+      const start = Math.max(0, Math.min(itemCount - WINDOW_SLICE, initIdx - 64));
+      const count = Math.min(WINDOW_SLICE, itemCount - start);
+      const initBuf = packNativeTemplateChunk(items, start, count, compiledNativeTemplate, nativeTemplate);
+      setNativeTemplateData(hostId, start, count, itemCount, true, initBuf);
+      packedNativeRangeRef.current = {headEnd: start === 0 ? count : 0, tailStart: start + count >= itemCount ? start : itemCount};
+      return;
     }
+    const headBuf = packNativeTemplateChunk(items, 0, WINDOW_SLICE, compiledNativeTemplate, nativeTemplate);
+    setNativeTemplateData(hostId, 0, WINDOW_SLICE, itemCount, true, headBuf);
+    packedNativeRangeRef.current = {headEnd: WINDOW_SLICE, tailStart: itemCount};
   });
 
   const userWantsJsScroll = userOnScroll != null || scrollOffsetSharedValue != null;

@@ -623,22 +623,21 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     // Zero React renderItem calls while nativeTemplate is active!
     expect(renderCalls).not.toHaveBeenCalled();
 
-    // Large dataset (6000 > 4096): sync head [0..1024) (reset=true) + tail [4976..6000) (reset=false) only!
-    expect(session.templateChunks).toHaveLength(2);
-    expect(session.templateChunks[0]).toMatchObject({startIndex: 0, count: 1024, totalCount: 6000, reset: true});
-    expect(session.templateChunks[1]).toMatchObject({startIndex: 4976, count: 1024, totalCount: 6000, reset: false});
+    // Large dataset (6000 > 256): windowed lazy packing uploads only active head [0..256) synchronously!
+    expect(session.templateChunks).toHaveLength(1);
+    expect(session.templateChunks[0]).toMatchObject({startIndex: 0, count: 256, totalCount: 6000, reset: true});
 
     // Advancing timers does NOT trigger eager background packing!
     await mounted.settle(500);
-    expect(session.templateChunks).toHaveLength(2);
+    expect(session.templateChunks).toHaveLength(1);
 
     // Native on-demand request pulls exactly the requested middle chunk with reset=false!
     expect(session.onNativeDataRequest).not.toBeNull();
     await act(async () => {
-      session.onNativeDataRequest?.(2048, 1024);
+      session.onNativeDataRequest?.(2048, 256);
     });
-    expect(session.templateChunks).toHaveLength(3);
-    expect(session.templateChunks[2]).toMatchObject({startIndex: 2048, count: 1024, totalCount: 6000, reset: false});
+    expect(session.templateChunks).toHaveLength(2);
+    expect(session.templateChunks[1]).toMatchObject({startIndex: 2048, count: 256, totalCount: 6000, reset: false});
 
     // Native press callback routes cleanly to JS onPress
     session.onNativePress?.(42, 'open');
