@@ -1,6 +1,11 @@
-# react-native-nitro-list
+<p align="center">
+  <a href="https://nitrolist.dev">
+    <img src="./nitro-list-hero-readme.jpg" alt="NitroList — Ultra-fast C++ list for React Native" width="100%" />
+  </a>
+</p>
 
 [![npm version](https://img.shields.io/npm/v/@nhcorrea/react-native-nitro-list)](https://www.npmjs.com/package/@nhcorrea/react-native-nitro-list)
+[![docs](https://img.shields.io/badge/docs-nitrolist.dev-e11d48)](https://nitrolist.dev)
 [![license](https://img.shields.io/npm/l/@nhcorrea/react-native-nitro-list)](./LICENSE)
 [![platforms](https://img.shields.io/badge/platforms-iOS%20%7C%20Android-blue)](#requirements)
 [![new architecture](https://img.shields.io/badge/React%20Native-New%20Architecture%20(Fabric)-61dafb)](#requirements)
@@ -143,7 +148,7 @@ Cells are keyed by item key. A new function identity never remounts a cell or di
 | `drawDistance` | `number` | How far beyond the viewport to render, in dp. Default `250`. Higher means fewer chances of blank space during fast scrolls at the cost of more mounted cells. At the top or bottom edge, the share that has nowhere to go on one side is rendered on the other. A list that mounts at the top without `getFixedItemSize` commits its first three items alone and fills the window on the next frame, so the first frame with content arrives sooner. |
 | `recycleItems` | `boolean` | Reuse mounted cells for items of the same type (`getItemType`) instead of unmounting the cell that left the window and mounting a new one. Default `false`. Scrolling creates far fewer native views. State held inside the component returned by `renderItem` survives when the cell moves to another item: derive it from `item`, or reset it with a `key` on that component. |
 | `hideItemsUntilMeasured` | `boolean` | Opt-in (`false` default). Keeps freshly bound dynamic-height items visually hidden (`INVISIBLE` / `hidden`) until their real native size is measured before paint, preventing single-frame overlap flashes without extra React renders. |
-| `preventBlanking` | `boolean \| { maxHoldMs?: number }` | Opt-in (`false` default, requires `recycleItems`). Soft UI-thread boundary pacing during fast flings when React/Fabric is still mounting leading-edge cells (default cap `100 ms`, never blocks the UI thread). Cuts blank frames by ~80% under heavy JS stalls in pure JSX. |
+| `preventBlanking` | `boolean \| { maxHoldMs?: number }` | Opt-in (`false` default, requires `recycleItems`). Soft UI-thread boundary pacing during fast flings when React/Fabric is still mounting leading-edge cells (`maxHoldMs` defaults to `32 ms`, clamped `0–120 ms`; never blocks the UI thread). Cuts blank frames by ~80% under heavy JS stalls in pure JSX. |
 | `clipItemsToBounds` | `boolean` | Android only. Clips each item to its own bounds, so items mounted outside the viewport are skipped when a frame is drawn instead of being replayed. Default `true`. Content that overflows an item (a badge with a negative offset, for example) is cut at the item's edge, and touches outside the item's bounds don't reach it. Set `false` if your items draw outside their bounds. |
 | `experimentalEagerMount` | `boolean` | Android only, experimental. Mounts each committed Fabric batch as soon as the UI thread is free, instead of at the start of the next frame, so the frame that follows only has to draw. Default `false`. Checked on React Native 0.86; on a version where early mounting is unavailable, the prop does nothing. While a list with the prop is mounted, every pending batch in the app is mounted early, in the same order. No effect on iOS, where Fabric already mounts this way. |
 | `horizontal` | `boolean` | Row layout: offsets, measurements, sticky headers and viewability all run on the x axis (cells report their width). |
@@ -263,7 +268,7 @@ All of them return a `Promise<void>` that settles when the scroll lands. A super
 
 From the root entry point:
 
-`NitroListProps`, `NitroListHandle`, `NitroListDataSource`, `DataSourceMutationBatch`, `DataSourceOperation`, `NitroListPreventBlankingConfig`, `NitroListRenderItem`, `NitroListRenderTarget`, `NitroListRenderMode`, `NitroListScrollToIndexParams`, `NitroListScrollToOffsetParams`, `NitroListItemLayout`, `NitroListWindowSize`, `NitroListStickyHeaderConfig`, `NitroListMaintainVisibleContentPositionConfig`, `NitroListAlwaysRenderConfig`, `NitroListAnchoredEndSpaceConfig`, `NitroListViewabilityConfig`, `NitroListViewToken`, `NitroListOnViewableItemsChanged`, `NitroListRenderScrollComponent`, `NitroListRenderScrollComponentProps`, `NitroListRangeChangeEvent`, `NitroListImagePrefetchConfig`, `NitroListPerfSnapshot`, `NitroListScrollToIndexStats`, `LatencyDistributionSnapshot`, `NativeTemplateConfig`, `NativeTemplateNode`, `NativeTemplateBoxNode`, `NativeTemplateTextNode`, `NativeTemplateImageNode`, `NativeTemplateFieldValue`, `NativeTemplateAlign`, `NativeTemplateFontWeight`, `NativeTemplateResizeMode`, `NativeTemplateIosTextRenderer`.
+`NitroListProps`, `NitroListHandle`, `NitroListDataSource`, `DataSourceMutationBatch`, `DataSourceOperation`, `NitroListPreventBlankingConfig`, `NitroListPrepareItem`, `NitroListRenderItem`, `NitroListRenderTarget`, `NitroListRenderMode`, `NitroListScrollToIndexParams`, `NitroListScrollToOffsetParams`, `NitroListItemLayout`, `NitroListWindowSize`, `NitroListStickyHeaderConfig`, `NitroListMaintainVisibleContentPositionConfig`, `NitroListAlwaysRenderConfig`, `NitroListAnchoredEndSpaceConfig`, `NitroListViewabilityConfig`, `NitroListViewToken`, `NitroListOnViewableItemsChanged`, `NitroListRenderScrollComponent`, `NitroListRenderScrollComponentProps`, `NitroListRangeChangeEvent`, `NitroListImagePrefetchConfig`, `NitroListPerfSnapshot`, `NitroListScrollToIndexStats`, `LatencyDistributionSnapshot`, `NativeTemplateConfig`, `NativeTemplateNode`, `NativeTemplateBoxNode`, `NativeTemplateTextNode`, `NativeTemplateImageNode`, `NativeTemplateFieldValue`, `NativeTemplateAlign`, `NativeTemplateFontWeight`, `NativeTemplateResizeMode`, `NativeTemplateIosTextRenderer`.
 
 Also exported from the root entry point: `resolveNativeImageUri`, `prefetchNitroListImages`, `cancelNitroListImagePrefetch`.
 
@@ -287,7 +292,6 @@ class VirtualFeedSource implements NitroListDataSource<FeedRow> {
   getRevision() { return this.revision; }
   getItem(index: number) { return fetchOrMaterializeRow(index); } // may return undefined while loading
   getKey(index: number) { return `row-${index}`; }
-  getItemType(index: number) { return index % 4 === 0 ? 'photo' : 'text'; }
   subscribe(listener: (batch: DataSourceMutationBatch) => void) {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -312,6 +316,7 @@ class VirtualFeedSource implements NitroListDataSource<FeedRow> {
 <NitroList
   dataSource={source}
   renderItem={({ item, index }) => (item ? <Row item={item} /> : <RowSkeleton index={index} />)}
+  getItemType={(_item, index) => (index % 4 === 0 ? 'photo' : 'text')}
   estimatedItemSize={72}
   maintainVisibleContentPosition={{ data: true }}
   recycleItems
@@ -334,12 +339,12 @@ When you need arbitrary React JSX (`renderItem`) instead of `nativeTemplate`, tw
   keyExtractor={(p) => p.id}
   recycleItems
   hideItemsUntilMeasured
-  preventBlanking={{ maxHoldMs: 100 }}
+  preventBlanking={{ maxHoldMs: 32 }}
 />
 ```
 
 - `hideItemsUntilMeasured` gates freshly bound dynamic cells natively before draw until their real height is measured (zero extra React renders).
-- `preventBlanking` applies soft UI-thread boundary pacing during momentum when Fabric is still mounting leading-edge cells, capped at `maxHoldMs` (default `100 ms`) so it never freezes the UI thread. On low-end Android under 100 ms JS stalls, it reduces blank frames by **80%** (`3.23% -> 0.65%`) with negligible hitch impact (`+0.1`).
+- `preventBlanking` applies soft UI-thread boundary pacing during momentum when Fabric is still mounting leading-edge cells, capped at `maxHoldMs` (default `32 ms`, clamped `0–120 ms`) so it never freezes the UI thread. On low-end Android under 100 ms JS stalls, it reduces blank frames by **80%** (`3.23% -> 0.65%`) with negligible hitch impact (`+0.1`).
 
 ## Native templates (opt-in)
 
@@ -460,7 +465,7 @@ function Feed({ posts, onOpenPost }: { posts: Post[]; onOpenPost: (post: Post) =
 How it works under the hood:
 - **Zero JS during scroll:** Template nodes (`column`, `row`, `box`, `text`, `image` — supporting `borderWidth`/`borderColor` and `row` `flex`/`flexShrink` on both platforms) are compiled once into a compact schema and flat data fields are packed into little-endian binary `ArrayBuffer` chunks with string deduplication. Native Android (`ViewGroup` + `TextView` + Fresco `GenericDraweeView`) and iOS UIKit (`UIView` + `UILabel` / opt-in CoreText + `UIImageView` + `NSCache`) recycle, bind, measure, run MVCP, prefetch images, and position cells synchronously on the UI thread before draw.
 - **Immediate recycled image clearing & opt-in Android Hardware Bitmaps (`androidHardwareBitmap`):** When an image slot recycles to a new URI not already in memory cache, the previous bitmap clears immediately so stale thumbnails never flash. Setting `androidHardwareBitmap: true` on `image` nodes decodes images `>= 128px` on Android 10+ (API 29+) into `Bitmap.Config.HARDWARE` (GPU-only memory, skipping duplicate software RAM). Keep it off if a custom effect reads pixels on the CPU; verified to cut **~14 MB (~11%)** total app PSS on photo feeds and grids.
-- **Opt-in iOS 1-line CoreText (`iosRenderer: 'core-text'`):** On iOS `text` nodes with `numberOfLines: 1` (e.g. feed headers, prices, timestamps), setting `iosRenderer: 'core-text'` renders directly via `CTLineDraw` inside a lightweight `CALayer` (`NLTemplateCoreTextView`) with full VoiceOver `accessibilityLabel` support, avoiding `UILabel` TextKit overhead. Multi-line text falls back automatically to `UILabel`. Note the memory trade-off: each visible CoreText layer carries its own backing store (~30 KB per visible 1-line label), so enable it selectively on hot single-line fields.
+- **Opt-in iOS 1-line CoreText (`iosRenderer: 'core-text'`):** On iOS `text` nodes with `maxLines: 1` (e.g. feed headers, prices, timestamps), setting `iosRenderer: 'core-text'` renders directly via `CTLineDraw` inside a lightweight `CALayer` (`NLTemplateCoreTextView`) with full VoiceOver `accessibilityLabel` support, avoiding `UILabel` TextKit overhead. Multi-line text falls back automatically to `UILabel`. Note the memory trade-off: each visible CoreText layer carries its own backing store (~30 KB per visible 1-line label), so enable it selectively on hot single-line fields.
 - **Scales to 1M+ items & live chat prepends:** Lists up to 4,096 items pack synchronously in ~2 ms; larger arrays and `NitroListDataSource` instances pack only the active window and pull middle chunks on-demand via `onRequestData` with bounded memory. Pure prepends, appends, and surgical updates shift/update native chunks incrementally without rescanning.
 - **When to use `renderItem` vs `nativeTemplate`:** Keep standard `renderItem` JSX for cells with interactive inputs, complex animations, SVG/custom native modules, or third-party React components (pair with `hideItemsUntilMeasured` + `preventBlanking` when JS can stall). Opt into `nativeTemplate` for high-volume data-driven feeds, chat timelines, and image grids where you want native RecyclerView/UICollectionView-class efficiency and immunity to JS-thread stalls.
 
