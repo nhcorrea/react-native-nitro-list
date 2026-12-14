@@ -1,0 +1,133 @@
+---
+---
+
+<nl-theme-toggle class="nl-theme-toggle" role="group" aria-label="Color theme">
+  <button
+    type="button"
+    class="nl-theme-btn"
+    data-theme-value="light"
+    aria-label="Light theme"
+    aria-pressed="false"
+  >
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2" />
+      <path d="M12 20v2" />
+      <path d="m4.93 4.93 1.41 1.41" />
+      <path d="m17.66 17.66 1.41 1.41" />
+      <path d="M2 12h2" />
+      <path d="M20 12h2" />
+      <path d="m6.34 17.66-1.41 1.41" />
+      <path d="m19.07 4.93-1.41 1.41" />
+    </svg>
+  </button>
+  <button
+    type="button"
+    class="nl-theme-btn"
+    data-theme-value="dark"
+    aria-label="Dark theme"
+    aria-pressed="true"
+  >
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+    </svg>
+  </button>
+</nl-theme-toggle>
+
+<script>
+  type ThemeValue = 'light' | 'dark';
+  const STORAGE_KEY = 'starlight-theme';
+
+  function getActiveTheme(): ThemeValue {
+    return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+  }
+
+  function syncAllToggles(active: ThemeValue) {
+    const toggles = document.querySelectorAll('nl-theme-toggle');
+    for (const toggle of toggles) {
+      const buttons = toggle.querySelectorAll<HTMLButtonElement>('button[data-theme-value]');
+      for (const button of buttons) {
+        button.setAttribute('aria-pressed', String(button.dataset.themeValue === active));
+      }
+    }
+  }
+
+  function applyTheme(theme: ThemeValue) {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem(STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage failures in restricted browsing modes.
+    }
+    syncAllToggles(theme);
+  }
+
+  class NitroThemeToggle extends HTMLElement {
+    private mediaQuery: MediaQueryList | null = null;
+    private onMediaChange: ((event: MediaQueryListEvent) => void) | null = null;
+
+    connectedCallback() {
+      syncAllToggles(getActiveTheme());
+
+      if (this.dataset.bound !== 'true') {
+        this.dataset.bound = 'true';
+        const buttons = this.querySelectorAll<HTMLButtonElement>('button[data-theme-value]');
+        for (const button of buttons) {
+          button.addEventListener('click', () => {
+            const nextTheme: ThemeValue = button.dataset.themeValue === 'light' ? 'light' : 'dark';
+            applyTheme(nextTheme);
+          });
+        }
+      }
+
+      if (!this.mediaQuery && typeof window.matchMedia === 'function') {
+        this.mediaQuery = window.matchMedia('(prefers-color-scheme: light)');
+        this.onMediaChange = (event: MediaQueryListEvent) => {
+          let hasStoredTheme = false;
+          try {
+            hasStoredTheme = Boolean(localStorage.getItem(STORAGE_KEY));
+          } catch {
+            hasStoredTheme = false;
+          }
+          if (hasStoredTheme) return;
+          const nextTheme: ThemeValue = event.matches ? 'light' : 'dark';
+          document.documentElement.dataset.theme = nextTheme;
+          syncAllToggles(nextTheme);
+        };
+        this.mediaQuery.addEventListener('change', this.onMediaChange);
+      }
+    }
+
+    disconnectedCallback() {
+      if (this.mediaQuery && this.onMediaChange) {
+        this.mediaQuery.removeEventListener('change', this.onMediaChange);
+      }
+      this.mediaQuery = null;
+      this.onMediaChange = null;
+    }
+  }
+
+  if (!customElements.get('nl-theme-toggle')) {
+    customElements.define('nl-theme-toggle', NitroThemeToggle);
+  }
+</script>

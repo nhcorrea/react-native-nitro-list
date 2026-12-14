@@ -127,12 +127,22 @@ if (homeHtml) {
     '<noscript>',
     'C++ lists for React Native.',
     'nl-editorial-grid',
+    'nl-landing-header',
+    'nl-landing-cta',
+    'Get started',
   ]) {
     if (!homeHtml.includes(token)) {
       fail(`dist/index.html is missing "${token}"`);
     }
   }
-  for (const unwanted of ['Only requires', 'iOS &amp; Android Fabric', '#eab308', '#10b981']) {
+  for (const unwanted of [
+    'Only requires',
+    'iOS &amp; Android Fabric',
+    '#eab308',
+    '#10b981',
+    '<site-search',
+    'nl-header-nav',
+  ]) {
     if (homeHtml.includes(unwanted)) {
       fail(`dist/index.html still contains removed token "${unwanted}"`);
     }
@@ -225,6 +235,10 @@ if (llmsSmallTxt && !llmsSmallTxt.includes('<NitroList')) {
   fail('dist/llms-small.txt is missing <NitroList> quick-start snippet');
 }
 
+function countOccurrences(haystack, needle) {
+  return haystack.split(needle).length - 1;
+}
+
 // 2. Verify every doc page HTML, .md, and OG PNG
 for (const slug of docSlugs) {
   const htmlRel = `${slug}/index.html`;
@@ -238,10 +252,24 @@ for (const slug of docSlugs) {
       'TechArticle',
       'BreadcrumbList',
       'rel="alternate" type="text/markdown"',
+      'nl-sidebar-top',
+      'nl-sidebar-footer',
+      'nl-theme-toggle',
+      'data-nl-open-search',
     ]) {
       if (!html.includes(token)) {
         fail(`dist/${htmlRel} is missing "${token}"`);
       }
+    }
+    const siteSearchCount = countOccurrences(html, '<site-search');
+    if (siteSearchCount !== 1) {
+      fail(`dist/${htmlRel} must contain exactly 1 <site-search> (found ${siteSearchCount})`);
+    }
+    const searchRootCount = countOccurrences(html, 'id="starlight__search"');
+    if (searchRootCount !== 1) {
+      fail(
+        `dist/${htmlRel} must contain exactly 1 id="starlight__search" (found ${searchRootCount})`
+      );
     }
     if (html.includes('data-hero-canvas') || (heroScriptBundle && html.includes(heroScriptBundle))) {
       fail(`dist/${htmlRel} unexpectedly includes HeroStage canvas or script`);
