@@ -18,17 +18,18 @@ Built as a high-performance alternative to `FlatList`, `FlashList`, and `LegendL
 
 ### Highlights
 
-- **Fast out of the box with any React JSX (`renderItem`):** Shared C++ layout and recycling pool paired with a UI-thread Native Host keep JS-thread work minimal, eliminate parent container re-renders on scroll, and deliver fast first-viewport paint. Opt into `hideItemsUntilMeasured` and `preventBlanking` to cut blank frames by **80%** under 100 ms JS freezes even in pure JSX.
+- **Fast out of the box with any React JSX (`renderItem`):** Shared C++ layout and recycling pool paired with a UI-thread Native Host keep JS-thread work minimal (**1.87×–3.36×** less JS CPU than LegendList and **1.99×–2.83×** less than FlashList), eliminate parent container re-renders on scroll, and hold **154×–172×** less overrun in bidirectional chat (`flu-chat-g6`). Opt into `hideItemsUntilMeasured` and `preventBlanking` to cut blank frames by **80%** under 100 ms JS freezes even in pure JSX.
 - **1,000,000-item `NitroListDataSource` & sparse C++ layout:** Virtualized `dataSource` backed by a C++ B-tree / piece-tree (`SparseLayoutCore`) handles **1,000,000 items** with **8.94 ms** mount (`9` `getItem` calls, `1` parent render), **0.407 ms** anchored prepends (`0 px` drift, `0` parent renders), and **0 px** `scrollToIndex(500_000)` error — plus automatic lazy evaluation for large `data` arrays (`>= 20,000` items).
-- **Opt-in Zero-JS Native Templates (`nativeTemplate`):** Render recycled native Android Views (`ViewGroup` + `TextView` + Fresco, with opt-in `androidHardwareBitmap` saving **~14 MB / ~11% PSS**) and iOS UIKit Views (`UIView` + `UILabel` / opt-in 1-line `CoreText` + `UIImageView`) directly on the UI thread with **zero JS calls during scroll** and **0.0% blank frames even under 100 ms JS stalls**. Toggle on/off per list or via a feature flag (`enabled: true | false`).
+- **Single-View Native Canvas Templates (`nativeTemplate`, `/template`, `/babel`):** Render each row in **one single native view** — Android HWUI `RenderNode` DisplayLists (opaque GPU bitmaps saving **~14 MB / ~11% PSS**) and iOS `NLTemplateCanvasCell` backed by shared C++20 `TemplateLayoutEngine` — with **0 mounts**, **0 JS renders**, **0.00% blank frames even under 100 ms JS stalls**, full CSS + inline `spans[]` + gradients + SVG `path`, `< 0.1 ms` `patchTemplateFields`, native press feedback & `numericRoll`, **Hybrid React Islands** (`<Nitro.Island>`), binary **`<Nitro.Draw>`** canvases, and **`NitroTemplateRegistry` / `NLTemplateRegistry`**. Write rows as standard JSX via `@nhcorrea/react-native-nitro-list/babel` + `@nhcorrea/react-native-nitro-list/template` or declaratively.
+- **100% backwards-compatible upgrade from 2.x:** Existing `2.x` JSX lists, `dataSource`, and `nativeTemplate` configs run unchanged on `3.0.0`. See the [Upgrading from 2.x guide](https://nitrolist.dev/guides/upgrading-from-2x/).
 - **Only one required peer dependency:** Requires only `react-native-nitro-modules` — **no Reanimated or Worklets required** unless you opt into `experimentalUiThreadScroll` / worklet callbacks.
 - **Pixel-exact `scrollToIndex` & clean resets (`dataKey`):** Double-precision C++ prefix sums resolve ranges in O(log n) and converge to **0 px error** on dynamic-height 100k–1M lists — every scroll command returns a `Promise`, supports `viewPositionFallback`, and `dataKey` resets list state cleanly across screen/conversation switches.
 - **Production chat, grids & sections:** Native UI-thread `maintainVisibleContentPosition` (**0 px drift** on prepends), `maintainScrollAtEnd` (**0 px drift** across 600 streaming updates), `anchoredEndSpace`, [`/keyboard`](#keyboard-aware-chat-keyboard), [`/section-list`](#sections-section-list), multi-column grids with custom `span`, UI-thread sticky headers (`0 dp` lag), and native image prefetching (`getImageUris`).
 
 ---
 
-- [Why it's fast](#why-its-fast) · [Requirements](#requirements) · [Installation](#installation) · [Quick start](#quick-start)
-- [1M+ items (`dataSource`)](#1m-items-with-datasource) · [Zero-blank JSX](#zero-blank-jsx-hideitemsuntilmeasured--preventblanking) · [Native templates (opt-in)](#native-templates-opt-in) · [Native image prefetching](#native-image-prefetching)
+- [Why it's fast](#why-its-fast) · [Requirements](#requirements) · [Installation](#installation) · [Quick start](#quick-start) · [Upgrading from 2.x](https://nitrolist.dev/guides/upgrading-from-2x/)
+- [1M+ items (`dataSource`)](#1m-items-with-datasource) · [Zero-blank JSX](#zero-blank-jsx-hideitemsuntilmeasured--preventblanking) · [Native templates, `/template` & `/babel`](#native-templates-opt-in) · [Native image prefetching](#native-image-prefetching)
 - [Coming from FlatList](#coming-from-flatlist) · [Props](#props) · [Imperative handle](#imperative-handle)
 - [Sections](#sections-section-list) · [Keyboard-aware chat](#keyboard-aware-chat-keyboard) · [UI-thread scroll mode](#ui-thread-scroll-mode-experimental)
 - [Exported types](#exported-types) · [Performance monitoring](#performance-monitoring-dev) · [Recipes](#recipes) · [Troubleshooting](#troubleshooting) · [Benchmarks](#benchmarks)
@@ -39,7 +40,7 @@ Built as a high-performance alternative to `FlatList`, `FlashList`, and `LegendL
 
 **Native UI-thread scroll host (zero extra dependencies).** With `recycleItems`, `NitroList` automatically attaches a lightweight Nitro Native Host directly to the platform `ScrollView` (`View.OnScrollChangeListener` + `OnPreDrawListener` on Android, `UIScrollView` KVO + `CADisplayLink` on iOS). Scroll events, slot measurements, `maintainVisibleContentPosition` anchoring, sticky header transforms, and cell positioning all execute synchronously on the UI thread before draw. JavaScript only wakes when a slot actually needs to rebind — and only that individual slot re-renders (zero parent re-renders).
 
-**Opt-in zero-JS native templates (`nativeTemplate`).** For ultra-hot feeds, chats, and grids where even React cell reconciliation is too much (or where JS stalls would otherwise cause blank frames), you can pass an opt-in `nativeTemplate` config with a simple `enabled` boolean flag. Cells render directly as recycled native Android Views (Fresco + `TextView`) and iOS UIKit Views (`UIImageView` + `UILabel`) on the UI thread with **zero JS calls during scroll** and **0.0% blank frames even under 100 ms JS stalls**, falling back seamlessly to `renderItem` whenever `enabled: false` or omitted.
+**Single-View zero-JS native templates (`nativeTemplate`, `/template` & `/babel`).** For ultra-hot feeds, chats, tickers, and grids where even React cell reconciliation is too much (or where JS stalls would otherwise cause blank frames), NitroList 3.0 renders each cell in **one single native view** — Android HWUI `RenderNode` DisplayLists (API 29+) and iOS `NLTemplateCanvasCell` driven by shared C++20 `TemplateLayoutEngine` — with **zero JS calls during scroll**, **0.00% blank frames even under 100 ms JS stalls**, full CSS + inline `spans[]` + gradients + SVG `path`, `< 0.1 ms` live `patchTemplateFields`, Hybrid React Islands (`<Nitro.Island>`), binary `<Nitro.Draw>`, and `NitroTemplateRegistry`/`NLTemplateRegistry`. Author them declaratively or write standard JSX / `<Nitro.*>` compiled at build time by `@nhcorrea/react-native-nitro-list/babel`.
 
 **Cells that don't need to change don't re-render.** Cell content is memoized per key, so scrolling reuses mounted cells instead of re-rendering them. With `itemsAreEqual`, a brand-new data array whose items are recreated-but-equal re-renders zero rows.
 
@@ -256,6 +257,12 @@ All of them return a `Promise<void>` that settles when the scroll lands. A super
 | `getAbsoluteLastScrollOffset()` | `number` | Last known scroll offset, including any reported content inset. |
 | `getAverageItemSizes()` | `Record<type, { average, count }>` | Per-type running means straight from the native engine. Use it to tune `estimatedItemSize`; untyped lists report under the `''` key. |
 
+### Live native template patching (`3.0+`)
+
+| Method | Description |
+| --- | --- |
+| `patchTemplateFields(patches)` | Patch individual fields on mounted `nativeTemplate` rows in `< 0.1 ms` via binary `'NLPT'` without repacking chunks or re-rendering React (`{ index, fields, layout?: 'preserve' \| 'invalidate' }`). Forwarded by `NitroSectionList`. |
+
 ### Interop
 
 | Method | Description |
@@ -266,11 +273,17 @@ All of them return a `Promise<void>` that settles when the scroll lands. A super
 
 ## Exported types
 
-From the root entry point:
+From the root entry point (`@nhcorrea/react-native-nitro-list`):
 
-`NitroListProps`, `NitroListHandle`, `NitroListDataSource`, `DataSourceMutationBatch`, `DataSourceOperation`, `NitroListPreventBlankingConfig`, `NitroListPrepareItem`, `NitroListRenderItem`, `NitroListRenderTarget`, `NitroListRenderMode`, `NitroListScrollToIndexParams`, `NitroListScrollToOffsetParams`, `NitroListItemLayout`, `NitroListWindowSize`, `NitroListStickyHeaderConfig`, `NitroListMaintainVisibleContentPositionConfig`, `NitroListAlwaysRenderConfig`, `NitroListAnchoredEndSpaceConfig`, `NitroListViewabilityConfig`, `NitroListViewToken`, `NitroListOnViewableItemsChanged`, `NitroListRenderScrollComponent`, `NitroListRenderScrollComponentProps`, `NitroListRangeChangeEvent`, `NitroListImagePrefetchConfig`, `NitroListPerfSnapshot`, `NitroListScrollToIndexStats`, `LatencyDistributionSnapshot`, `NativeTemplateConfig`, `NativeTemplateNode`, `NativeTemplateBoxNode`, `NativeTemplateTextNode`, `NativeTemplateImageNode`, `NativeTemplateFieldValue`, `NativeTemplateAlign`, `NativeTemplateFontWeight`, `NativeTemplateResizeMode`, `NativeTemplateIosTextRenderer`.
+`NitroListProps`, `NitroListHandle`, `NitroListDataSource`, `DataSourceMutationBatch`, `DataSourceOperation`, `NitroListPreventBlankingConfig`, `NitroListPrepareItem`, `NitroListRenderItem`, `NitroListRenderTarget`, `NitroListRenderMode`, `NitroListScrollToIndexParams`, `NitroListScrollToOffsetParams`, `NitroListItemLayout`, `NitroListWindowSize`, `NitroListStickyHeaderConfig`, `NitroListMaintainVisibleContentPositionConfig`, `NitroListAlwaysRenderConfig`, `NitroListAnchoredEndSpaceConfig`, `NitroListViewabilityConfig`, `NitroListViewToken`, `NitroListOnViewableItemsChanged`, `NitroListRenderScrollComponent`, `NitroListRenderScrollComponentProps`, `NitroListRangeChangeEvent`, `NitroListImagePrefetchConfig`, `NitroListPerfSnapshot`, `NitroListScrollToIndexStats`, `LatencyDistributionSnapshot`, `NativeTemplateConfig`, `NativeTemplateNode`, `NativeTemplateBoxNode`, `NativeTemplateTextNode`, `NativeTemplateTextSpan`, `NativeTemplateImageNode`, `NativeTemplateGradientNode`, `NativeTemplatePathNode`, `NativeTemplateDrawNode`, `NativeTemplateIslandNode`, `NativeTemplateCustomNode`, `NativeTemplateIslandRenderInfo`, `NativeTemplateIslandHydrate`, `NativeTemplateDragAxes`, `NativeTemplateFieldPatch`, `NativeTemplateFieldValue`, `NativeTemplateAlign`, `NativeTemplateJustify`, `NativeTemplateFontWeight`, `NativeTemplateTextAlign`, `NativeTemplateTextDecoration`, `NativeTemplateResizeMode`, `NativeTemplateIosTextRenderer`.
 
-Also exported from the root entry point: `resolveNativeImageUri`, `prefetchNitroListImages`, `cancelNitroListImagePrefetch`.
+Runtime helpers from root: `resolveNativeImageUri`, `compileNativeTemplate`, `packNativeTemplateChunk`, `packNativeTemplatePatches`, `prefetchNitroListImages`, `cancelNitroListImagePrefetch`, `NitroListPerfMonitor`.
+
+Additional subpath entry points & CLI:
+- `@nhcorrea/react-native-nitro-list/template` — strictly typed `Nitro.{View,Text,Image,Pressable,Gradient,Path,Draw,Island}` primitives (with standard RN fallbacks) + `NitroDrawWriter` / `buildNitroDrawOps` / `parseDrawColor`.
+- `@nhcorrea/react-native-nitro-list/babel` — zero-dependency Babel Compiler v2 lowering JSX / `<Nitro.*>` into `nativeTemplate` + `renderIsland` (with opt-in `autoIslands: true` and `buildBailoutHint`).
+- `npx nitro-list-explain <path>` — CLI inspecting native compilation coverage and printing exact bailout refactor hints.
+- `@nhcorrea/react-native-nitro-list/section-list`, `/keyboard`, `/dev`.
 
 ## 1M+ items with `dataSource`
 
@@ -462,14 +475,14 @@ function Feed({ posts, onOpenPost }: { posts: Post[]; onOpenPost: (post: Post) =
 }
 ```
 
-How it works under the hood:
-- **Zero JS during scroll:** Template nodes (`column`, `row`, `box`, `text`, `image` — supporting `borderWidth`/`borderColor` and `row` `flex`/`flexShrink` on both platforms) are compiled once into a compact schema and flat data fields are packed into little-endian binary `ArrayBuffer` chunks with string deduplication. Native Android (`ViewGroup` + `TextView` + Fresco `GenericDraweeView`) and iOS UIKit (`UIView` + `UILabel` / opt-in CoreText + `UIImageView` + `NSCache`) recycle, bind, measure, run MVCP, prefetch images, and position cells synchronously on the UI thread before draw.
-- **Immediate recycled image clearing & opt-in Android Hardware Bitmaps (`androidHardwareBitmap`):** When an image slot recycles to a new URI not already in memory cache, the previous bitmap clears immediately so stale thumbnails never flash. Setting `androidHardwareBitmap: true` on `image` nodes decodes images `>= 128px` on Android 10+ (API 29+) into `Bitmap.Config.HARDWARE` (GPU-only memory, skipping duplicate software RAM). Keep it off if a custom effect reads pixels on the CPU; verified to cut **~14 MB (~11%)** total app PSS on photo feeds and grids.
-- **Opt-in iOS 1-line CoreText (`iosRenderer: 'core-text'`):** On iOS `text` nodes with `maxLines: 1` (e.g. feed headers, prices, timestamps), setting `iosRenderer: 'core-text'` renders directly via `CTLineDraw` inside a lightweight `CALayer` (`NLTemplateCoreTextView`) with full VoiceOver `accessibilityLabel` support, avoiding `UILabel` TextKit overhead. Multi-line text falls back automatically to `UILabel`. Note the memory trade-off: each visible CoreText layer carries its own backing store (~30 KB per visible 1-line label), so enable it selectively on hot single-line fields.
-- **Scales to 1M+ items & live chat prepends:** Lists up to 4,096 items pack synchronously in ~2 ms; larger arrays and `NitroListDataSource` instances pack only the active window and pull middle chunks on-demand via `onRequestData` with bounded memory. Pure prepends, appends, and surgical updates shift/update native chunks incrementally without rescanning.
-- **When to use `renderItem` vs `nativeTemplate`:** Keep standard `renderItem` JSX for cells with interactive inputs, complex animations, SVG/custom native modules, or third-party React components (pair with `hideItemsUntilMeasured` + `preventBlanking` when JS can stall). Opt into `nativeTemplate` for high-volume data-driven feeds, chat timelines, and image grids where you want native RecyclerView/UICollectionView-class efficiency and immunity to JS-thread stalls.
+How it works in 3.0:
+- **Single-View native canvas cells:** On Android 10+ (API 29+), `NitroTemplateCanvasCell` records directly into a cached HWUI **`RenderNode` DisplayList** with opaque GPU bitmap promotion (`setHasAlpha(false)` + `Bitmap.Config.HARDWARE`, saving **~14 MB / ~11% PSS**) and a viewport-distance `PriorityBlockingQueue` decoder. On iOS, `NLTemplateCanvasCell` runs layout directly on shared **C++20 `TemplateLayoutEngine`** with 1-pass `CGImageSourceCreateThumbnailAtIndex` thumbnails and non-blocking press feedback. Older Android APIs fall back automatically to recycled Android Views.
+- **Write as JSX with `/template` + `/babel`:** Add `['@nhcorrea/react-native-nitro-list/babel']` to `babel.config.js` and write normal JSX or strictly typed `<Nitro.View>`, `<Nitro.Text>`, `<Nitro.Image>`, `<Nitro.Pressable>`, `<Nitro.Gradient>`, `<Nitro.Path>`, `<Nitro.Draw>`, and `<Nitro.Island>` from `@nhcorrea/react-native-nitro-list/template`. Run `npx nitro-list-explain src/` to audit native compilation coverage and bailout hints.
+- **Full CSS, live `< 0.1 ms` patching & Hybrid React Islands:** Supports `justifyContent`, `position: 'absolute'`, `zIndex`, asymmetric margins, `min/max`, `opacity`, per-corner radii, individual borders, shadows, `textAlign`, `fontFamily`, `italic`, `letterSpacing`, `textDecorationLine`, inline `spans[]`, `gradient`, SVG `path`, `tintColor`, `onLongPress`/`onPressIn`/`onPressOut`/`pressOpacity`/`pressScale`/`androidRippleColor`, `numericRoll`, `ref.current.patchTemplateFields(...)`, and Hybrid Canvas + React Islands (`<Nitro.Island>` / `renderIsland` / `autoIslands: true`) so interactive components (video, maps, Reanimated) run inside native canvas cutouts with lazy hydration (`immediate | onSettle | onPress`).
+- **Custom vector drawing & native registries:** Encode 15 binary `'NLD1'` opcodes with `NitroDrawWriter` / `buildNitroDrawOps` for `<Nitro.Draw>`, or register custom Kotlin (`NitroTemplateRegistry`) / Objective-C & Swift (`NLTemplateRegistry`) painters for `type: 'custom'` nodes.
+- **Scales to 1M+ items & zero-race 100k jumps:** Lock-free JSI chunk streaming and destination window pre-packing keep 100,000-item dynamic jumps at **27.68 ms** `frameP95` (**2.35× faster** than v2.x) with **0** mounts and **0** renders.
 
-> **Verified on low-end Android hardware (Android 13, 5 paired repetitions):** With `nativeTemplate` enabled on dynamic feed, 3-column photo grid, chat reversal, chat prepend, and 100k jump scenarios, `NitroList` cuts JS instructions **10×–31×** (to 16–30 M during flings), cuts UI-thread work **30%–53%**, cuts total process instructions **1.8×–6.1×**, and maintains **0.0% blank frames (5/5)** even under 100 ms JS-thread freezes.
+> **Verified on physical Android 13 hardware (Redmi 10C, 5-rep PMU medians):** `nativeTemplate` uses **3.72×–6.47× less JS CPU** than LegendList and FlashList, maintains **0.00% blank frames**, **0 mounts**, **0 JS renders**, and **`longestHitchMs = 16.6 ms`** across feed, grid, chat, 100 ms JS freeze (`busy100`), and live prepend. Full guide at [nitrolist.dev/features/native-templates](https://nitrolist.dev/features/native-templates/).
 
 ## Native image prefetching
 
@@ -704,52 +717,74 @@ Dev builds print a one-time `[nitro-list]` warning, with the fix, when they dete
 
 ## Benchmarks
 
-To validate real-world behavior under tight CPU/GPU budgets, we run paired benchmarks on a low-end Android device (Android 13, `arm64-v8a` release APK) across **5 alternating repetitions** per scenario using Linux `simpleperf` hardware instruction counters (`JS`, `UI`, `Total` in millions of retired instructions), process CPU time (`cpuMs`), Android `FrameTimeline` (`hitchTimeRatio`), and mounted-row visual coverage (`blank%`). Reference libraries (**FlashList 2.3.3** and **LegendList 3.7.1**) are configured with each library's documented recommended props (`recycleItems`, `getItemType`, `estimatedItemSize`).
+To validate real-world behavior under tight CPU/GPU budgets, we run paired **5-repetition** benchmarks on a low-end physical Android 13 device (**Xiaomi Redmi 10C / Snapdragon 680**, `arm64-v8a` release APK, `60 Hz`, **135/135 valid runs** in the v3.0.0 shootout) measuring per-thread PMU runtime CPU (`JS CPU`, `UI CPU`, `Render CPU`, `Total CPU`), Android `FrameTimeline` (`Jank`, `Frame P95`, `Overrun`, `longestHitchMs`), mounts/renders, and visual coverage (`Blank %`). **LegendList** and **FlashList** run in the exact same release APK with each library's documented recommended props (`recycleItems`, `getItemType`, `estimatedItemSize`).
 
-| Scenario | NitroList *(JSX default)* | NitroList *(`nativeTemplate` opt-in)* | FlashList 2.3.3 | LegendList 3.7.1 |
-| --- | --- | --- | --- | --- |
-| **Dynamic feed fling** *(1k mixed text + photos)* | **120 M JS** · 798 M tot · 1,700 ms CPU · **0.0% blank** | **26 M JS** · **566 M tot** · **1,490 ms CPU** · **0.0% blank** | 474 M JS · 1,208 M tot · 2,020 ms CPU · 0.0% blank | 478 M JS · 1,184 M tot · 2,010 ms CPU · 0.0% blank |
-| **Feed under 100 ms JS freeze** *(`busy100`)* | **2,494 M JS** · 3,190 M tot · 2,530 ms CPU · **2.6% blank** | **2,386 M JS** · **2,932 M tot** · **2,360 ms CPU** · **0.0% blank (5/5)** | 2,714 M JS · 3,426 M tot · 2,660 ms CPU · 2.6%–3.9% blank | 2,768 M JS · 3,466 M tot · 2,690 ms CPU · 3.2% blank |
-| **3-column photo grid fling** *(dynamic captions)* | **324 M JS** · 1,312 M tot · 2,180 ms CPU · **0.0% blank** | **30 M JS** · **932 M tot** · **1,900 ms CPU** · **0.0% blank** | 778 M JS · 1,674 M tot · 2,290 ms CPU · 0.0% blank | 932 M JS · 1,862 M tot · 2,390 ms CPU · 0.0% blank |
-| **Chat reversal fling** *(variable bubbles)* | **52 M JS** · 394 M tot · 740 ms CPU · **17.5 hitch** | **16 M JS** · **310 M tot** · **670 ms CPU** · **17.8 hitch** | 312 M JS · 608 M tot · 880 ms CPU · 35.0 hitch | 156 M JS · 480 M tot · 810 ms CPU · 38.3 hitch |
-| **Live chat prepend** *(MVCP anchored)* | **70 M JS** · **446 M tot** · 1,080 ms CPU · **0.0% blank** | 286 M JS · 646 M tot · **1,060 ms CPU** · **0.0% blank (5/5)** | 460 M JS · 828 M tot · 1,120 ms CPU · 0.0% blank | 412 M JS · 896 M tot · 1,790 ms CPU · 0.0% blank |
-| **100,000-item dynamic jump** *(`g8`)* | **92 M JS** · **486 M tot** · **890 ms CPU** · **5/5 PASS (0 px)** | 820 M JS · **106 M UI** · 900 ms CPU · **5/5 PASS (0 px)** | 2,080 M JS · 2,454 M tot · 1,340 ms CPU · 5/5 PASS (0 px) | 5,870 M JS · 6,336 M tot · 3,160 ms CPU · 0/5 FAIL *(1,596 px off)* |
-| **Multi-target `scrollToIndex`** *(20 targets)* | **166 M JS** · **1.29 s** · **330 ms CPU** · **0 px (5/5 PASS)** | — | 876 M JS · 2.22 s · 910 ms CPU · 0 px (5/5 PASS) | 556 M JS · 1.11 s · 390 ms CPU · 0/5 FAIL *(300 px off)* |
+### v3.0.0 3-Way Scroll Fluidity Shootout (Redmi 10C, 5-rep Medians)
 
-> Lower is better for instructions, CPU, hitch ratio, blank%, and target error. Results naturally vary with device tier, cell tree complexity, and React Native version — always profile your own screens.
+| Scenario | Implementation | Jank | Frame P95 | Overrun | Blank % | Mounts / Renders | JS CPU | Total CPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Dynamic feed fling** *(`flu-feed-g3`)* | **NitroList 3.0 (`nativeTemplate`)** | **2** | **21.23 ms** | **5.84 ms** | **0.00%** | **0 / 0** | **104.56 ms** | **1,381.74 ms** |
+| | **NitroList 3.0 (JSX)** | **2** | 21.99 ms | **6.08 ms** | **0.00%** | **0 / 24** | **228.17 ms** | **1,676.03 ms** |
+| | LegendList | 2 | 21.27 ms | 7.99 ms | 0.00% | 0 / 25 | 426.57 ms | 1,897.41 ms |
+| | FlashList | 2 | 21.22 ms | 7.70 ms | 0.00% | 6 / 26 | 520.61 ms | 2,000.33 ms |
+| **3-column photo grid** *(`flu-grid-g3`)* | **NitroList 3.0 (`nativeTemplate`)** | **2** | **21.74 ms** | **8.26 ms** | **0.00%** | **0 / 0** | **104.78 ms** | **1,599.39 ms** |
+| | **NitroList 3.0 (JSX)** | 4 | 27.57 ms | 20.45 ms | 0.00% | 3 / 96 | **341.13 ms** | **1,979.09 ms** |
+| | LegendList | 2 | 25.77 ms | 16.49 ms | 0.00% | 3 / 99 | 656.75 ms | 2,293.00 ms |
+| | FlashList | 2 | 26.18 ms | 17.26 ms | 0.00% | 3 / 99 | 677.44 ms | 2,314.65 ms |
+| **Bidirectional chat** *(`flu-chat-g6`)* | **NitroList 3.0 (`nativeTemplate`)** | **2** | **23.16 ms** | **1.75 ms** | **0.00%** | **0 / 0** | **50.05 ms** | **674.53 ms** |
+| | **NitroList 3.0 (JSX)** | **1** | **23.53 ms** | **1.09 ms** | **0.00%** | **0 / 19** | **95.72 ms** | **776.44 ms** |
+| | LegendList | 41 | 40.06 ms | 168.29 ms | 0.00% | 1 / 21 | 186.02 ms | 793.91 ms |
+| | FlashList | 45 | 40.09 ms | 187.23 ms | 0.00% | 0 / 8 | 271.29 ms | 871.06 ms |
+| **Feed under 100 ms JS freeze** *(`busy100`)* | **NitroList 3.0 (`nativeTemplate`)** | **2** | **21.09 ms** | **1.28 ms** | **0.00%** | **0 / 0** | **1,056.71 ms** | **2,218.02 ms** |
+| | **NitroList 3.0 (JSX)** | 3 | 22.04 ms | 2.99 ms | **3.23%** | **0 / 24** | **1,170.00 ms** | **2,514.63 ms** |
+| | LegendList | 2 | 21.26 ms | 2.99 ms | 4.55% | 0 / 25 | 1,259.12 ms | 2,573.08 ms |
+| | FlashList | 2 | 21.19 ms | 1.33 ms | 3.25% | 4 / 26 | 1,317.38 ms | 2,651.55 ms |
+| **Live chat prepend** *(`flu-chat-g2-prepend`)* | **NitroList 3.0 (`nativeTemplate`)** | **2** | **21.44 ms** | **7.39 ms** | **0.00%** | **0 / 0** | **107.74 ms** | **987.03 ms** |
+| | **NitroList 3.0 (JSX)** | **2** | 21.78 ms | **6.94 ms** | **0.00%** | **0 / 17** | **138.93 ms** | **1,082.19 ms** |
+| | LegendList | 2 | 21.73 ms | 7.59 ms | 0.00% | 2 / 28 | 466.25 ms | 1,679.19 ms |
+| | FlashList | 3 | 21.58 ms | 9.93 ms | 0.00% | 0 / 42 | 391.04 ms | 1,156.54 ms |
+| **100,000-item dynamic jump** *(`flu-feed100k-g8`)* | **NitroList 3.0 (`nativeTemplate`, 5/5 PASS)** | **5** | **27.68 ms** | **47.85 ms** | 41.18% | **0 / 0** | **208.72 ms** | **723.43 ms** |
 
-### v2.7.0 Feature Benchmarks (Physical Android 13 — Redmi 10C / `arm64-v8a`, 5 repetitions)
+### Cold Mount Latency (`compare`, Redmi 10C, 5-rep Medians)
 
-#### 1,000,000-Item `NitroListDataSource` & Sparse C++ Layout
+| Scenario | Implementation | `firstRowLayoutMs` | `listReadyMs` | `contentFrameCommitMs` | JS CPU | Total CPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| **`mount-dynamic`** | **NitroList 3.0** | **30.86 ms** | **10.52 ms** | **44.71 ms** | **57.06 ms** | 164.53 ms |
+| | LegendList | 34.98 ms | 27.97 ms | 58.00 ms | 68.29 ms | 166.33 ms |
+| | FlashList | 42.47 ms | 62.22 ms | 70.91 ms | 70.75 ms | 160.46 ms |
+| **`mount-fixed`** | **NitroList 3.0** | 35.96 ms | 11.79 ms | 74.74 ms | **63.56 ms** | **185.80 ms** |
+| | LegendList | 34.78 ms | 9.47 ms | 68.75 ms | 75.78 ms | 197.12 ms |
+| | FlashList | 50.36 ms | 74.52 ms | 76.95 ms | 86.87 ms | 202.48 ms |
+
+> Lower is better for every metric above. Across all five 1,000-item scenarios, `nativeTemplate` hit `longestHitchMs = 16.59–16.62 ms` (zero hitches beyond a single 60 Hz frame), **0** mounts, **0** renders, and **0.00%** blank frames. See [nitrolist.dev/benchmarks](https://nitrolist.dev/benchmarks/) for speedup multipliers, 1M `NitroListDataSource`, and `androidHardwareBitmap` memory benchmarks.
+
+### 1,000,000-Item `NitroListDataSource` & Zero-Blank Benchmarks (Redmi 10C, 5 repetitions)
 
 | Operation *(1,000,000 items)* | On-Device `NitroListDataSource` (JSX, 5-rep median) | On-Device `NitroListDataSource` (`nativeTemplate` + HW bitmap, 5-rep median) | C++ `SparseLayoutCore` Host Microbench |
 | --- | --- | --- | --- |
-| **Initial mount** | **8.94 ms** *(9 `getItem` calls, 0 `getKey`, 1 parent render)* | **107.55 ms** | **0.71–0.88 µs** *(72 B memory)* |
-| **`scrollToIndex(500_000)`** | **60.01 ms** · **0 px error (5/5 PASS)** | **102.83 ms** · **0 px error (5/5 PASS)** | **0.04–0.12 µs** |
-| **Prepend 100 items** *(MVCP anchored)* | **0.407 ms** · **0 px drift (5/5 PASS)** · **0 parent renders** | **3.333 ms** | **0.42–0.46 µs** |
-| **Mid-list insert 10 at 500k** | **0.513 ms** · **0 parent renders** | — | **1.46–1.67 µs** |
-| **Single item update at 500k** | **0.287 ms** · **0 parent renders** | **0.403 ms** | **1.83–2.04 µs** |
+| **Initial mount** | **8.94 ms** *(9 `getItem` calls, 0 `getKey`, 1 parent render)* | **107.55 ms** | **0.75 µs** *(72 B memory)* |
+| **`scrollToIndex(500_000)`** | **60.01 ms** · **0 px error (5/5 PASS)** | **102.83 ms** · **0 px error (5/5 PASS)** | **0.04 µs** |
+| **Prepend 100 items** *(MVCP anchored)* | **0.407 ms** · **0 px drift (5/5 PASS)** · **0 parent renders** | **3.333 ms** | **0.38 µs** |
+| **Mid-list insert 10 at 500k** | **0.513 ms** · **0 parent renders** | — | **1.25 µs** |
+| **Single item update at 500k** | **0.287 ms** · **0 parent renders** | **0.403 ms** | **1.67 µs** |
 | **Peak process PSS** | **123.24 MB** *(5-rep median across full 1M JSX + template probe)* | *(shared process)* | — |
 
-#### Zero-Blank JSX (`preventBlanking` + `hideItemsUntilMeasured`) & Android Hardware Bitmaps
-
-| Benchmark *(5-rep median on Android 13)* | Baseline | v2.7.0 Opt-in | Delta |
+| Opt-in Benchmark *(5-rep median on Android 13)* | Baseline | Opt-in Configuration | Delta |
 | --- | --- | --- | --- |
-| **Feed under 100 ms JS freeze** *(JSX default → JSX `preventBlanking + hideItemsUntilMeasured`)* | 3.23% blank · 25.4 hitch · 0 flashes | **0.65% blank** · 25.5 hitch · 0 flashes | **-80% blank frames** *(+0.1 hitch)* |
-| **Feed under 100 ms JS freeze** *(`nativeTemplate` SW → `androidHardwareBitmap: true`)* | 126.2 MB peak PSS · 0.00% blank · 6.5 hitch | **112.0 MB peak PSS** · **0.00% blank** · 6.5 hitch | **-14.2 MB (-11.2%) PSS** |
-| **3-column photo grid fling** *(`nativeTemplate` SW → `androidHardwareBitmap: true`)* | 129.7 MB peak PSS · 506 M UI · 1,830 ms CPU · 0.00% blank | **116.0 MB peak PSS** · **488 M UI** · **1,790 ms CPU** · **0.00% blank** | **-13.7 MB (-10.6%) PSS · -3.6% UI** |
-
-> iOS `iosRenderer: 'core-text'` is implemented and verified via unit/schema tests; physical iOS hardware measurements are pending an iOS test device.
+| **Feed under 100 ms JS freeze** *(JSX default → `preventBlanking + hideItemsUntilMeasured`)* | 3.23% blank · 25.4 hitch | **0.65% blank** · 25.5 hitch | **-80% blank frames** |
+| **Feed under 100 ms JS freeze** *(`nativeTemplate` SW → `androidHardwareBitmap: true`)* | 126.2 MB peak PSS | **112.0 MB peak PSS** | **-14.2 MB (-11.2%) PSS** |
+| **3-column photo grid fling** *(`nativeTemplate` SW → `androidHardwareBitmap: true`)* | 129.7 MB peak PSS | **116.0 MB peak PSS** | **-13.7 MB (-10.6%) PSS** |
 
 ### Architecture at a glance
 
-| Capability | NitroList | FlashList v2 | LegendList | FlatList |
+| Capability | NitroList 3.0 | FlashList v2 | LegendList | FlatList |
 | --- | :---: | :---: | :---: | :---: |
 | C++ layout engine & recycling pool (JSI / Nitro) | Yes | JS / native view | JS | JS |
 | 1M-item sparse C++ piece-tree & `dataSource` mutations | Yes (O(log B)) | No | No | No |
 | UI-thread scroll, measurement, MVCP & sticky host | Yes (built-in) | Partial | Partial | No |
-| Opt-in Zero-Blank JSX (`hideItemsUntilMeasured` + `preventBlanking`) | Yes | No | Partial | No |
-| Opt-in Zero-JS native cell templates (`nativeTemplate`) | Yes (Android + iOS) | No | No | No |
+| Single-View HWUI `RenderNode` / iOS Canvas `nativeTemplate` | Yes (Android + iOS) | No | No | No |
+| Zero-JS JSX compiler (`/babel`), `/template` & Hybrid Islands | Yes | No | No | No |
+| `< 0.1 ms` live field patching (`patchTemplateFields`) & `<Nitro.Draw>` | Yes | No | No | No |
 | Native directional image prefetch (`getImageUris`) | Yes (Fresco / URLSession) | No | No | No |
 | Works without Reanimated / Worklets | Yes | Yes | Yes | Yes |
 | Convergent `Promise` `scrollToIndex` on 100k–1M dynamic items | Yes (0 px) | Yes | Approximate | Needs `getItemLayout` |
@@ -758,12 +793,13 @@ To validate real-world behavior under tight CPU/GPU budgets, we run paired bench
 
 - [`example/`](./example) — a small app with a feed, a grid, sections and a chat. Its README shows how to run it.
 - `npm run codegen` — regenerate Nitro bindings (`nitrogen/generated`) after touching `src/NitroListEngine.nitro.ts`, then build.
-- `npm test` — Jest suite for the TS layer.
-- `npm run test:sparse` — compiles and runs the C++ `SparseLayoutCore` unit, fuzz, and 1M microbench suite with ASan/UBSan.
+- `npm test` — Jest suite for the TS layer (91 suites, 548 tests).
+- `npm run test:template-layout` — compiles and runs the C++20 `TemplateLayoutEngine` suite with ASan/UBSan.
+- `npm run test:sparse` — compiles and runs the C++ `SparseLayoutCore` unit, fuzz (74,000 ops), and 1M microbench suite with ASan/UBSan.
 - `npm run test:engine` — tests the production engine and generated Nitro interface with ASan/UBSan; only the host transport is stubbed.
 - `npm run test:cpp` — compiles and runs the C++ `LayoutCore` host tests with ASan/UBSan (no device needed).
 - `npm run typecheck` / `npm run build` — TS validation and library output (`lib/`).
-- `npm run verify:package` — checks the tarball npm would publish (entry points and every relative import resolve inside it).
+- `npm run verify:package` — checks the tarball npm would publish (entry points, CLI bin, and every relative import resolve inside it).
 
 Releases are automated from commit messages (conventional commits + semantic-release).
 

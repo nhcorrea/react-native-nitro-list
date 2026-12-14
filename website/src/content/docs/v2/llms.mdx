@@ -1,0 +1,51 @@
+---
+title: LLMs & AI Documentation
+description: Clean Markdown docs for Cursor, Claude Code, Windsurf, and LLMs via /llms.txt, /llms-full.txt, /llms-small.txt, and per-page .md files.
+section: Resources
+keywords:
+  - llms.txt
+  - llms-full.txt
+  - llms-small.txt
+  - ai documentation nitrolist
+  - cursor docs
+---
+
+NitroList provides built-in machine-readable documentation following the [`llmstxt.org`](https://llmstxt.org) specification, generated directly from the canonical documentation source at build time so AI assistants always match the current library API.
+
+## Available endpoints
+
+| Endpoint | Purpose | Ideal when |
+| --- | --- | --- |
+| [`/llms.txt`](/llms.txt) | Structured overview and curated index linking to `.md` files for every page. | Pointing AI crawlers, Cursor `@Docs`, or agents that browse selectively. |
+| [`/llms-full.txt`](/llms-full.txt) | Complete documentation corpus concatenated into one clean Markdown file. | Pasting or fetching the entire NitroList reference into large-context models (Claude, Gemini, ChatGPT). |
+| [`/llms-small.txt`](/llms-small.txt) | Compact developer cheat sheet (~5 KB) with install, quick start, key props, `nativeTemplate`, and common pitfalls. | Tight context windows, fast prompt injection, or `CLAUDE.md` / `.cursorrules` references. |
+| **`<page-url>.md`** | Clean Markdown version of any individual page (for example `/reference/props.md` or `/features/native-templates.md`). | Sharing or copying a single topic with zero HTML boilerplate. |
+
+Every documentation page also includes a **Copy Markdown** and **View `.md`** toolbar directly under its heading, as well as `<link rel="alternate" type="text/markdown">` and `<link rel="alternate" type="text/plain">` discovery tags in `<head>`.
+
+## Quick integrations
+
+### Cursor
+
+1. Open **Cursor Settings → Features → Docs → Add new doc**.
+2. Paste your site's `llms.txt` URL (or documentation root URL).
+3. Mention `@NitroList` in Chat or Composer when implementing `NitroList`, `nativeTemplate`, `NitroSectionList`, or `KeyboardAwareNitroList`.
+
+### Claude Code / Antigravity / Codex
+
+Fetch the compact cheat sheet or full corpus directly into your workflow:
+
+```sh
+curl -fsSL https://nitrolist.dev/llms-small.txt
+```
+
+Or pull a single API page when needed:
+
+```sh
+curl -fsSL https://nitrolist.dev/reference/props.md
+curl -fsSL https://nitrolist.dev/features/native-templates.md
+```
+
+### Windsurf / ChatGPT / Claude Projects
+
+Upload or link [`/llms-full.txt`](/llms-full.txt) into a Project Knowledge base so the assistant knows exact `NitroListProps`, `NativeTemplateConfig` node fields, `NitroListHandle` methods, and the required rules (`estimatedItemSize`, bounded height, `recycleItems`, `keyExtractor`).

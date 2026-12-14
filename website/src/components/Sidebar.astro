@@ -5,14 +5,34 @@ import SidebarSublist from '@astrojs/starlight/components/SidebarSublist.astro';
 import GitHubStars from './GitHubStars.astro';
 import SiteTitle from './SiteTitle.astro';
 import ThemeToggle from './ThemeToggle.astro';
-import { NPM_URL } from '../config/site';
+import VersionDropdown from './VersionDropdown.astro';
+import { NPM_URL, V2_DOC_SECTIONS, isV2Slug } from '../config/site';
+import { normalizeDocSlug } from '../utils/llms';
 
-const { sidebar } = Astro.locals.starlightRoute;
+const { sidebar, id } = Astro.locals.starlightRoute;
+const cleanId = normalizeDocSlug(id);
+const activeSidebar = isV2Slug(cleanId)
+  ? V2_DOC_SECTIONS.map((section) => ({
+      type: 'group' as const,
+      label: section.label,
+      collapsed: false,
+      badge: undefined,
+      entries: section.items.map((item) => ({
+        type: 'link' as const,
+        label: item.label,
+        href: `/${item.slug}/`,
+        isCurrent: cleanId === item.slug,
+        badge: undefined,
+        attrs: {},
+      })),
+    }))
+  : sidebar;
 ---
 
 <div class="nl-sidebar-top">
   <div class="nl-sidebar-brand">
     <SiteTitle />
+    <VersionDropdown align="right" />
   </div>
   <div class="nl-sidebar-search">
     <Search />
@@ -21,7 +41,7 @@ const { sidebar } = Astro.locals.starlightRoute;
 
 <div class="nl-sidebar-nav">
   <SidebarPersister>
-    <SidebarSublist sublist={sidebar} />
+    <SidebarSublist sublist={activeSidebar} />
   </SidebarPersister>
 </div>
 

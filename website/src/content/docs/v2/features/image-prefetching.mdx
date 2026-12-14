@@ -1,0 +1,63 @@
+---
+title: Image Prefetching & prepareItem
+description: Warm Fresco (Android) and NSURLSession (iOS) image caches in scroll direction with getImageUris, imperative prefetch helpers, and off-window prepareItem.
+section: Guides
+keywords:
+  - getImageUris
+  - imagePrefetchConfig
+  - prefetchNitroListImages
+  - prepareItem
+  - fresco prefetch react native
+---
+
+## Native directional image prefetching
+
+When rendering standard React cells (`renderItem`) with `recycleItems`, pass `getImageUris` (and optional `imagePrefetchConfig`) so the native host prefetches lookahead images into **Fresco** (Android) or **`NSURLSession` cache** (iOS) in the active scroll direction — and automatically cancels stale requests when the user reverses direction:
+
+```tsx
+<NitroList
+  data={photos}
+  renderItem={renderPhoto}
+  estimatedItemSize={240}
+  keyExtractor={(p) => p.id}
+  recycleItems
+  getImageUris={(item) => [item.avatarUrl, item.photoUrl]}
+  imagePrefetchConfig={{ lookaheadItems: 10, width: 360, height: 240 }}
+/>
+```
+
+### Configuration
+
+| Prop | Type | Description |
+| --- | --- | --- |
+| `getImageUris` | `(item, index) => string \| readonly string[] \| null \| undefined` | Returns one or more URIs per item for native directional lookahead prefetching. |
+| `imagePrefetchConfig` | `{ lookaheadItems?, width?, height? }` | Tuning for `getImageUris`. `lookaheadItems` defaults to `8`; `width` and `height` in dp set native resize bounds. |
+
+### Imperative helpers
+
+The root package also exports imperative helpers backed by the same native host:
+
+- `prefetchNitroListImages(uris, widthPx = 0, heightPx = 0)`
+- `cancelNitroListImagePrefetch()`
+
+## Off-window item warm-up (`prepareItem`)
+
+`prepareItem` is an experimental prop (requires `recycleItems`) called for items just past the rendered window once the list is idle, allowing your app to warm up async resources (such as `Image.prefetch` or data transforms) without mounting views ahead of time:
+
+```tsx
+<NitroList
+  data={items}
+  renderItem={renderItem}
+  estimatedItemSize={120}
+  keyExtractor={(item) => item.id}
+  recycleItems
+  prepareItem={({ item, signal }) => Image.prefetch(item.coverUrl)}
+/>
+```
+
+Notes on `prepareItem`:
+
+- When `prepareItem` is set, the list invokes it instead of mounting those items ahead of time, mounting them as they scroll into the window.
+- At most **2** calls run concurrently and up to **32** items are tracked.
+- `signal` (`AbortSignal`) aborts when an item leaves that range, when its data changes, or when the list unmounts.
+- Keep the function reference stable — a new function identity prepares every item again.

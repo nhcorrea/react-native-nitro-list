@@ -1,6 +1,6 @@
 ---
 title: Exported Types & Entry Points
-description: All runtime values and TypeScript types exported by @nhcorrea/react-native-nitro-list and the /section-list, /keyboard, and /dev entry points.
+description: Runtime values, CLI, and TypeScript types across @nhcorrea/react-native-nitro-list, /template, /babel, /section-list, /keyboard, and /dev.
 section: API Reference
 keywords:
   - exported types nitrolist
@@ -9,7 +9,7 @@ keywords:
   - NativeTemplateConfig
 ---
 
-`@nhcorrea/react-native-nitro-list` exposes a root entry point alongside three focused subpath entry points (`/section-list`, `/keyboard`, and `/dev`) defined in `package.json` `exports`.
+`@nhcorrea/react-native-nitro-list` exposes a root entry point alongside five focused subpath entry points (`/template`, `/babel`, `/section-list`, `/keyboard`, and `/dev`) plus the `nitro-list-explain` CLI defined in `package.json`.
 
 ## Root (`@nhcorrea/react-native-nitro-list`)
 
@@ -17,6 +17,9 @@ keywords:
 
 - `NitroList`
 - `resolveNativeImageUri`
+- `compileNativeTemplate`
+- `packNativeTemplateChunk`
+- `packNativeTemplatePatches`
 - `prefetchNitroListImages`
 - `cancelNitroListImagePrefetch`
 - `NitroListPerfMonitor`
@@ -28,7 +31,31 @@ keywords:
 - **Scrolling, layout & zero-blank:** `NitroListScrollToIndexParams`, `NitroListScrollToOffsetParams`, `NitroListItemLayout`, `NitroListWindowSize`, `NitroListRangeChangeEvent`, `NitroListAlwaysRenderConfig`, `NitroListAnchoredEndSpaceConfig`, `NitroListMaintainVisibleContentPositionConfig`, `NitroListStickyHeaderConfig`, `NitroListPreventBlankingConfig`
 - **Viewability, media & warmup:** `NitroListViewabilityConfig`, `NitroListViewToken`, `NitroListOnViewableItemsChanged`, `NitroListPrepareItem`, `NitroListImagePrefetchConfig`
 - **Performance telemetry:** `NitroListPerfSnapshot`, `NitroListScrollToIndexStats`, `LatencyDistributionSnapshot`
-- **Native templates:** `NativeTemplateConfig`, `NativeTemplateNode`, `NativeTemplateBoxNode`, `NativeTemplateTextNode`, `NativeTemplateImageNode`, `NativeTemplateFieldValue`, `NativeTemplateAlign`, `NativeTemplateFontWeight`, `NativeTemplateResizeMode`, `NativeTemplateIosTextRenderer`
+- **Native templates & Islands:** `NativeTemplateConfig`, `NativeTemplateNode`, `NativeTemplateBoxNode`, `NativeTemplateTextNode`, `NativeTemplateTextSpan`, `NativeTemplateImageNode`, `NativeTemplateGradientNode`, `NativeTemplatePathNode`, `NativeTemplateDrawNode`, `NativeTemplateIslandNode`, `NativeTemplateCustomNode`, `NativeTemplateIslandRenderInfo`, `NativeTemplateIslandHydrate`, `NativeTemplateDragAxes`, `NativeTemplateFieldPatch`, `NativeTemplateFieldValue`, `NativeTemplateAlign`, `NativeTemplateJustify`, `NativeTemplateFontWeight`, `NativeTemplateTextAlign`, `NativeTemplateTextDecoration`, `NativeTemplateResizeMode`, `NativeTemplateIosTextRenderer`
+
+## Typed template primitives & draw writer (`@nhcorrea/react-native-nitro-list/template`)
+
+### Runtime exports
+
+- `Nitro` namespace (`Nitro.View`, `Nitro.Text`, `Nitro.Image`, `Nitro.Pressable`, `Nitro.Gradient`, `Nitro.Path`, `Nitro.Draw`, `Nitro.Island`)
+- Named components: `NitroView`, `NitroText`, `NitroImage`, `NitroPressable`, `NitroGradient`, `NitroPath`, `NitroDraw`, `NitroIsland`
+- Binary DisplayList writer: `NitroDrawWriter`, `buildNitroDrawOps`, `parseDrawColor`, `NITRO_DRAW_MAGIC`, `DRAW_OP_*`, `DRAW_MODE_*`
+
+### Exported TypeScript types
+
+- `NitroBoxStyle`, `NitroTextStyle`, `NitroImageStyle`, `NitroViewProps`, `NitroPressableProps`, `NitroTextProps`, `NitroImageProps`, `NitroGradientProps`, `NitroPathProps`, `NitroDrawProps`, `NitroIslandProps`, `NitroDrawGradientStop`
+
+## Babel Compiler v2 (`@nhcorrea/react-native-nitro-list/babel`) & CLI
+
+### Runtime exports
+
+- Default export: `nitroListBabelPlugin` (options: `enabled`, `autoIslands`, `importSources`, `debug`, `onReport`)
+- `buildBailoutHint`
+- CLI binary: `npx nitro-list-explain [--auto-islands] <path...>`
+
+### Exported TypeScript types
+
+- `NitroListBabelPluginOptions`, `NitroListBabelCompileReport`
 
 ## Section list (`@nhcorrea/react-native-nitro-list/section-list`)
 

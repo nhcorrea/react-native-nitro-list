@@ -12,6 +12,7 @@ import {
   SITE_TITLE,
   SITE_URL,
   findSectionForSlug,
+  isV2Slug,
 } from '../config/site';
 
 const { entry, head, id } = Astro.locals.starlightRoute;
@@ -60,6 +61,7 @@ const mergedKeywords = Array.from(
   new Set([...(entry.data.keywords ?? []), ...DEFAULT_KEYWORDS])
 ).join(', ');
 
+const isArchivedV2 = !isHome && !is404 && isV2Slug(cleanId);
 const matchedSection = !isHome && !is404 ? findSectionForSlug(cleanId) : undefined;
 const sectionLabel = entry.data.section ?? matchedSection?.label;
 
@@ -118,24 +120,33 @@ const breadcrumbItems = [
   },
 ];
 
+if (isArchivedV2) {
+  breadcrumbItems.push({
+    '@type': 'ListItem',
+    position: breadcrumbItems.length + 1,
+    name: '2.x',
+    item: `${SITE_URL}/v2/getting-started/introduction/`,
+  });
+}
+
 if (sectionLabel && matchedSection) {
   const firstItem = matchedSection.items[0];
   breadcrumbItems.push({
     '@type': 'ListItem',
-    position: 2,
+    position: breadcrumbItems.length + 1,
     name: sectionLabel,
     item: firstItem ? `${SITE_URL}/${firstItem.slug}/` : canonicalUrl,
   });
   breadcrumbItems.push({
     '@type': 'ListItem',
-    position: 3,
+    position: breadcrumbItems.length + 1,
     name: pageTitle,
     item: canonicalUrl,
   });
 } else if (!isHome && !is404) {
   breadcrumbItems.push({
     '@type': 'ListItem',
-    position: 2,
+    position: breadcrumbItems.length + 1,
     name: pageTitle,
     item: canonicalUrl,
   });

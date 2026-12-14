@@ -1,12 +1,29 @@
 ---
 import Default from '@astrojs/starlight/components/PageTitle.astro';
+import { isV2Slug, resolveVersionHref } from '../config/site';
 import { normalizeDocSlug } from '../utils/llms';
 
 const { entry, id } = Astro.locals.starlightRoute;
 const cleanId = normalizeDocSlug(id);
 const showActions = entry.data.template !== 'splash' && cleanId !== '';
 const mdHref = `/${cleanId}.md`;
+const isArchivedV2 = isV2Slug(cleanId);
+const latestHref = resolveVersionHref(cleanId, 'v3');
 ---
+
+{
+  isArchivedV2 && (
+    <div class="nl-version-banner" role="note">
+      <span>
+        You are viewing archived documentation for <strong>NitroList 2.x</strong>.
+      </span>
+      <span class="nl-version-banner-links">
+        <a href={latestHref}>Switch to 3.x →</a>
+        <a href="/guides/upgrading-from-2x/">Upgrading from 2.x</a>
+      </span>
+    </div>
+  )
+}
 
 <Default><slot /></Default>
 

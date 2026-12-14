@@ -1,6 +1,7 @@
 ---
 import GitHubStars from './GitHubStars.astro';
 import SiteTitle from './SiteTitle.astro';
+import VersionDropdown from './VersionDropdown.astro';
 
 const { hasSidebar } = Astro.locals.starlightRoute;
 ---
@@ -10,6 +11,7 @@ const { hasSidebar } = Astro.locals.starlightRoute;
     <div class="nl-mobile-docs-header">
       <div class="nl-brand-wrap">
         <SiteTitle />
+        <VersionDropdown />
       </div>
       <button
         type="button"
@@ -37,6 +39,7 @@ const { hasSidebar } = Astro.locals.starlightRoute;
     <div class="nl-landing-header">
       <div class="nl-brand-wrap">
         <SiteTitle />
+        <VersionDropdown />
       </div>
       <div class="nl-landing-actions print:hidden">
         <GitHubStars variant="header" />

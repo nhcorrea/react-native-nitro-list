@@ -10,7 +10,9 @@ import {
   PACKAGE_VERSION,
   SITE_TITLE,
   SITE_URL,
+  V2_DOC_SECTIONS,
   findDocSpec,
+  isV2Slug,
 } from '../config/site';
 
 export type DocsEntry = CollectionEntry<'docs'>;
@@ -135,7 +137,7 @@ export function sortDocsCanonically(entries: DocsEntry[]): DocsEntry[] {
   return entries
     .filter((entry) => {
       const slug = normalizeDocSlug(entry.id);
-      return slug !== '';
+      return slug !== '' && !isV2Slug(slug);
     })
     .sort((a, b) => {
       const slugA = normalizeDocSlug(a.id);
@@ -182,7 +184,8 @@ export function buildLlmsTxt(entries: DocsEntry[], siteUrl = SITE_URL): string {
     `- Install: \`${INSTALL_COMMAND}\``,
     `- Required peer dependency: \`react-native-nitro-modules\` (>= 0.37.2, React Native New Architecture / Fabric)`,
     `- Optional peers: \`react-native-reanimated\` (>= 4.0.0) & \`react-native-worklets\` (>= 0.10.0) for \`experimentalUiThreadScroll\`; \`react-native-keyboard-controller\` (>= 1.21.7) for \`/keyboard\``,
-    `- Entry points: \`${PACKAGE_NAME}\`, \`${PACKAGE_NAME}/section-list\`, \`${PACKAGE_NAME}/keyboard\`, \`${PACKAGE_NAME}/dev\``,
+    `- Entry points: \`${PACKAGE_NAME}\`, \`${PACKAGE_NAME}/template\`, \`${PACKAGE_NAME}/babel\`, \`${PACKAGE_NAME}/section-list\`, \`${PACKAGE_NAME}/keyboard\`, \`${PACKAGE_NAME}/dev\``,
+    `- CLI: \`npx nitro-list-explain <path>\` (inspect Babel nativeTemplate coverage & bailout hints)`,
     `- GitHub: ${GITHUB_URL}`,
     `- npm: ${NPM_URL}`,
     '',
@@ -203,6 +206,16 @@ export function buildLlmsTxt(entries: DocsEntry[], siteUrl = SITE_URL): string {
     }
     lines.push('');
   }
+
+  lines.push('## Archived 2.x Documentation', '');
+  for (const section of V2_DOC_SECTIONS) {
+    for (const spec of section.items) {
+      const entry = bySlug.get(spec.slug);
+      const title = entry?.data.title ?? spec.label;
+      lines.push(`- [2.x · ${title}](${siteUrl}/${spec.slug}.md)`);
+    }
+  }
+  lines.push('');
 
   return lines.join('\n').trimEnd() + '\n';
 }
@@ -283,7 +296,8 @@ export function MyList({ items }: { items: Item[] }) {
 
 - Core: \`data\` (auto-sparse \`>= 20,000\` items), \`dataSource\` (\`NitroListDataSource<T>\` for 100k–1M+ lists with \`O(log B)\` \`splice\`/\`move\`/\`update\`/\`reset\`), \`dataKey\` (clean dataset reset without remount), \`renderItem\`, \`estimatedItemSize\`, \`keyExtractor\`, \`getItemType\`, \`getFixedItemSize\`, \`autoFixedItemSizes\`, \`itemsAreEqual\`, \`dataVersion\`
 - Recycling, Zero-Blank & Performance: \`recycleItems\`, \`drawDistance\` (default \`250\`), \`hideItemsUntilMeasured\` (native pre-draw gate), \`preventBlanking\` (\`boolean | { maxHoldMs?: number }\`, default \`32 ms\`, clamped \`0–120 ms\`), \`clipItemsToBounds\` (Android, default \`true\`), \`adaptiveRenderMode\`, \`experimentalEagerMount\`, \`prepareItem\`
-- Native Media & Templates: \`getImageUris\`, \`imagePrefetchConfig\`, \`nativeTemplate\` (requires \`recycleItems\`; toggle via \`nativeTemplate.enabled\`; supports \`androidHardwareBitmap\` on image nodes, \`iosRenderer: 'core-text'\` on 1-line text nodes with \`maxLines: 1\`, \`borderWidth\`/\`borderColor\`, and row \`flex\`/\`flexShrink\`)
+- Native Media & Templates: \`getImageUris\`, \`imagePrefetchConfig\`, \`nativeTemplate\` (requires \`recycleItems\`; single-View HWUI \`RenderNode\` on Android API 29+ & \`NLTemplateCanvasCell\` on iOS powered by shared C++ \`TemplateLayoutEngine\`; full CSS/borders/shadows/typography, inline \`spans[]\`, \`gradient\`, SVG \`path\`, \`tintColor\`, \`onLongPress\`/\`pressOpacity\`/\`pressScale\`/\`androidRippleColor\`, \`numericRoll\`, \`renderIsland\` Hybrid React Islands, \`<Nitro.Draw>\`, and \`NitroTemplateRegistry\`/\`NLTemplateRegistry\`)
+- Live Patching & Imperative Handle: \`ref.current.patchTemplateFields(patches)\` for \`< 0.1 ms\` in-place UI-thread field updates without chunk repacks (automatic for visible-window \`DataSource.update\`)
 - Grids & Sticky: \`horizontal\`, \`numColumns\`, \`overrideItemLayout\`, \`columnWrapperStyle\`, \`snapToIndices\`, \`stickyHeaderIndices\`, \`stickyHeaderConfig\`, \`onChangeStickyIndex\`
 - Anchoring & Chat: \`initialScrollIndex\`, \`initialScrollOffset\`, \`initialScrollAtEnd\`, \`maintainVisibleContentPosition\`, \`alignItemsAtEnd\`, \`maintainScrollAtEnd\`, \`anchoredEndSpace\`, \`alwaysRender\`
 - Events & Viewability: \`viewabilityConfig\`, \`onViewableItemsChanged\`, \`onEndReached\`, \`onEndReachedThreshold\`, \`onStartReached\`, \`onStartReachedThreshold\`, \`onLoad\`, \`onFirstVisibleItemChanged\`, \`onItemSizeChanged\`
@@ -330,8 +344,11 @@ All scroll commands return a \`Promise<void>\` that resolves when scrolling sett
 - Layout getters: \`getItemOffset\`, \`getItemSize\`, \`getLayout\`, \`getTotalSize\`, \`getFirstItemOffset\`, \`getWindowSize\`, \`getAbsoluteLastScrollOffset\`, \`getAverageItemSizes\`
 - Interop: \`getScrollableNode\`, \`getNativeScrollRef\`, \`reportContentInset({ bottom })\`
 
-## Additional Entry Points
+## Additional Entry Points & CLI
 
+- \`${PACKAGE_NAME}/template\`: Typed \`Nitro.View\`, \`Nitro.Text\`, \`Nitro.Image\`, \`Nitro.Pressable\`, \`Nitro.Gradient\`, \`Nitro.Path\`, \`Nitro.Draw\`, \`Nitro.Island\` primitives with RN fallbacks + \`NitroDrawWriter\` / \`buildNitroDrawOps\`
+- \`${PACKAGE_NAME}/babel\`: Zero-dependency Babel Compiler v2 lowering JSX / \`<Nitro.*>\` directly into \`nativeTemplate\` + \`renderIsland\` (with opt-in \`autoIslands: true\`)
+- \`npx nitro-list-explain <path>\`: CLI reporting native compilation coverage and actionable bailout hints
 - \`${PACKAGE_NAME}/section-list\`: \`NitroSectionList\`, \`scrollToLocation\`, \`flattenSections\`, \`flatIndexForLocation\`
 - \`${PACKAGE_NAME}/keyboard\`: \`KeyboardAwareNitroList\`, \`useKeyboardScrollToEnd\`, \`getKeyboardControllerModule\`
 - \`${PACKAGE_NAME}/dev\`: \`NitroListBenchmarkScreen\`, \`NITRO_LIST_PERF_COMPILED\`, \`NitroListDevFlags\`, \`NITRO_LIST_DEV_FLAG_KEYS\` (and \`NitroListPerfMonitor\` from root)

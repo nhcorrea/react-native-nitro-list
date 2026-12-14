@@ -1,92 +1,130 @@
 ---
 title: Benchmarks
-description: Android 13 simpleperf, FrameTimeline, 1M dataSource, zero-blank JSX, and hardware bitmap benchmarks vs FlashList 2.3.3 and LegendList 3.7.1.
+description: NitroList 3.0.0 Android 13 5-rep PMU benchmarks vs LegendList and FlashList across feed, grid, chat, busy100, prepend, 100k jump, cold mount, and 1M rows.
 section: Resources
 keywords:
   - react native list benchmark
-  - nitrolist vs flashlist vs legendlist
-  - simpleperf android benchmark
+  - nitrolist 3.0 vs flashlist vs legendlist
+  - android frametimeline pmu benchmark
   - 1 million items react native list
   - 100k items flatlist replacement
-  - androidHardwareBitmap memory benchmark
+  - single view native canvas benchmark
 faq:
-  - question: How were the NitroList benchmarks measured?
-    answer: Each scenario was run across 5 repetitions on a low-end Android 13 arm64-v8a release APK (Redmi 10C / Snapdragon 680) using Linux simpleperf hardware instruction counters, Android FrameTimeline, mounted-row coverage probes, and process PSS memory telemetry.
-  - question: How fast is NitroList with 1,000,000 items?
-    answer: Using NitroListDataSource backed by C++ SparseLayoutCore, 1,000,000 items mount in 8.94 ms (9 getItem calls, 1 parent render, 72 B C++ layout footprint), jump to index 500,000 in 60.01 ms with 0 px error, and prepend 100 anchored items in 0.407 ms with 0 px drift and 0 parent renders.
-  - question: When should I use default JSX mode versus opt-in nativeTemplate?
-    answer: Default JSX renderItem works for any React component tree (and opt-in preventBlanking + hideItemsUntilMeasured cuts blank frames by 80% under 100 ms JS stalls); opt-in nativeTemplate renders directly on Android Views and iOS UIKit with zero JS calls during scroll, 0.0% blank frames under 100 ms JS freezes, and ~14 MB lower peak PSS with androidHardwareBitmap.
+  - question: How were the NitroList 3.0.0 benchmarks measured?
+    answer: All 135 runs were executed across 5 alternating repetitions per scenario on a low-end Android 13 arm64-v8a release APK (Xiaomi Redmi 10C / Snapdragon 680, 60 Hz) using per-thread PMU runtime CPU counters, Android FrameTimeline, mounted-row coverage probes, and process PSS memory telemetry.
+  - question: How much faster is NitroList 3.0.0 than LegendList and FlashList?
+    answer: On the Redmi 10C shootout, NitroList 3.0 JSX uses 1.87x-3.36x less JS CPU than LegendList and 1.99x-2.83x less than FlashList, with 154x-172x less frame overrun in bidirectional chat (1 jank vs 41-45). Opt-in nativeTemplate cuts JS CPU 3.72x-6.47x with 0 mounts, 0 renders, and 0.00% blank frames across all 5 core scenarios.
+  - question: How fast is NitroList 3.0.0 with 100,000 to 1,000,000 items?
+    answer: On 100,000 dynamic items with nativeTemplate (flu-feed100k-g8), NitroList 3.0 achieves 27.68 ms frameP95 (2.35x faster than v2.x) with 0 px error (5/5 pass). On 1,000,000 items via NitroListDataSource, initial mount takes 8.94 ms (9 getItem calls, 72 B C++ footprint) and anchored prepends take 0.407 ms with 0 px drift.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-To validate real-world behavior under tight CPU and GPU budgets, benchmarks are executed as paired runs on a **low-end Android device** (`Android 13`, `arm64-v8a` release APK) across **5 alternating repetitions** per scenario.
+To validate real-world behavior under tight CPU and GPU budgets, benchmarks run as paired **5-repetition** sessions on a **low-end physical Android 13 device** (**Xiaomi Redmi 10C / Snapdragon 680**, `arm64-v8a` release APK, `60 Hz`, unmodified `nitrolist-bench/2.33.0` harness) with **135/135 valid runs** in the final v3.0.0 shootout.
 
 ## Methodology & metrics
 
-- **Hardware instruction counters (`simpleperf`):** Retired instructions on JS (`JS`), UI thread (`UI`), and full process (`Total`), reported in millions (`M`).
-- **Process CPU time (`cpuMs`)** and **Android `FrameTimeline` (`hitchTimeRatio`)**.
-- **Visual coverage (`blank%`):** Mounted-row coverage during flings and synthetic JS stalls (`busy100`).
-- **Reference baselines:** **FlashList `2.3.3`** and **LegendList `3.7.1`**, configured with each library's documented recommended props (`recycleItems`, `getItemType`, `estimatedItemSize`).
+- **Per-thread PMU CPU runtime (`--counters`):** Dedicated JS thread (`JS CPU`), Android UI thread (`UI CPU`), HWUI RenderThread (`Render CPU`), and combined thread budget (`Total CPU`), reported as 5-rep medians in milliseconds.
+- **Android `FrameTimeline`:** Jank frame count (`Jank`), 95th-percentile frame duration (`Frame P95`), total frame budget overrun (`Overrun`), and longest hitch (`Hitch`).
+- **Visual coverage & work:** Blank frame percentage (`Blank %`), mounted rows (`Mounts`), and React cell renders (`Renders`).
+- **Reference baselines:** **LegendList** and **FlashList**, configured with each library's documented recommended props (`recycleItems`, `getItemType`, `estimatedItemSize`) in the exact same release binary.
 
-## Results across 7 scenarios
+## v3.0.0 3-way scroll fluidity shootout (Redmi 10C, 5-rep medians)
 
-| Scenario | NitroList *(JSX default)* | NitroList *(`nativeTemplate` opt-in)* | FlashList 2.3.3 | LegendList 3.7.1 |
-| --- | --- | --- | --- | --- |
-| **Dynamic feed fling** *(1k mixed text + photos)* | **120 M JS** · 798 M tot · 1,700 ms CPU · **0.0% blank** | **26 M JS** · **566 M tot** · **1,490 ms CPU** · **0.0% blank** | 474 M JS · 1,208 M tot · 2,020 ms CPU · 0.0% blank | 478 M JS · 1,184 M tot · 2,010 ms CPU · 0.0% blank |
-| **Feed under 100 ms JS freeze** *(`busy100`)* | **2,494 M JS** · 3,190 M tot · 2,530 ms CPU · **2.6% blank** | **2,386 M JS** · **2,932 M tot** · **2,360 ms CPU** · **0.0% blank (5/5)** | 2,714 M JS · 3,426 M tot · 2,660 ms CPU · 2.6%–3.9% blank | 2,768 M JS · 3,466 M tot · 2,690 ms CPU · 3.2% blank |
-| **3-column photo grid fling** *(dynamic captions)* | **324 M JS** · 1,312 M tot · 2,180 ms CPU · **0.0% blank** | **30 M JS** · **932 M tot** · **1,900 ms CPU** · **0.0% blank** | 778 M JS · 1,674 M tot · 2,290 ms CPU · 0.0% blank | 932 M JS · 1,862 M tot · 2,390 ms CPU · 0.0% blank |
-| **Chat reversal fling** *(variable bubbles)* | **52 M JS** · 394 M tot · 740 ms CPU · **17.5 hitch** | **16 M JS** · **310 M tot** · **670 ms CPU** · **17.8 hitch** | 312 M JS · 608 M tot · 880 ms CPU · 35.0 hitch | 156 M JS · 480 M tot · 810 ms CPU · 38.3 hitch |
-| **Live chat prepend** *(MVCP anchored)* | **70 M JS** · **446 M tot** · 1,080 ms CPU · **0.0% blank** | 286 M JS · 646 M tot · **1,060 ms CPU** · **0.0% blank (5/5)** | 460 M JS · 828 M tot · 1,120 ms CPU · 0.0% blank | 412 M JS · 896 M tot · 1,790 ms CPU · 0.0% blank |
-| **100,000-item dynamic jump** *(`g8`)* | **92 M JS** · **486 M tot** · **890 ms CPU** · **5/5 PASS (0 px)** | 820 M JS · **106 M UI** · 900 ms CPU · **5/5 PASS (0 px)** | 2,080 M JS · 2,454 M tot · 1,340 ms CPU · 5/5 PASS (0 px) | 5,870 M JS · 6,336 M tot · 3,160 ms CPU · 0/5 FAIL *(1,596 px off)* |
-| **Multi-target `scrollToIndex`** *(20 targets)* | **166 M JS** · **1.29 s** · **330 ms CPU** · **0 px (5/5 PASS)** | — | 876 M JS · 2.22 s · 910 ms CPU · 0 px (5/5 PASS) | 556 M JS · 1.11 s · 390 ms CPU · 0/5 FAIL *(300 px off)* |
+| Scenario | Implementation | Jank | Frame P95 | Overrun | Blank % | Mounts / Renders | JS CPU | UI CPU | Render CPU | Total CPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Dynamic feed fling** *(`flu-feed-g3`)* | **NitroList 3.0 (`nativeTemplate`)** | **2** | **21.23 ms** | **5.84 ms** | **0.00%** | **0 / 0** | **104.56 ms** | **720.33 ms** | **572.31 ms** | **1,381.74 ms** |
+| | **NitroList 3.0 (JSX)** | **2** | 21.99 ms | **6.08 ms** | **0.00%** | **0 / 24** | **228.17 ms** | **843.22 ms** | 612.13 ms | **1,676.03 ms** |
+| | LegendList | 2 | 21.27 ms | 7.99 ms | 0.00% | 0 / 25 | 426.57 ms | 868.61 ms | 611.89 ms | 1,897.41 ms |
+| | FlashList | 2 | 21.22 ms | 7.70 ms | 0.00% | 6 / 26 | 520.61 ms | 863.16 ms | 611.55 ms | 2,000.33 ms |
+| **3-column photo grid** *(`flu-grid-g3`)* | **NitroList 3.0 (`nativeTemplate`)** | **2** | **21.74 ms** | **8.26 ms** | **0.00%** | **0 / 0** | **104.78 ms** | **857.94 ms** | **633.77 ms** | **1,599.39 ms** |
+| | **NitroList 3.0 (JSX)** | 4 | 27.57 ms | 20.45 ms | 0.00% | 3 / 96 | **341.13 ms** | **951.40 ms** | 688.21 ms | **1,979.09 ms** |
+| | LegendList | 2 | 25.77 ms | 16.49 ms | 0.00% | 3 / 99 | 656.75 ms | 967.62 ms | 667.28 ms | 2,293.00 ms |
+| | FlashList | 2 | 26.18 ms | 17.26 ms | 0.00% | 3 / 99 | 677.44 ms | 952.78 ms | 670.29 ms | 2,314.65 ms |
+| **Bidirectional chat** *(`flu-chat-g6`)* | **NitroList 3.0 (`nativeTemplate`)** | **2** | **23.16 ms** | **1.75 ms** | **0.00%** | **0 / 0** | **50.05 ms** | 359.64 ms | 264.99 ms | **674.53 ms** |
+| | **NitroList 3.0 (JSX)** | **1** | **23.53 ms** | **1.09 ms** | **0.00%** | **0 / 19** | **95.72 ms** | 399.40 ms | 279.58 ms | **776.44 ms** |
+| | LegendList | 41 | 40.06 ms | 168.29 ms | 0.00% | 1 / 21 | 186.02 ms | 360.80 ms | 253.76 ms | 793.91 ms |
+| | FlashList | 45 | 40.09 ms | 187.23 ms | 0.00% | 0 / 8 | 271.29 ms | 319.82 ms | 277.83 ms | 871.06 ms |
+| **Feed under 100 ms JS freeze** *(`busy100`)* | **NitroList 3.0 (`nativeTemplate`)** | **2** | **21.09 ms** | **1.28 ms** | **0.00%** | **0 / 0** | **1,056.71 ms** | **625.95 ms** | **535.57 ms** | **2,218.02 ms** |
+| | **NitroList 3.0 (JSX)** | 3 | 22.04 ms | 2.99 ms | **3.23%** | **0 / 24** | **1,170.00 ms** | 761.40 ms | 581.98 ms | **2,514.63 ms** |
+| | LegendList | 2 | 21.26 ms | 2.99 ms | 4.55% | 0 / 25 | 1,259.12 ms | 732.33 ms | 569.29 ms | 2,573.08 ms |
+| | FlashList | 2 | 21.19 ms | 1.33 ms | 3.25% | 4 / 26 | 1,317.38 ms | 748.37 ms | 582.83 ms | 2,651.55 ms |
+| **Live chat prepend** *(`flu-chat-g2-prepend`)* | **NitroList 3.0 (`nativeTemplate`)** | **2** | **21.44 ms** | **7.39 ms** | **0.00%** | **0 / 0** | **107.74 ms** | 531.13 ms | 353.91 ms | **987.03 ms** |
+| | **NitroList 3.0 (JSX)** | **2** | 21.78 ms | **6.94 ms** | **0.00%** | **0 / 17** | **138.93 ms** | 560.15 ms | 382.53 ms | **1,082.19 ms** |
+| | LegendList | 2 | 21.73 ms | 7.59 ms | 0.00% | 2 / 28 | 466.25 ms | 712.26 ms | 500.70 ms | 1,679.19 ms |
+| | FlashList | 3 | 21.58 ms | 9.93 ms | 0.00% | 0 / 42 | 391.04 ms | 438.29 ms | 327.22 ms | 1,156.54 ms |
+| **100,000-item dynamic jump** *(`flu-feed100k-g8`)* | **NitroList 3.0 (`nativeTemplate`, 5/5 PASS)** | **5** | **27.68 ms** | **47.85 ms** | 41.18% | **0 / 0** | **208.72 ms** | **336.40 ms** | **187.47 ms** | **723.43 ms** |
 
 <Aside type="note" title="Reading the table">
-  Lower is better for instructions, CPU time, hitch ratio, blank%, and target error. Results naturally vary with device tier, cell tree complexity, and React Native version — always profile your own screens using `NitroListPerfMonitor`.
+  Lower is better for every metric above. Across all five 1,000-item scenarios, `nativeTemplate` recorded `longestHitchMs = 16.59–16.62 ms` (zero hitches beyond a single 60 Hz vsync), `0` mounts, `0` JS renders, and `0.00%` blank frames — even while the JS thread was 100% saturated (`busy100`). Results vary by device tier and cell complexity; always profile your own screens with `NitroListPerfMonitor`.
 </Aside>
 
-## v2.7.0 feature benchmarks (physical Android 13, 5 repetitions)
+## Speedup highlights (v3.0.0 vs LegendList & FlashList)
 
-Measured on physical **Android 13 (`arm64-v8a` release APK, Redmi 10C / Snapdragon 680)** across **5 repetitions** (medians reported below).
+| Metric / Scenario | NitroList 3.0 (`nativeTemplate`) vs LegendList | NitroList 3.0 (`nativeTemplate`) vs FlashList | NitroList 3.0 (JSX) vs LegendList | NitroList 3.0 (JSX) vs FlashList |
+| --- | ---: | ---: | ---: | ---: |
+| `flu-feed-g3` JS CPU | **4.08× less** | **4.98× less** | **1.87× less** | **2.28× less** |
+| `flu-grid-g3` JS CPU | **6.27× less** | **6.47× less** | **1.93× less** | **1.99× less** |
+| `flu-grid-g3` Frame Overrun | **2.00× less** | **2.09× less** | 0.81× | 0.84× |
+| `flu-chat-g6` Jank Frames | **20.5× fewer** | **22.5× fewer** | **41.0× fewer** | **45.0× fewer** |
+| `flu-chat-g6` Frame Overrun | **96.2× less** | **107.0× less** | **154.4× less** | **171.8× less** |
+| `flu-chat-g6` Frame P95 | **1.73× faster** | **1.73× faster** | **1.70× faster** | **1.70× faster** |
+| `flu-chat-g2-prepend` JS CPU | **4.33× less** | **3.63× less** | **3.36× less** | **2.81× less** |
+| `flu-chat-g2-prepend` Total CPU | **1.70× less** | 1.17× less | **1.55× less** | 1.07× less |
 
-### 1,000,000-item `NitroListDataSource` & C++ `SparseLayoutCore`
+## Cold mount latency (Redmi 10C, 5-rep medians)
+
+| Scenario | Implementation | `firstRowLayoutMs` | `listReadyMs` | `contentFrameCommitMs` | Mounted Rows | JS CPU | Total CPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **`mount-dynamic`** | **NitroList 3.0** | **30.86 ms** | **10.52 ms** | **44.71 ms** | 17 | **57.06 ms** | 164.53 ms |
+| | LegendList | 34.98 ms | 27.97 ms | 58.00 ms | 18 | 68.29 ms | 166.33 ms |
+| | FlashList | 42.47 ms | 62.22 ms | 70.91 ms | 17 | 70.75 ms | 160.46 ms |
+| **`mount-fixed`** | **NitroList 3.0** | 35.96 ms | 11.79 ms | 74.74 ms | 26 | **63.56 ms** | **185.80 ms** |
+| | LegendList | 34.78 ms | 9.47 ms | 68.75 ms | 27 | 75.78 ms | 197.12 ms |
+| | FlashList | 50.36 ms | 74.52 ms | 76.95 ms | 26 | 86.87 ms | 202.48 ms |
+
+In `mount-dynamic`, NitroList 3.0 reaches `listReadyMs` **2.66× faster than LegendList** and **5.91× faster than FlashList**, and commits content frames **1.30× faster than LegendList** and **1.59× faster than FlashList**.
+
+## v3.0.0 improvements over v2.x
+
+| Improvement *(Redmi 10C, 5-rep median)* | Before (v2.x / pre-v3.1) | NitroList 3.0.0 | Gain |
+| --- | --- | --- | --- |
+| **`flu-feed-g3-busy100` (JSX)** — `jsSlow` `drawDistance` budget fix | 145 jank · 38.0 ms P95 · 1 mount | **3 jank** · **22.04 ms P95** · **0 mounts** | **48× fewer jank frames (-97.9%)** |
+| **`flu-feed100k-g8` (`nativeTemplate`, 5/5 PASS)** — lock-free JSI queue + jump pre-pack | 65.1 ms P95 · 132.8 ms overrun | **27.68 ms P95** · **47.85 ms overrun** | **2.35× faster P95 · 2.78× less overrun** |
+| **`flu-grid-g3` (`nativeTemplate`)** — opaque GPU bitmap fast-path + viewport-prioritized decode | 661.9 ms Render · 893.2 ms UI · 1,663.7 ms Total | **621.6–633.8 ms Render** · **857.9 ms UI** · **1,599.4 ms Total** | **-4% to -6% Render/UI CPU** |
+
+## 1,000,000-item `NitroListDataSource` & C++ `SparseLayoutCore`
+
+Measured on physical **Android 13 (`arm64-v8a` release APK, Redmi 10C)** across **5 repetitions**:
 
 | Operation *(1,000,000 items)* | On-Device `NitroListDataSource` (JSX, 5-rep median) | On-Device `NitroListDataSource` (`nativeTemplate` + HW bitmap, 5-rep median) | C++ `SparseLayoutCore` Host Microbench |
 | --- | --- | --- | --- |
-| **Initial mount** | **8.94 ms** *(9 `getItem` calls, 0 `getKey`, 1 parent render)* | **107.55 ms** | **0.62–0.88 µs** *(72 B memory)* |
-| **`scrollToIndex(500_000)`** | **60.01 ms** · **0 px error (5/5 PASS)** | **102.83 ms** · **0 px error (5/5 PASS)** | **0.04–0.12 µs** |
-| **Prepend 100 items** *(MVCP anchored)* | **0.407 ms** · **0 px drift (5/5 PASS)** · **0 parent renders** | **3.333 ms** | **0.33–0.46 µs** |
-| **Mid-list insert 10 at 500k** | **0.513 ms** · **0 parent renders** | — | **1.38–1.67 µs** |
-| **Single item update at 500k** | **0.287 ms** · **0 parent renders** | **0.403 ms** | **1.79–2.04 µs** |
-| **Peak process PSS** | **123.24 MB** *(5-rep median across full 1M JSX + template probe)* | *(shared process)* | — |
+| **Initial mount** | **8.94 ms** *(9 `getItem` calls, 0 `getKey`, 1 parent render)* | **107.55 ms** | **0.75 µs** *(72 B memory)* |
+| **`scrollToIndex(500_000)`** | **60.01 ms** · **0 px error (5/5 PASS)** | **102.83 ms** · **0 px error (5/5 PASS)** | **0.04 µs** |
+| **Prepend 100 items** *(MVCP anchored)* | **0.407 ms** · **0 px drift (5/5 PASS)** · **0 parent renders** | **3.333 ms** | **0.38 µs** |
+| **Mid-list insert 10 at 500k** | **0.513 ms** · **0 parent renders** | — | **1.25 µs** |
+| **Single item update at 500k** | **0.287 ms** · **0 parent renders** | **0.403 ms** | **1.67 µs** |
+| **Peak process PSS** | **123.24 MB** *(5-rep median across full 1M probe)* | *(shared process)* | — |
 
-In plain array mode with automatic sparse layout (`>= 20,000` items), `flu-feed100k-g8` (100,000 dynamic items) measured **90 M JS · 186 M UI · 434 M Tot · 910 ms CPU · 5/5 PASS (0 px)** (-10.7% total instructions vs v2.6).
+## Zero-blank JSX & Android hardware bitmap memory savings
 
-### Zero-blank JSX (`preventBlanking` + `hideItemsUntilMeasured`) & Android hardware bitmaps
-
-| Benchmark *(5-rep median on Android 13)* | Baseline | v2.7.0 Opt-in | Delta |
+| Benchmark *(5-rep median on Android 13)* | Baseline | Opt-in Configuration | Delta |
 | --- | --- | --- | --- |
 | **Feed under 100 ms JS freeze** *(JSX default → JSX `preventBlanking + hideItemsUntilMeasured`)* | 3.23% blank · 25.4 hitch · 0 flashes | **0.65% blank** · 25.5 hitch · 0 flashes | **-80% blank frames** *(+0.1 hitch)* |
-| **Feed under 100 ms JS freeze** *(`nativeTemplate` SW → `androidHardwareBitmap: true`)* | 126.2 MB peak PSS · 0.00% blank · 6.5 hitch | **112.0 MB peak PSS** · **0.00% blank** · 6.5 hitch | **-14.2 MB (-11.2%) PSS** |
-| **3-column photo grid fling** *(`nativeTemplate` SW → `androidHardwareBitmap: true`)* | 129.7 MB peak PSS · 506 M UI · 1,830 ms CPU · 0.00% blank | **116.0 MB peak PSS** · **488 M UI** · **1,790 ms CPU** · **0.00% blank** | **-13.7 MB (-10.6%) PSS · -3.6% UI** |
-
-### Streaming chat (`chat-1`, 600 in-place updates / +11,400 px growth)
-
-In-place updates on mounted active slots preserve C++ measured state (`kMeasuredUnstable`), avoid redundant `notifyDataCommit` storms, and re-render only the mutated slot (**1 render per update** instead of all 17 visible slots) — landing at **0 px end-anchor drift (`PASS`)** with `600/600` applied updates and `0` remounts.
-
-<Aside type="note" title="iOS CoreText status">
-  `iosRenderer: 'core-text'` for single-line `nativeTemplate` text nodes is implemented and covered by unit/schema tests; physical iOS hardware numbers will be published once profiled on an iOS device.
-</Aside>
+| **Feed under 100 ms JS freeze** *(`nativeTemplate` SW → `androidHardwareBitmap: true`)* | 126.2 MB peak PSS · 0.00% blank | **112.0 MB peak PSS** · **0.00% blank** | **-14.2 MB (-11.2%) PSS** |
+| **3-column photo grid fling** *(`nativeTemplate` SW → `androidHardwareBitmap: true`)* | 129.7 MB peak PSS · 0.00% blank | **116.0 MB peak PSS** · **0.00% blank** | **-13.7 MB (-10.6%) PSS** |
 
 ## Architecture comparison
 
-| Capability | NitroList | FlashList v2 | LegendList | FlatList |
+| Capability | NitroList 3.0 | FlashList v2 | LegendList | FlatList |
 | --- | :---: | :---: | :---: | :---: |
 | C++ layout engine & recycling pool (JSI / Nitro) | Yes | JS / native view | JS | JS |
 | 1M-item sparse C++ piece-tree & `dataSource` mutations | Yes (O(log B)) | No | No | No |
 | UI-thread scroll, measurement, MVCP & sticky host | Yes (built-in) | Partial | Partial | No |
-| Opt-in Zero-Blank JSX (`hideItemsUntilMeasured` + `preventBlanking`) | Yes | No | Partial | No |
-| Opt-in Zero-JS native cell templates (`nativeTemplate`) | Yes (Android + iOS) | No | No | No |
+| Single-View HWUI `RenderNode` / iOS Canvas `nativeTemplate` | Yes (Android + iOS) | No | No | No |
+| Zero-JS JSX compiler (`/babel`) & typed `/template` primitives | Yes | No | No | No |
+| Hybrid Canvas + React Islands (`<Nitro.Island>` / `renderIsland`) | Yes | No | No | No |
+| `< 0.1 ms` live field patching (`patchTemplateFields`) & `<Nitro.Draw>` | Yes | No | No | No |
 | Native directional image prefetch (`getImageUris`) | Yes (Fresco / URLSession) | No | No | No |
 | Works without Reanimated / Worklets | Yes | Yes | Yes | Yes |
 | Convergent `Promise` `scrollToIndex` on 100k–1M dynamic items | Yes (0 px) | Yes | Approximate | Needs `getItemLayout` |

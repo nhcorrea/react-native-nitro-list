@@ -1,6 +1,6 @@
 ---
 title: Imperative Handle
-description: Reference for NitroListHandle methods including Promise-based convergent scrollToIndex, scrollToOffset, scrollToEnd, layout queries, and native scroll interop.
+description: Reference for NitroListHandle methods including convergent scrollToIndex, <0.1ms live patchTemplateFields, layout queries, and native interop.
 section: API Reference
 keywords:
   - NitroListHandle
@@ -47,6 +47,22 @@ await ref.current?.scrollToIndex({ index: 500, animated: true });
 | `getWindowSize()` | `{ width, height }` | Current viewport dimensions. |
 | `getAbsoluteLastScrollOffset()` | `number` | Last known scroll offset, including any reported content inset. |
 | `getAverageItemSizes()` | `Record<string, { average: number; count: number }>` | Per-type running means directly from the native engine. Useful for tuning `estimatedItemSize`; untyped lists report under the `''` key. |
+
+## Live native template patching (`3.0+`)
+
+| Method | Description |
+| --- | --- |
+| `patchTemplateFields(patches)` | Applies one or more `NativeTemplateFieldPatch` entries (`{ index, fields, layout?: 'preserve' \| 'invalidate' }`) directly onto mounted `nativeTemplate` cells in `< 0.1 ms` via the binary `'NLPT'` path — zero React re-renders and zero full-chunk repacks. Forwarded by `NitroSectionList` as well. |
+
+```tsx
+ref.current?.patchTemplateFields([
+  {
+    index: 4,
+    fields: { likes: '1,248', heartColor: '#ef4444' },
+    layout: 'preserve', // default; pass 'invalidate' if patched text changes row height
+  },
+]);
+```
 
 ## Interop
 

@@ -41,7 +41,7 @@ function readRootPackageJson(): RootPackageJson {
 
   return {
     name: '@nhcorrea/react-native-nitro-list',
-    version: '2.6.2',
+    version: '3.0.0',
     description:
       'Ultra-fast C++ drop-in FlatList replacement for React Native powered by Nitro Modules.',
     license: 'MIT',
@@ -95,7 +95,7 @@ export const INSTALL_COMMANDS = [
 ] as const;
 
 export const DEFAULT_DESCRIPTION =
-  'Ultra-fast C++ drop-in FlatList replacement for React Native (iOS & Android, New Architecture) powered by Nitro Modules — 1M-item sparse dataSource, UI-thread scroll/recycling host, zero-blank JSX pacing, and opt-in zero-JS native templates.';
+  'Ultra-fast C++ drop-in FlatList replacement for React Native (iOS & Android, New Architecture) powered by Nitro Modules — single-View native canvas templates, Hybrid React Islands, Babel Compiler v2, and 1M-item sparse dataSource.';
 
 export const DEFAULT_KEYWORDS = [
   'react-native-nitro-list',
@@ -109,10 +109,36 @@ export const DEFAULT_KEYWORDS = [
   'react native fabric list',
   'c++ list virtualization',
   'native template react native',
+  'hybrid react islands',
+  'nitro draw canvas',
   'ui thread scroll react native',
   '1 million items react native list',
   'NitroListDataSource',
 ];
+
+export type DocVersionId = 'v3' | 'v2';
+
+export interface DocVersionSpec {
+  id: DocVersionId;
+  label: string;
+  prefix: string;
+  defaultHref: string;
+}
+
+export const DOC_VERSIONS: readonly DocVersionSpec[] = [
+  {
+    id: 'v3',
+    label: '3.x',
+    prefix: '',
+    defaultHref: '/getting-started/introduction/',
+  },
+  {
+    id: 'v2',
+    label: '2.x',
+    prefix: 'v2',
+    defaultHref: '/v2/getting-started/introduction/',
+  },
+] as const;
 
 export interface DocPageSpec {
   slug: string;
@@ -155,6 +181,12 @@ export const DOC_SECTIONS: DocSectionSpec[] = [
         summary:
           'Drop-in FlatList compatibility, prop-by-prop differences, and practical migration steps for existing React Native screens.',
       },
+      {
+        slug: 'guides/upgrading-from-2x',
+        label: 'Upgrading from 2.x',
+        summary:
+          'Step-by-step upgrade guide from NitroList 2.x to 3.0 covering compatibility, single-View native canvas cells, Babel Compiler v2, /template primitives, live patching, and Hybrid React Islands.',
+      },
     ],
   },
   {
@@ -169,9 +201,9 @@ export const DOC_SECTIONS: DocSectionSpec[] = [
       },
       {
         slug: 'features/native-templates',
-        label: 'Native Templates',
+        label: 'Native Templates & /template',
         summary:
-          'Opt-in zero-JS declarative nativeTemplate renderer on Android Views (with androidHardwareBitmap) and iOS UIKit (with 1-line CoreText) holding 0.0% blank frames under 100 ms JS stalls.',
+          'Single-View native canvas templates (Android HWUI RenderNode + iOS NLTemplateCanvasCell), /template <Nitro.*> primitives, Babel Compiler v2, live <0.1ms field patching, Hybrid React Islands, <Nitro.Draw>, and native registries.',
       },
       {
         slug: 'guides/chat-and-keyboard',
@@ -225,7 +257,7 @@ export const DOC_SECTIONS: DocSectionSpec[] = [
         slug: 'reference/imperative-handle',
         label: 'Imperative Handle',
         summary:
-          'NitroListHandle methods for Promise-based convergent scrolling, layout queries, average item sizes, and native scroll interop.',
+          'NitroListHandle methods for Promise-based convergent scrolling, <0.1ms live patchTemplateFields updates, layout queries, average item sizes, and native scroll interop.',
       },
       {
         slug: 'features/performance-monitoring',
@@ -237,7 +269,7 @@ export const DOC_SECTIONS: DocSectionSpec[] = [
         slug: 'reference/exported-types',
         label: 'Exported Types',
         summary:
-          'All exports and TypeScript types across the root entry point, /section-list, /keyboard, and /dev.',
+          'All exports and TypeScript types across the root entry point, /template, /babel, /section-list, /keyboard, /dev, and the nitro-list-explain CLI.',
       },
     ],
   },
@@ -249,7 +281,7 @@ export const DOC_SECTIONS: DocSectionSpec[] = [
         slug: 'benchmarks',
         label: 'Benchmarks',
         summary:
-          'Paired Android 13 hardware simpleperf, FrameTimeline, 1M NitroListDataSource, zero-blank JSX, and Android hardware bitmap benchmarks comparing NitroList against FlashList 2.3.3 and LegendList 3.7.1.',
+          'Paired Android 13 hardware 5-rep PMU benchmarks (v3.0.0) comparing NitroList JSX and single-View nativeTemplate against LegendList and FlashList across feed, grid, chat, busy100, prepend, 100k jump, cold mount, and 1M dataSource.',
       },
       {
         slug: 'llms',
@@ -261,17 +293,70 @@ export const DOC_SECTIONS: DocSectionSpec[] = [
   },
 ];
 
+export const V2_DOC_SECTIONS: DocSectionSpec[] = DOC_SECTIONS.map((section) => ({
+  id: section.id,
+  label: section.label,
+  items: section.items
+    .filter((item) => item.slug !== 'guides/upgrading-from-2x')
+    .map((item) => ({
+      ...item,
+      label: item.slug === 'features/native-templates' ? 'Native Templates' : item.label,
+      slug: `v2/${item.slug}`,
+    })),
+}));
+
 export const ALL_DOC_SLUGS: string[] = DOC_SECTIONS.flatMap((section) =>
   section.items.map((item) => item.slug)
 );
 
+export const ALL_V2_DOC_SLUGS: string[] = V2_DOC_SECTIONS.flatMap((section) =>
+  section.items.map((item) => item.slug)
+);
+
+const V3_SLUG_SET = new Set(ALL_DOC_SLUGS);
+const V2_SLUG_SET = new Set(ALL_V2_DOC_SLUGS);
+
+export function isV2Slug(slug: string): boolean {
+  const clean = slug.replace(/^\/+|\/+$/g, '');
+  return clean === 'v2' || clean.startsWith('v2/');
+}
+
+export function getDocVersionForSlug(slug: string): DocVersionSpec {
+  return isV2Slug(slug) ? DOC_VERSIONS[1]! : DOC_VERSIONS[0]!;
+}
+
+export function stripVersionPrefix(slug: string): string {
+  const clean = slug.replace(/^\/+|\/+$/g, '');
+  return clean.startsWith('v2/') ? clean.slice(3) : clean;
+}
+
+export function resolveVersionHref(currentSlug: string, targetVersion: DocVersionId): string {
+  const clean = currentSlug.replace(/^\/+|\/+$/g, '');
+  const baseSlug = stripVersionPrefix(clean);
+  if (targetVersion === 'v3') {
+    if (baseSlug && V3_SLUG_SET.has(baseSlug)) {
+      return `/${baseSlug}/`;
+    }
+    return DOC_VERSIONS[0]!.defaultHref;
+  }
+  const v2Candidate = baseSlug ? `v2/${baseSlug}` : '';
+  if (v2Candidate && V2_SLUG_SET.has(v2Candidate)) {
+    return `/${v2Candidate}/`;
+  }
+  return DOC_VERSIONS[1]!.defaultHref;
+}
+
 export function findSectionForSlug(slug: string): DocSectionSpec | undefined {
-  return DOC_SECTIONS.find((section) => section.items.some((item) => item.slug === slug));
+  const clean = slug.replace(/^\/+|\/+$/g, '');
+  const sections = isV2Slug(clean) ? V2_DOC_SECTIONS : DOC_SECTIONS;
+  return sections.find((section) => section.items.some((item) => item.slug === clean));
 }
 
 export function findDocSpec(slug: string): DocPageSpec | undefined {
-  for (const section of DOC_SECTIONS) {
-    const match = section.items.find((item) => item.slug === slug);
+  const clean = slug.replace(/^\/+|\/+$/g, '');
+  const sections = isV2Slug(clean) ? V2_DOC_SECTIONS : DOC_SECTIONS;
+  for (const section of sections) {
+    const match = section.items.find((item) => item.slug === clean);
     if (match) return match;
   }
   return undefined;
