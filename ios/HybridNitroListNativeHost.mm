@@ -1787,20 +1787,34 @@ void HybridNitroListNativeHost::setNativeTemplateData(
   const int32_t c = static_cast<int32_t>(count);
   const int32_t t = static_cast<int32_t>(totalCount);
   const size_t len = packedData->size();
+  if (s == -2 && c > 0 && len >= 16) {
+    NLHostSessionObjC* session = findIosHost(static_cast<int32_t>(hostId));
+    if (session == nil) return;
+    NSData* copy = [NSData dataWithBytes:packedData->data() length:len];
+    const BOOL preserveLayout = (t == 1) ? YES : NO;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (session.detached) return;
+      [session ensureAttachedOnMain];
+      const BOOL needsLayout = [session.templateEngine applyFieldPatches:static_cast<const uint8_t*>(copy.bytes)
+                                                                  length:copy.length
+                                                          preserveLayout:preserveLayout];
+      if (needsLayout) {
+        [session runTemplateSync];
+      }
+    });
+    return;
+  }
   if (s < 0 || c <= 0 || t <= 0 || len < 16) return;
   NLHostSessionObjC* session = findIosHost(static_cast<int32_t>(hostId));
   if (session == nil) return;
-  // Copy bytes synchronously on JSI thread before hopping to main queue
+  // Copy bytes synchronously on JSI thread AND enqueue directly into templateEngine so a
+  // simultaneous scrollTo jump sees the chunk on Frame 0!
   NSData* copy = [NSData dataWithBytes:packedData->data() length:len];
+  [session.templateEngine enqueuePendingChunkStart:s count:c totalCount:t reset:reset ? YES : NO data:copy];
   dispatch_async(dispatch_get_main_queue(), ^{
     if (session.detached) return;
     [session ensureAttachedOnMain];
-    [session.templateEngine setDataChunkStart:s
-                                        count:c
-                                   totalCount:t
-                                        reset:reset ? YES : NO
-                                        bytes:static_cast<const uint8_t*>(copy.bytes)
-                                       length:copy.length];
+    [session.templateEngine drainPendingChunks];
     auto state = EngineRegistry::instance().find(session.engineId);
     if (UIScrollView* sv = session.scrollView) {
       const double curPt = session.horizontal ? sv.contentOffset.x : sv.contentOffset.y;

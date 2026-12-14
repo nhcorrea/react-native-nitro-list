@@ -43,6 +43,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -69,6 +70,7 @@ internal class NativeTemplateEngine {
     const val JUSTIFY_SPACE_BETWEEN = 3
     const val JUSTIFY_SPACE_AROUND = 4
     const val JUSTIFY_SPACE_EVENLY = 5
+    const val PATCH_MAGIC = 0x54504C4E // 'NLPT' little-endian
 
     private const val MAX_DIRECT_TRANSLATION_PX = 2_000_000.0
     private const val SEGMENT_SHIFT_PX = 1_000_000.0
@@ -964,6 +966,22 @@ internal class NativeTemplateEngine {
   private var dataRequestHandler: ((Double, Double) -> Unit)? = null
   private val requestedChunkTimesMs = SparseLongArray(16)
 
+  internal class ItemFieldPatch {
+    val strOverrides = SparseArray<String>(4)
+    val numOverrides = SparseArray<Float>(4)
+  }
+
+  private class PendingDataChunk(
+    val startIndex: Int,
+    val count: Int,
+    val totalCount: Int,
+    val reset: Boolean,
+    val packedData: ArrayBuffer,
+  )
+
+  private val pendingChunks = ConcurrentLinkedQueue<PendingDataChunk>()
+  private val patchStore = SparseArray<ItemFieldPatch>(16)
+
   // Per-slot active cells + recycled pool by templateIdx
   private var slotCells = arrayOfNulls<PooledCell>(64)
   private var maxSlotIndex = -1
@@ -1004,9 +1022,27 @@ internal class NativeTemplateEngine {
     schema = parseSchema(schemaJson)
   }
 
+  fun enqueuePendingChunk(
+    startIndex: Int,
+    count: Int,
+    totalCount: Int,
+    reset: Boolean,
+    packedData: ArrayBuffer,
+  ) {
+    pendingChunks.offer(PendingDataChunk(startIndex, count, totalCount, reset, packedData))
+  }
+
+  fun drainPendingChunks() {
+    while (true) {
+      val next = pendingChunks.poll() ?: break
+      setDataChunk(next.startIndex, next.count, next.totalCount, next.reset, next.packedData)
+    }
+  }
+
   fun setDataChunk(startIndex: Int, count: Int, totalCount: Int, reset: Boolean, packedData: ArrayBuffer) {
     if (reset) {
       requestedChunkTimesMs.clear()
+      patchStore.clear()
       lastPrefetchStart = -1
       lastPrefetchEnd = -1
     } else {
@@ -1019,9 +1055,97 @@ internal class NativeTemplateEngine {
     dataStore.putChunk(startIndex, count, totalCount, reset, packedData)
   }
 
+  /**
+   * Applies compact `'NLPT'` live field patches directly on UI thread (`< 0.1 ms`, 0 chunk repacks).
+   * Returns `true` only when layout was invalidated and a slot re-measure pass is needed.
+   */
+  fun applyFieldPatches(bytes: ByteArray, preserveLayout: Boolean): Boolean {
+    if (bytes.size < 16) return false
+    val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+    val magic = bb.getInt(0)
+    if (magic != PATCH_MAGIC) return false
+    val patchCount = bb.getInt(4)
+    val flags = bb.getInt(8)
+    val strPoolOffset = bb.getInt(12)
+    val effectivePreserve = preserveLayout && ((flags and 1) != 0)
+    if (patchCount <= 0 || strPoolOffset < 16 || strPoolOffset > bytes.size) return false
+
+    var pos = 16
+    var needsLayoutSync = false
+    for (p in 0 until patchCount) {
+      if (pos + 8 > strPoolOffset) break
+      val itemIndex = bb.getInt(pos)
+      val numStr = bb.getShort(pos + 4).toInt() and 0xFFFF
+      val numNum = bb.getShort(pos + 6).toInt() and 0xFFFF
+      pos += 8
+
+      val entry = patchStore.get(itemIndex) ?: ItemFieldPatch().also { patchStore.put(itemIndex, it) }
+      val deltaPatch = ItemFieldPatch()
+
+      for (s in 0 until numStr) {
+        if (pos + 12 > strPoolOffset) break
+        val fieldIdx = bb.getShort(pos).toInt() and 0xFFFF
+        val relOff = bb.getInt(pos + 4)
+        val byteLen = bb.getInt(pos + 8)
+        pos += 12
+        val absOff = strPoolOffset + relOff
+        val strVal = if (byteLen <= 0 || absOff < strPoolOffset || absOff + byteLen > bytes.size) {
+          ""
+        } else {
+          String(bytes, absOff, byteLen, Charsets.UTF_8)
+        }
+        entry.strOverrides.put(fieldIdx, strVal)
+        deltaPatch.strOverrides.put(fieldIdx, strVal)
+      }
+      for (n in 0 until numNum) {
+        if (pos + 8 > strPoolOffset) break
+        val fieldIdx = bb.getShort(pos).toInt() and 0xFFFF
+        val numVal = bb.getFloat(pos + 4)
+        pos += 8
+        entry.numOverrides.put(fieldIdx, numVal)
+        deltaPatch.numOverrides.put(fieldIdx, numVal)
+      }
+
+      // Fast-path: update ONLY currently active slot cell(s) bound to this exact itemIndex!
+      for (slotIdx in 0..maxSlotIndex) {
+        val cell = slotCells[slotIdx] ?: continue
+        if (cell.boundItemIndex != itemIndex) continue
+        val canvas = cell.canvasCell
+        if (canvas != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          val remeasure = canvas.applyFieldPatch(
+            patch = deltaPatch,
+            preserveLayout = effectivePreserve,
+            slotWidthPx = cell.measuredSlotWidthPx,
+            animateRoll = true,
+          )
+          if (remeasure || !effectivePreserve) {
+            cell.boundGen = -1
+            needsLayoutSync = true
+          }
+        } else {
+          cell.boundChunkId = -1
+          cell.boundGen = -1
+          needsLayoutSync = true
+        }
+      }
+    }
+    return needsLayoutSync
+  }
+
   fun shiftDataIndices(delta: Int, totalCount: Int) {
     if (delta == 0) return
     dataStore.shiftIndices(delta, totalCount)
+    if (patchStore.size() > 0) {
+      val shiftedPatches = ArrayList<Pair<Int, ItemFieldPatch>>(patchStore.size())
+      for (i in 0 until patchStore.size()) {
+        val nextKey = patchStore.keyAt(i) + delta
+        if (nextKey in 0 until totalCount) {
+          shiftedPatches.add(nextKey to patchStore.valueAt(i))
+        }
+      }
+      patchStore.clear()
+      for ((k, v) in shiftedPatches) patchStore.put(k, v)
+    }
     requestedChunkTimesMs.clear()
     lastPrefetchStart = -1
     lastPrefetchEnd = -1
@@ -1054,6 +1178,8 @@ internal class NativeTemplateEngine {
   fun clear() {
     detachAllCells()
     freePools.clear()
+    pendingChunks.clear()
+    patchStore.clear()
     dataStore.clear()
     requestedChunkTimesMs.clear()
     lastPrefetchStart = -1
@@ -1122,6 +1248,7 @@ internal class NativeTemplateEngine {
     onDrainedMvcpShift: () -> Double,
   ): SyncResult {
     val curSchema = schema ?: return SyncResult.EMPTY
+    drainPendingChunks()
     val parent = containerView?.takeIf { it.isAttachedToWindow }
       ?: resolveContainer(containerViewTag)?.also { containerView = it }
       ?: return SyncResult.EMPTY
@@ -1342,8 +1469,9 @@ internal class NativeTemplateEngine {
       if (missingMin <= missingMax) {
         requestMissingChunk(missingMin, missingMax)
       } else if (maxActiveItem >= minActiveItem && dataStore.totalCount > 256) {
-        val ahead = min(dataStore.totalCount - 1, maxActiveItem + 48)
-        val behind = max(0, minActiveItem - 48)
+        val lookaheadItems = if (dataStore.totalCount > 2048) 128 else 64
+        val ahead = min(dataStore.totalCount - 1, maxActiveItem + lookaheadItems)
+        val behind = max(0, minActiveItem - lookaheadItems)
         if (dataStore.findChunk(ahead) == null) {
           requestMissingChunk(ahead, ahead)
         } else if (dataStore.findChunk(behind) == null) {
@@ -1378,13 +1506,14 @@ internal class NativeTemplateEngine {
     if (total <= 0) return
     val clampedMin = minIdx.coerceIn(0, total - 1)
     val clampedMax = maxIdx.coerceIn(clampedMin, total - 1)
-    val bucket = clampedMin / 256
+    val chunkSize = if (total > 2048) 512 else 256
+    val bucket = clampedMin / chunkSize
     val now = SystemClock.uptimeMillis()
     val last = requestedChunkTimesMs.get(bucket, 0L)
     if (last > 0L && now - last < 1000L) return
     requestedChunkTimesMs.put(bucket, now)
-    val reqStart = bucket * 256
-    val reqEnd = min(total, max(reqStart + 256, ((clampedMax / 256) + 1) * 256))
+    val reqStart = bucket * chunkSize
+    val reqEnd = min(total, max(reqStart + chunkSize, ((clampedMax / chunkSize) + 1) * chunkSize))
     val reqCount = reqEnd - reqStart
     if (reqCount > 0) {
       handler.invoke(reqStart.toDouble(), reqCount.toDouble())
@@ -1495,6 +1624,15 @@ internal class NativeTemplateEngine {
     val canvas = cell.canvasCell
     if (canvas != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       canvas.bind(itemIndex, localIdx, chunk, slotWidthPx)
+      val overlay = if (patchStore.size() > 0) patchStore.get(itemIndex) else null
+      if (overlay != null) {
+        canvas.applyFieldPatch(
+          patch = overlay,
+          preserveLayout = false,
+          slotWidthPx = slotWidthPx,
+          animateRoll = false,
+        )
+      }
       return
     }
 

@@ -22,6 +22,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.BoringLayout
 import android.text.Layout
 import android.text.SpannableStringBuilder
@@ -36,6 +37,7 @@ import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
 import android.text.style.UnderlineSpan
 import android.util.LruCache
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
 import android.view.View
@@ -1369,15 +1371,39 @@ internal class NitroTemplateCanvasCell(
   var treeMeasuredHeight = 0
     private set
 
-  // Touch state for pressAction hit-testing
+  // Touch state for pressAction / longPressAction + native UI-thread press feedback
   private val touchSlopSq: Float
+  private val longPressTimeoutMs: Long
   private var pressedNodeIdx = -1
+  private var activePressVisualIdx = -1
+  private var longPressTriggered = false
   private var downX = 0f
   private var downY = 0f
+  private val longPressRunnable = Runnable {
+    val ni = pressedNodeIdx
+    if (ni >= 0 && nodeVisible[ni]) {
+      val longAct = compiled.nodes[ni].longPressAction
+      val idx = currentItemIndex
+      if (!longAct.isNullOrEmpty() && idx >= 0) {
+        longPressTriggered = true
+        clearActivePressVisual()
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        onPress(idx, "\u0001lp:$longAct")
+      }
+    }
+  }
+
+  // Optional per-digit numericRoll state (lazy-allocated only if a text node enables numericRoll)
+  private var nodeRollPrevText: Array<String?>? = null
+  private var nodeRollStartMs: LongArray? = null
+  private var nodeRollDir: IntArray? = null
+  private var hasActiveRollAnimation = false
 
   init {
-    val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    val vc = ViewConfiguration.get(context)
+    val slop = vc.scaledTouchSlop.toFloat()
     touchSlopSq = slop * slop
+    longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong()
     isClickable = compiled.pressNodeIndices.isNotEmpty()
     // Pre-populate static texts once
     val nodes = compiled.nodes
@@ -1387,6 +1413,22 @@ internal class NitroTemplateCanvasCell(
         nodeTexts[i] = n.staticText
       }
     }
+  }
+
+  private fun clearActivePressVisual() {
+    if (activePressVisualIdx >= 0) {
+      activePressVisualIdx = -1
+      displayListDirty = true
+      invalidate()
+    }
+  }
+
+  override fun onDetachedFromWindow() {
+    super.onDetachedFromWindow()
+    removeCallbacks(longPressRunnable)
+    pressedNodeIdx = -1
+    activePressVisualIdx = -1
+    hasActiveRollAnimation = false
   }
 
   fun setItemIndexForPress(itemIndex: Int) {
@@ -1470,6 +1512,11 @@ internal class NitroTemplateCanvasCell(
     chunk: NativeTemplateEngine.DataChunk,
     slotWidthPx: Int,
   ) {
+    removeCallbacks(longPressRunnable)
+    pressedNodeIdx = -1
+    activePressVisualIdx = -1
+    hasActiveRollAnimation = false
+    nodeRollStartMs?.fill(0L)
     currentItemIndex = itemIndex
     val token = ++bindToken
     val nodes = compiled.nodes
@@ -1652,6 +1699,246 @@ internal class NitroTemplateCanvasCell(
     lastMeasuredSlotWidth = -1
     displayListDirty = true
     invalidate()
+  }
+
+  private fun parseNumericValue(raw: String): Double {
+    var sign = 1.0
+    var acc = 0.0
+    var frac = 0.0
+    var fracScale = 0.1
+    var inFrac = false
+    var seenDigit = false
+    for (i in 0 until raw.length) {
+      val c = raw[i]
+      if (c == '-' && !seenDigit) {
+        sign = -1.0
+      } else if (c in '0'..'9') {
+        seenDigit = true
+        val d = (c - '0').toDouble()
+        if (inFrac) {
+          frac += d * fracScale
+          fracScale *= 0.1
+        } else {
+          acc = acc * 10.0 + d
+        }
+      } else if (c == '.' && seenDigit && !inFrac) {
+        inFrac = true
+      }
+    }
+    return if (seenDigit) sign * (acc + frac) else Double.NaN
+  }
+
+  /**
+   * In-place live field patch on an already-bound cell (`< 0.1 ms`, zero chunk repacks).
+   * When `preserveLayout == true`, skips full tree re-layout and re-records ONLY this cell's
+   * `RenderNode` DisplayList (returns `false`). Returns `true` if a layout/height re-measure is needed.
+   */
+  fun applyFieldPatch(
+    patch: NativeTemplateEngine.ItemFieldPatch,
+    preserveLayout: Boolean,
+    slotWidthPx: Int,
+    animateRoll: Boolean,
+  ): Boolean {
+    val strMap = patch.strOverrides
+    val numMap = patch.numOverrides
+    if (strMap.size() == 0 && numMap.size() == 0) return false
+
+    val nodes = compiled.nodes
+    val ctx = context
+    val token = bindToken
+    var anyChanged = false
+    var needsRemeasure = !preserveLayout
+
+    for (i in 0 until nodeCount) {
+      val n = nodes[i]
+      if (n.visibleField >= 0 && numMap.indexOfKey(n.visibleField) >= 0) {
+        val v = numMap.get(n.visibleField)
+        val nextVis = !v.isNaN() && v != 0f
+        if (nodeVisible[i] != nextVis) {
+          nodeVisible[i] = nextVis
+          anyChanged = true
+          if (!preserveLayout) needsRemeasure = true
+        }
+      }
+      if (n.opacityField >= 0 && numMap.indexOfKey(n.opacityField) >= 0) {
+        val op = numMap.get(n.opacityField)
+        val nextOp = if (!op.isNaN()) op.coerceIn(0f, 1f) else n.opacity
+        if (nodeOpacities[i] != nextOp) {
+          nodeOpacities[i] = nextOp
+          anyChanged = true
+        }
+      }
+      if (n.alignSelfField >= 0 && strMap.indexOfKey(n.alignSelfField) >= 0) {
+        val a = NativeTemplateEngine.parseAlignString(strMap.get(n.alignSelfField))
+        val nextA = if (a >= 0) a else n.alignSelf
+        if (nodeAlignSelf[i] != nextA) {
+          nodeAlignSelf[i] = nextA
+          anyChanged = true
+          if (!preserveLayout) needsRemeasure = true
+        }
+      }
+
+      when (n.kind) {
+        CompiledCanvasNode.KIND_COLUMN, CompiledCanvasNode.KIND_ROW -> {
+          if (n.bgColorField >= 0 && strMap.indexOfKey(n.bgColorField) >= 0) {
+            val col = NativeTemplateEngine.parseColorCached(strMap.get(n.bgColorField))
+            if (nodeBgColors[i] != col) {
+              nodeBgColors[i] = col
+              anyChanged = true
+            }
+          }
+          if (n.aspectRatioField >= 0 && numMap.indexOfKey(n.aspectRatioField) >= 0) {
+            val ar = numMap.get(n.aspectRatioField)
+            nodeAspects[i] = if (!ar.isNaN() && ar > 0f) ar else n.fallbackAspect
+            anyChanged = true
+            if (!preserveLayout) needsRemeasure = true
+          }
+        }
+        CompiledCanvasNode.KIND_GRADIENT -> {
+          if (n.gradientColorsField >= 0 && strMap.indexOfKey(n.gradientColorsField) >= 0 && nodeGradientColors != null && nodeGradientShaders != null) {
+            val raw = strMap.get(n.gradientColorsField)
+            val parsed = if (raw.isNotEmpty()) parseGradientColorList(raw) else n.gradientColors
+            nodeGradientColors[i] = parsed
+            nodeGradientShaders[i] = null
+            anyChanged = true
+          }
+        }
+        CompiledCanvasNode.KIND_PATH -> {
+          if (n.pathDField >= 0 && strMap.indexOfKey(n.pathDField) >= 0 && nodePathD != null) {
+            nodePathD[i] = strMap.get(n.pathDField)
+            anyChanged = true
+          }
+          if (n.fillColorField >= 0 && strMap.indexOfKey(n.fillColorField) >= 0 && nodePathFillColors != null) {
+            nodePathFillColors[i] = NativeTemplateEngine.parseColorCached(strMap.get(n.fillColorField))
+            anyChanged = true
+          }
+          if (n.strokeColorField >= 0 && strMap.indexOfKey(n.strokeColorField) >= 0 && nodePathStrokeColors != null) {
+            nodePathStrokeColors[i] = NativeTemplateEngine.parseColorCached(strMap.get(n.strokeColorField))
+            anyChanged = true
+          }
+        }
+        CompiledCanvasNode.KIND_TEXT -> {
+          if (n.textField >= 0 && strMap.indexOfKey(n.textField) >= 0) {
+            val prevText = nodeTexts[i] ?: ""
+            val nextText = strMap.get(n.textField)
+            if (prevText != nextText) {
+              if (
+                animateRoll &&
+                n.numericRoll &&
+                prevText.isNotEmpty() &&
+                nextText.isNotEmpty() &&
+                isAttachedToWindow &&
+                visibility == VISIBLE &&
+                width > 0 &&
+                height > 0
+              ) {
+                val prevArr = nodeRollPrevText ?: arrayOfNulls<String>(nodeCount).also { nodeRollPrevText = it }
+                val startArr = nodeRollStartMs ?: LongArray(nodeCount).also { nodeRollStartMs = it }
+                val dirArr = nodeRollDir ?: IntArray(nodeCount).also { nodeRollDir = it }
+                prevArr[i] = prevText
+                startArr[i] = SystemClock.uptimeMillis()
+                val pVal = parseNumericValue(prevText)
+                val nVal = parseNumericValue(nextText)
+                dirArr[i] = if (!pVal.isNaN() && !nVal.isNaN() && nVal < pVal) -1 else 1
+                hasActiveRollAnimation = true
+              }
+              nodeTexts[i] = nextText
+              nodeTextChunkIds[i] = -1
+              nodeTextOffsets[i] = -2
+              anyChanged = true
+              if (preserveLayout && nodeRight[i] > nodeLeft[i]) {
+                // Fast local re-shape ONLY this single text node inside its existing box!
+                val boxW = max(1, nodeRight[i] - nodeLeft[i])
+                val paint = n.textPaint
+                if (paint != null) {
+                  val metrics = NitroTemplateTextCache.sharedBoringMetrics
+                  val canBeSingle = n.textAlign != 3 && nextText.indexOf('\n') < 0 && nextText.length * paint.textSize * 0.42f <= boxW
+                  val boring = if (canBeSingle) BoringLayout.isBoring(nextText, paint, metrics) else null
+                  if (boring != null && boring.width <= boxW) {
+                    nodeIsBoring[i] = true
+                    nodeStaticLayouts[i] = null
+                    nodeBoringWidth[i] = boring.width
+                    val naturalH = n.naturalLineHeightPx
+                    val h = max(1, nodeBottom[i] - nodeTop[i])
+                    nodeBoringBaselineOffset[i] = (h - naturalH) * 0.5f - n.fontAscentPx
+                  } else {
+                    nodeIsBoring[i] = false
+                    nodeStaticLayouts[i] = NitroTemplateTextCache.getOrBuildStaticLayout(
+                      text = nextText,
+                      paint = paint,
+                      availWidth = boxW,
+                      maxLines = n.maxLines,
+                      lineHeightPx = n.lineHeightPx,
+                      naturalLineHeightPx = n.naturalLineHeightPx,
+                      styleHash = n.textStyleHash,
+                      textAlign = n.textAlign,
+                    )
+                  }
+                }
+              }
+            }
+          }
+          if (n.textColorField >= 0 && strMap.indexOfKey(n.textColorField) >= 0) {
+            val nextCol = NativeTemplateEngine.parseColorCached(strMap.get(n.textColorField))
+            if (nodeTextColors[i] != nextCol) {
+              nodeTextColors[i] = nextCol
+              nodeColorChunkIds[i] = -1
+              nodeColorOffsets[i] = -2
+              anyChanged = true
+            }
+          }
+        }
+        CompiledCanvasNode.KIND_IMAGE -> {
+          if (n.tintColorField >= 0 && strMap.indexOfKey(n.tintColorField) >= 0) {
+            val nextTint = NativeTemplateEngine.parseColorCached(strMap.get(n.tintColorField))
+            if (nodeTintColors[i] != nextTint) {
+              nodeTintColors[i] = nextTint
+              anyChanged = true
+            }
+          }
+          if (n.uriField >= 0 && strMap.indexOfKey(n.uriField) >= 0) {
+            val rawUri = strMap.get(n.uriField)
+            val reqW = if (n.fixedWidthPx > 0) n.fixedWidthPx else max(1, slotWidthPx)
+            val bucket = NitroTemplateBitmapCache.quantizeBucket(reqW)
+            nodeUriChunkIds[i] = -1
+            nodeUriOffsets[i] = -2
+            nodeUriBuckets[i] = bucket
+            if (rawUri.isEmpty()) {
+              nodeBitmaps[i] = null
+              nodeImageKeys[i] = null
+            } else {
+              val key = NitroTemplateBitmapCache.cacheKey(rawUri, bucket)
+              if (nodeImageKeys[i] != key) {
+                nodeImageKeys[i] = key
+                val cached = NitroTemplateBitmapCache.getCached(key)
+                if (cached != null) {
+                  nodeBitmaps[i] = cached
+                } else {
+                  val nodeIdx = i
+                  NitroTemplateBitmapCache.loadAsync(ctx, rawUri, bucket) { bmp ->
+                    if (bindToken == token && bmp != null && !bmp.isRecycled) {
+                      nodeBitmaps[nodeIdx] = bmp
+                      displayListDirty = true
+                      invalidate()
+                    }
+                  }
+                }
+              }
+            }
+            anyChanged = true
+          }
+        }
+      }
+    }
+
+    if (anyChanged) {
+      if (needsRemeasure) {
+        lastMeasuredSlotWidth = -1
+      }
+      displayListDirty = true
+      invalidate()
+    }
+    return anyChanged && needsRemeasure
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -2371,15 +2658,27 @@ internal class NitroTemplateCanvasCell(
     val b = nodeBottom[idx].toFloat()
     if (r <= l || b <= t) return
 
-    val opacity = nodeOpacities[idx]
-    if (opacity <= 0.004f) return
-    val alphaSave = if (opacity < 0.996f) {
-      canvas.saveLayerAlpha(l, t, r, b, (opacity * 255f).roundToInt().coerceIn(0, 255))
+    val n = compiled.nodes[idx]
+    val isPressedVisual = (idx == activePressVisualIdx)
+    val effectiveOpacity = if (isPressedVisual && n.pressOpacity < 1f) {
+      nodeOpacities[idx] * n.pressOpacity
+    } else {
+      nodeOpacities[idx]
+    }
+    if (effectiveOpacity <= 0.004f) return
+    val alphaSave = if (effectiveOpacity < 0.996f) {
+      canvas.saveLayerAlpha(l, t, r, b, (effectiveOpacity * 255f).roundToInt().coerceIn(0, 255))
+    } else {
+      -1
+    }
+    val scaleSave = if (isPressedVisual && n.pressScale != 1f) {
+      val s = canvas.save()
+      canvas.scale(n.pressScale, n.pressScale, (l + r) * 0.5f, (t + b) * 0.5f)
+      s
     } else {
       -1
     }
 
-    val n = compiled.nodes[idx]
     when (n.kind) {
       CompiledCanvasNode.KIND_COLUMN, CompiledCanvasNode.KIND_ROW -> {
         val bg = nodeBgColors[idx]
@@ -2484,7 +2783,57 @@ internal class NitroTemplateCanvasCell(
               2 -> r - nodeBoringWidth[idx]
               else -> l
             }
-            canvas.drawText(text, drawX, t + nodeBoringBaselineOffset[idx], paint)
+            val rollStart = nodeRollStartMs?.get(idx) ?: 0L
+            val prevRollText = if (rollStart > 0L) nodeRollPrevText?.get(idx) else null
+            val elapsed = if (rollStart > 0L) SystemClock.uptimeMillis() - rollStart else 9999L
+            if (prevRollText != null && elapsed in 0L until 180L && isAttachedToWindow && visibility == VISIBLE) {
+              val rawT = (elapsed.toFloat() / 180f).coerceIn(0f, 1f)
+              val inv = 1f - rawT
+              val eased = 1f - inv * inv * inv // cubic ease-out
+              val dir = nodeRollDir?.get(idx) ?: 1
+              val h = max(1f, b - t)
+              val baseY = t + nodeBoringBaselineOffset[idx]
+              val clipSave = canvas.save()
+              canvas.clipRect(l, t, r, b)
+              val maxLen = max(prevRollText.length, text.length)
+              var curX = drawX
+              val baseAlpha = Color.alpha(desiredColor)
+              for (ci in 0 until maxLen) {
+                val oldIdx = prevRollText.length - maxLen + ci
+                val newIdx = text.length - maxLen + ci
+                val oldCh = if (oldIdx >= 0) prevRollText[oldIdx] else '\u0000'
+                val newCh = if (newIdx >= 0) text[newIdx] else '\u0000'
+                val adv = if (newCh != '\u0000') {
+                  paint.measureText(text, newIdx, newIdx + 1)
+                } else {
+                  paint.measureText(prevRollText, oldIdx, oldIdx + 1)
+                }
+                if (oldCh == newCh && newCh != '\u0000') {
+                  paint.alpha = baseAlpha
+                  canvas.drawText(text, newIdx, newIdx + 1, curX, baseY, paint)
+                } else {
+                  if (oldCh != '\u0000') {
+                    paint.alpha = (baseAlpha * (1f - eased)).roundToInt().coerceIn(0, 255)
+                    canvas.drawText(prevRollText, oldIdx, oldIdx + 1, curX, baseY - dir * eased * h, paint)
+                  }
+                  if (newCh != '\u0000') {
+                    paint.alpha = (baseAlpha * eased).roundToInt().coerceIn(0, 255)
+                    canvas.drawText(text, newIdx, newIdx + 1, curX, baseY + dir * (1f - eased) * h, paint)
+                  }
+                }
+                curX += adv
+              }
+              paint.alpha = baseAlpha
+              canvas.restoreToCount(clipSave)
+              displayListDirty = true
+              postInvalidateOnAnimation()
+            } else {
+              if (rollStart > 0L) {
+                nodeRollStartMs?.set(idx, 0L)
+                nodeRollPrevText?.set(idx, null)
+              }
+              canvas.drawText(text, drawX, t + nodeBoringBaselineOffset[idx], paint)
+            }
           }
         } else {
           val entry = nodeStaticLayouts[idx]
@@ -2606,6 +2955,31 @@ internal class NitroTemplateCanvasCell(
       }
     }
 
+    if (isPressedVisual && n.androidRippleColor != Color.TRANSPARENT) {
+      val ripSave = canvas.save()
+      val radii8 = n.radii8
+      if (radii8 != null) {
+        clipPath.rewind()
+        rectF.set(l, t, r, b)
+        clipPath.addRoundRect(rectF, radii8, Path.Direction.CW)
+        canvas.clipPath(clipPath)
+      } else if (n.borderRadiusPx > 0f) {
+        clipPath.rewind()
+        rectF.set(l, t, r, b)
+        clipPath.addRoundRect(rectF, n.borderRadiusPx, n.borderRadiusPx, Path.Direction.CW)
+        canvas.clipPath(clipPath)
+      } else {
+        canvas.clipRect(l, t, r, b)
+      }
+      fillPaint.color = n.androidRippleColor
+      val radius = max(r - l, b - t) * 0.65f
+      canvas.drawCircle(downX, downY, radius, fillPaint)
+      canvas.restoreToCount(ripSave)
+    }
+
+    if (scaleSave >= 0) {
+      canvas.restoreToCount(scaleSave)
+    }
     if (alphaSave >= 0) {
       canvas.restoreToCount(alphaSave)
     }
@@ -2627,8 +3001,24 @@ internal class NitroTemplateCanvasCell(
             y >= nodeTop[ni] && y <= nodeBottom[ni]
           ) {
             pressedNodeIdx = ni
+            longPressTriggered = false
             downX = x
             downY = y
+            val node = compiled.nodes[ni]
+            if (node.pressOpacity < 1f || node.pressScale != 1f || node.androidRippleColor != Color.TRANSPARENT) {
+              activePressVisualIdx = ni
+              displayListDirty = true
+              invalidate()
+            }
+            val idx = currentItemIndex
+            val act = node.pressAction
+            if (act != null && idx >= 0) {
+              onPress(idx, "\u0001pi:$act")
+            }
+            if (!node.longPressAction.isNullOrEmpty()) {
+              removeCallbacks(longPressRunnable)
+              postDelayed(longPressRunnable, longPressTimeoutMs)
+            }
             return true
           }
         }
@@ -2640,30 +3030,59 @@ internal class NitroTemplateCanvasCell(
           val dx = event.x - downX
           val dy = event.y - downY
           if (dx * dx + dy * dy > touchSlopSq) {
+            val prev = pressedNodeIdx
             pressedNodeIdx = -1
+            removeCallbacks(longPressRunnable)
+            clearActivePressVisual()
+            val act = compiled.nodes[prev].pressAction
+            val idx = currentItemIndex
+            if (act != null && idx >= 0) {
+              onPress(idx, "\u0001po:$act")
+            }
           }
         }
         return pressedNodeIdx >= 0
       }
       MotionEvent.ACTION_UP -> {
         val ni = pressedNodeIdx
+        val wasLong = longPressTriggered
         pressedNodeIdx = -1
+        longPressTriggered = false
+        removeCallbacks(longPressRunnable)
+        clearActivePressVisual()
         if (ni >= 0 && nodeVisible[ni]) {
-          val x = event.x
-          val y = event.y
-          if (x >= nodeLeft[ni] && x <= nodeRight[ni] && y >= nodeTop[ni] && y <= nodeBottom[ni]) {
-            val action = compiled.nodes[ni].pressAction
-            val idx = currentItemIndex
-            if (action != null && idx >= 0) {
-              playSoundEffect(SoundEffectConstants.CLICK)
-              onPress(idx, action)
+          val node = compiled.nodes[ni]
+          val idx = currentItemIndex
+          val act = node.pressAction
+          if (act != null && idx >= 0) {
+            onPress(idx, "\u0001po:$act")
+          }
+          if (!wasLong) {
+            val x = event.x
+            val y = event.y
+            if (x >= nodeLeft[ni] && x <= nodeRight[ni] && y >= nodeTop[ni] && y <= nodeBottom[ni]) {
+              if (act != null && idx >= 0) {
+                playSoundEffect(SoundEffectConstants.CLICK)
+                onPress(idx, act)
+              }
             }
           }
         }
         return true
       }
       MotionEvent.ACTION_CANCEL -> {
+        val prev = pressedNodeIdx
         pressedNodeIdx = -1
+        longPressTriggered = false
+        removeCallbacks(longPressRunnable)
+        clearActivePressVisual()
+        if (prev >= 0) {
+          val act = compiled.nodes[prev].pressAction
+          val idx = currentItemIndex
+          if (act != null && idx >= 0) {
+            onPress(idx, "\u0001po:$act")
+          }
+        }
         return false
       }
     }

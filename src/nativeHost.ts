@@ -162,6 +162,29 @@ export function setNativeTemplateData(
   getNativeHost()?.setNativeTemplateData(hostId, startIndex, count, totalCount, reset, packedData);
 }
 
+/**
+ * Sentinel `startIndex = -2` routes a compact `'NLPT'` live field-patch packet over the existing
+ * zero-copy JSI `ArrayBuffer` channel with zero Nitrogen ABI changes.
+ */
+export const NATIVE_TEMPLATE_PATCH_SENTINEL = -2;
+
+export function patchNativeTemplateFields(
+  hostId: number,
+  patchCount: number,
+  preserveLayout: boolean,
+  packedPatches: ArrayBuffer,
+): void {
+  if (hostId <= 0 || patchCount <= 0) return;
+  getNativeHost()?.setNativeTemplateData(
+    hostId,
+    NATIVE_TEMPLATE_PATCH_SENTINEL,
+    patchCount,
+    preserveLayout ? 1 : 2,
+    false,
+    packedPatches,
+  );
+}
+
 export function shiftNativeTemplateData(
   hostId: number,
   delta: number,

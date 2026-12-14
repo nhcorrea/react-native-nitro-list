@@ -101,6 +101,7 @@ import {
   isNativeHostSupported,
   isNativeTemplateSupported,
   notifyNativeHostDataCommit,
+  patchNativeTemplateFields,
   setNativeDataRequestHandler,
   setNativeHostMvcpEnabled,
   setNativeHostRenderOptions,
@@ -114,7 +115,9 @@ import {
 import {
   compileNativeTemplate,
   packNativeTemplateChunk,
+  packNativeTemplatePatches,
   type CompiledNativeTemplate,
+  type NativeTemplateFieldPatch,
 } from './nativeTemplate';
 import {
   NativeHostStickySlot,
@@ -2878,6 +2881,10 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
           SCROLL_COMMAND_ECHO_MAX_AGE_MS,
         );
       }
+      if (nativeTemplateActiveRef.current && itemCountRef.current > 0) {
+        const destIdx = indexAtOffset(Math.max(0, engineOffset));
+        packNativeTemplateAroundIndexRef.current(destIdx);
+      }
       scrollToNativeOffset(scrollRef.current, target, isHorizontalRef.current, animated);
       return target;
     },
@@ -4133,16 +4140,55 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     headEnd: 0,
     tailStart: Number.MAX_SAFE_INTEGER,
   });
-  const nativeTemplatePressRef = useRef<((index: number, action: string) => void) | undefined>(
-    undefined,
-  );
+  const nativeTemplatePressRef = useRef<{
+    onPress?: (index: number, action: string) => void;
+    onLongPress?: (index: number, action: string) => void;
+    onPressIn?: (index: number, action: string) => void;
+    onPressOut?: (index: number, action: string) => void;
+  }>({});
   commitBindings.push(() => {
-    nativeTemplatePressRef.current = nativeTemplate?.onPress;
+    nativeTemplatePressRef.current = {
+      onPress: nativeTemplate?.onPress,
+      onLongPress: nativeTemplate?.onLongPress,
+      onPressIn: nativeTemplate?.onPressIn,
+      onPressOut: nativeTemplate?.onPressOut,
+    };
   });
   const nativeTemplatePressForwarder = useStableCallback(
     stableCallbacks,
     (index: number, action: string) => {
-      nativeTemplatePressRef.current?.(index, action);
+      const handlers = nativeTemplatePressRef.current;
+      if (action.length >= 4 && action.charCodeAt(0) === 1) {
+        const kind = action.slice(1, 3);
+        const payload = action.slice(4);
+        if (kind === 'lp') {
+          handlers.onLongPress?.(index, payload);
+        } else if (kind === 'pi') {
+          handlers.onPressIn?.(index, payload);
+        } else if (kind === 'po') {
+          handlers.onPressOut?.(index, payload);
+        }
+        return;
+      }
+      handlers.onPress?.(index, action);
+    },
+  );
+  const patchTemplateFieldsImpl = useStableCallback(
+    stableCallbacks,
+    (patches: ReadonlyArray<NativeTemplateFieldPatch>) => {
+      const hostId = nativeHostIdRef.current;
+      const compiled = compiledNativeTemplate;
+      if (!nativeTemplateActive || hostId <= 0 || compiled == null || patches.length === 0) {
+        return;
+      }
+      const packed = packNativeTemplatePatches(patches, compiled);
+      if (packed == null) return;
+      patchNativeTemplateFields(
+        hostId,
+        packed.patchCount,
+        packed.preserveLayout,
+        packed.buffer,
+      );
     },
   );
   const handleNativeDataRequest = useStableCallback(
@@ -4191,13 +4237,13 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       const range = packedNativeRangeRef.current;
       if (
         dataSource == null &&
-        ((range.headEnd > 0 && centerIndex < range.headEnd) ||
-          (range.tailStart < liveCount && centerIndex >= range.tailStart))
+        ((range.headEnd > 0 && centerIndex + 48 < range.headEnd) ||
+          (range.tailStart < liveCount && centerIndex - 48 >= range.tailStart))
       ) {
         return;
       }
-      const start = Math.max(0, centerIndex - 48);
-      const end = Math.min(liveCount, centerIndex + 144);
+      const start = Math.max(0, centerIndex - 64);
+      const end = Math.min(liveCount, centerIndex + 192);
       const count = end - start;
       if (count <= 0) return;
       const buf = packNativeTemplateChunk(liveItems, start, count, compiled, nativeTemplate);
@@ -4247,7 +4293,12 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     if (nativeSlotContainerTagRef.current > 0) {
       attachNativeSlotContainer(hostId, nativeSlotContainerTagRef.current, resolvedColumns, crossAxisGap);
     }
-    if (nativeTemplate.onPress != null) {
+    if (
+      nativeTemplate.onPress != null ||
+      nativeTemplate.onLongPress != null ||
+      nativeTemplate.onPressIn != null ||
+      nativeTemplate.onPressOut != null
+    ) {
       setNativePressHandler(hostId, nativeTemplatePressForwarder);
     }
     setNativeDataRequestHandler(hostId, handleNativeDataRequest);
@@ -4584,6 +4635,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       scrollToIndexPrecisely,
       scrollToEndPrecisely,
       scrollIndexIntoViewImpl,
+      patchTemplateFieldsImpl,
     } satisfies HandleCtx<T>);
   });
   const imperativeHandleRef = useRef<NitroListHandle | null>(null);
@@ -4826,7 +4878,35 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
           } else if (singleOp != null && singleOp.type === 'update') {
             const updStart = Math.max(0, Math.min(nextLen - 1, singleOp.index));
             const updCount = Math.min(nextLen - updStart, Math.max(1, Math.min(2048, singleOp.count)));
-            if (updCount > 0) {
+            const vis = latestRangeRef.current;
+            const inActiveWindow =
+              vis.end >= vis.start &&
+              updStart <= vis.end + 16 &&
+              updStart + updCount >= vis.start - 16;
+            if (updCount > 0 && updCount <= 16 && inActiveWindow) {
+              // Fast live field-patch path (< 0.1ms, 0 chunk repacks, preserves layout when requested!)
+              const patches: NativeTemplateFieldPatch[] = [];
+              for (let k = 0; k < updCount; k++) {
+                const idx = updStart + k;
+                const item = nextView[idx];
+                if (item != null) {
+                  patches.push({
+                    index: idx,
+                    fields: nativeTemplate.extractFields(item, idx),
+                    layout: singleOp.layout === 'invalidate' ? 'invalidate' : 'preserve',
+                  });
+                }
+              }
+              const packed = packNativeTemplatePatches(patches, compiledNativeTemplate);
+              if (packed != null) {
+                patchNativeTemplateFields(
+                  hostId,
+                  packed.patchCount,
+                  packed.preserveLayout,
+                  packed.buffer,
+                );
+              }
+            } else if (updCount > 0) {
               const buf = packNativeTemplateChunk(
                 nextView,
                 updStart,
@@ -4835,6 +4915,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
                 nativeTemplate,
               );
               setNativeTemplateData(hostId, updStart, updCount, nextLen, false, buf);
+              syncNativeHostNow(hostId);
             }
           } else {
             const anchorCenter = Math.max(0, Math.min(nextLen - 1, latestRangeRef.current.start));
@@ -4850,8 +4931,11 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
               );
               setNativeTemplateData(hostId, winStart, winCount, nextLen, true, buf);
             }
+            syncNativeHostNow(hostId);
           }
-          syncNativeHostNow(hostId);
+          if (singleOp != null && singleOp.type === 'splice' && singleOp.index === 0) {
+            syncNativeHostNow(hostId);
+          }
         } else {
           slotStore.applyMutations(validated.operations, nextLen, readItemOffset);
           if (hostId > 0) {

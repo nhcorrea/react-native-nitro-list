@@ -5,6 +5,7 @@ import type {
   NitroListScrollToIndexParams,
   NitroListScrollToOffsetParams,
 } from './NitroList';
+import type {NativeTemplateFieldPatch} from './nativeTemplate';
 import type {NitroListEngine} from './NitroListEngine.nitro';
 import {NITRO_LIST_PERF_COMPILED, NitroListPerfMonitor} from './PerfMonitor';
 import {nativeFloat64Array} from './nativeBuffers';
@@ -51,6 +52,7 @@ export interface HandleCtx<T> {
     animated: boolean,
     viewOffset: number,
   ) => Promise<void>;
+  patchTemplateFieldsImpl: (patches: ReadonlyArray<NativeTemplateFieldPatch>) => void;
 }
 
 export function createNitroListHandle<T>(ctx: HandleCtx<T>): NitroListHandle {
@@ -183,6 +185,9 @@ export function createNitroListHandle<T>(ctx: HandleCtx<T>): NitroListHandle {
       if (next === ctx.contentInsetBottomRef.current) return;
       ctx.contentInsetBottomRef.current = next;
       ctx.checkEdgeCallbacksRef.current();
+    },
+    patchTemplateFields(patches: ReadonlyArray<NativeTemplateFieldPatch>) {
+      ctx.patchTemplateFieldsImpl(patches);
     },
     getAverageItemSizes() {
       const result: Record<string, {average: number; count: number}> = {};

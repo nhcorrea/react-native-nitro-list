@@ -251,6 +251,10 @@ class HybridNitroListNativeHost : HybridNitroListNativeHostSpec() {
     val s = startIndex.toInt()
     val c = count.toInt()
     val t = totalCount.toInt()
+    if (s == -2 && c > 0) {
+      NativeHostManager.patchNativeTemplateFields(hostId.toInt(), c, t == 1, packedData)
+      return
+    }
     if (s < 0 || c <= 0 || t <= 0) return
     NativeHostManager.setNativeTemplateData(hostId.toInt(), s, c, t, reset, packedData)
   }
@@ -1836,8 +1840,8 @@ private object NativeHostManager {
     packedData: ArrayBuffer,
   ) {
     val session = hosts[hostId] ?: return
-    // Copy ArrayBuffer bytes synchronously on JSI thread before posting to UI thread so JS can
-    // never race with UI-thread unpacking!
+    // Copy ArrayBuffer bytes synchronously on JSI thread AND enqueue directly into the
+    // templateEngine's lock-free queue so even a simultaneous scrollTo jump sees the chunk on Frame 0!
     val src = packedData.getBuffer(false)
     val len = src.remaining()
     if (len < 16) return
@@ -1845,9 +1849,10 @@ private object NativeHostManager {
     val dst = copy.getBuffer(false)
     dst.put(src.duplicate())
     dst.rewind()
+    session.templateEngine.enqueuePendingChunk(startIndex, count, totalCount, reset, copy)
     UiThreadUtil.runOnUiThread {
       if (session.detached) return@runOnUiThread
-      session.templateEngine.setDataChunk(startIndex, count, totalCount, reset, copy)
+      session.templateEngine.drainPendingChunks()
       session.preDrawDirty = true
       session.transformsDirty = true
       val sv = session.resolveScrollView()
@@ -1855,6 +1860,29 @@ private object NativeHostManager {
         if (!NativeHostBridge.nativeIsPrewarmActive(session.engineId)) {
           session.handleScrollChange(sv, sv.scrollX, sv.scrollY)
         }
+        session.runPreDraw()
+      }
+    }
+  }
+
+  fun patchNativeTemplateFields(
+    hostId: Int,
+    patchCount: Int,
+    preserveLayout: Boolean,
+    packedData: ArrayBuffer,
+  ) {
+    val session = hosts[hostId] ?: return
+    val src = packedData.getBuffer(false)
+    val len = src.remaining()
+    if (len < 16 || patchCount <= 0) return
+    val bytes = ByteArray(len)
+    src.duplicate().get(bytes)
+    UiThreadUtil.runOnUiThread {
+      if (session.detached) return@runOnUiThread
+      val needsLayoutSync = session.templateEngine.applyFieldPatches(bytes, preserveLayout)
+      if (needsLayoutSync) {
+        session.preDrawDirty = true
+        session.transformsDirty = true
         session.runPreDraw()
       }
     }

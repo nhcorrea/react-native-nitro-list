@@ -19,7 +19,20 @@ constexpr int32_t kAlignStretch = 0;
 constexpr int32_t kAlignStart = 1;
 constexpr int32_t kAlignCenter = 2;
 constexpr int32_t kAlignEnd = 3;
+constexpr uint32_t kPatchMagic = 0x54504C4Eu; // 'NLPT' little-endian
 constexpr size_t kMaxChunks = 32;
+
+inline uint16_t readUInt16LE(const uint8_t* ptr, size_t offset) {
+  uint16_t val = 0;
+  std::memcpy(&val, ptr + offset, sizeof(uint16_t));
+  return val;
+}
+
+inline uint32_t readUInt32LE(const uint8_t* ptr, size_t offset) {
+  uint32_t val = 0;
+  std::memcpy(&val, ptr + offset, sizeof(uint32_t));
+  return val;
+}
 
 inline int32_t readInt32LE(const uint8_t* ptr, size_t offset) {
   int32_t val = 0;
@@ -1429,11 +1442,27 @@ struct PooledCell {
   int32_t currentPressItemIndex = -1;
 };
 
+struct PendingChunkRecord {
+  int32_t startIndex = 0;
+  int32_t count = 0;
+  int32_t totalCount = 0;
+  bool reset = false;
+  NSData* data = nil;
+};
+
+struct ItemFieldPatchRecord {
+  std::unordered_map<int32_t, NSString*> strOverrides;
+  std::unordered_map<int32_t, float> numOverrides;
+};
+
 } // namespace
 
 @implementation NLNativeTemplateEngine {
   std::shared_ptr<TemplateSchema> _schema;
   DataStore _dataStore;
+  std::mutex _pendingChunksMutex;
+  std::vector<PendingChunkRecord> _pendingChunks;
+  std::unordered_map<int32_t, ItemFieldPatchRecord> _patchStore;
   NSInteger _containerViewTag;
   __weak UIView* _containerView;
   int32_t _numColumns;
@@ -1510,6 +1539,33 @@ struct PooledCell {
   _schema = parseTemplateSchema(schemaJson);
 }
 
+- (void)enqueuePendingChunkStart:(int32_t)startIndex
+                           count:(int32_t)count
+                      totalCount:(int32_t)totalCount
+                           reset:(BOOL)reset
+                            data:(NSData*)data {
+  if (data == nil || data.length < 16) return;
+  std::lock_guard<std::mutex> lock(_pendingChunksMutex);
+  _pendingChunks.push_back(PendingChunkRecord{startIndex, count, totalCount, reset ? true : false, data});
+}
+
+- (void)drainPendingChunks {
+  std::vector<PendingChunkRecord> drained;
+  {
+    std::lock_guard<std::mutex> lock(_pendingChunksMutex);
+    if (_pendingChunks.empty()) return;
+    drained.swap(_pendingChunks);
+  }
+  for (const auto& rec : drained) {
+    [self setDataChunkStart:rec.startIndex
+                      count:rec.count
+                 totalCount:rec.totalCount
+                      reset:rec.reset ? YES : NO
+                      bytes:static_cast<const uint8_t*>(rec.data.bytes)
+                     length:rec.data.length];
+  }
+}
+
 - (void)setDataChunkStart:(int32_t)startIndex
                     count:(int32_t)count
                totalCount:(int32_t)totalCount
@@ -1518,6 +1574,7 @@ struct PooledCell {
                    length:(size_t)length {
   if (reset) {
     _requestedChunkTimes.clear();
+    _patchStore.clear();
     _lastPrefetchStart = -1;
     _lastPrefetchEnd = -1;
   } else {
@@ -1530,9 +1587,116 @@ struct PooledCell {
   _dataStore.putChunk(startIndex, count, totalCount, reset ? true : false, bytes, length);
 }
 
+- (BOOL)applyFieldPatches:(const uint8_t*)bytes
+                   length:(size_t)length
+           preserveLayout:(BOOL)preserveLayout {
+  if (bytes == nullptr || length < 16) return NO;
+  if (readUInt32LE(bytes, 0) != kPatchMagic) return NO;
+  const uint32_t patchCount = readUInt32LE(bytes, 4);
+  const uint32_t flags = readUInt32LE(bytes, 8);
+  const uint32_t strPoolOffset = readUInt32LE(bytes, 12);
+  const bool effectivePreserve = preserveLayout && ((flags & 1u) != 0);
+  if (patchCount == 0 || strPoolOffset < 16 || strPoolOffset > length) return NO;
+
+  size_t pos = 16;
+  BOOL needsLayoutSync = NO;
+  for (uint32_t p = 0; p < patchCount; ++p) {
+    if (pos + 8 > strPoolOffset) break;
+    const int32_t itemIndex = readInt32LE(bytes, pos);
+    const uint16_t numStr = readUInt16LE(bytes, pos + 4);
+    const uint16_t numNum = readUInt16LE(bytes, pos + 6);
+    pos += 8;
+
+    auto& entry = _patchStore[itemIndex];
+    for (uint16_t s = 0; s < numStr; ++s) {
+      if (pos + 12 > strPoolOffset) break;
+      const int32_t fieldIdx = static_cast<int32_t>(readUInt16LE(bytes, pos));
+      const int32_t relOff = readInt32LE(bytes, pos + 4);
+      const int32_t byteLen = readInt32LE(bytes, pos + 8);
+      pos += 12;
+      NSString* strVal = @"";
+      if (byteLen > 0 && relOff >= 0 &&
+          static_cast<size_t>(strPoolOffset + relOff + byteLen) <= length) {
+        strVal = [[NSString alloc] initWithBytes:bytes + strPoolOffset + relOff
+                                          length:static_cast<NSUInteger>(byteLen)
+                                        encoding:NSUTF8StringEncoding] ?: @"";
+      }
+      entry.strOverrides[fieldIdx] = strVal;
+    }
+    for (uint16_t n = 0; n < numNum; ++n) {
+      if (pos + 8 > strPoolOffset) break;
+      const int32_t fieldIdx = static_cast<int32_t>(readUInt16LE(bytes, pos));
+      const float numVal = readFloatLE(bytes, pos + 4);
+      pos += 8;
+      entry.numOverrides[fieldIdx] = numVal;
+    }
+
+    for (auto& cell : _slotCells) {
+      if (cell == nullptr || cell->boundItemIndex != itemIndex) continue;
+      // Apply overrides directly onto bound views (and on Cycle 8 NLTemplateCanvasCell in-place!)
+      for (const auto& b : cell->bindings) {
+        if (b.kind == BindingKind::Text) {
+          if (b.fieldA >= 0) {
+            auto it = entry.strOverrides.find(b.fieldA);
+            if (it != entry.strOverrides.end()) {
+              if ([b.view isKindOfClass:[NLTemplateLabel class]]) {
+                [(NLTemplateLabel*)b.view nlSetTextString:it->second];
+              } else if ([b.view isKindOfClass:[NLTemplateCoreTextView class]]) {
+                [(NLTemplateCoreTextView*)b.view nlSetTextString:it->second];
+              }
+            }
+          }
+          if (b.fieldB >= 0) {
+            auto it = entry.strOverrides.find(b.fieldB);
+            if (it != entry.strOverrides.end()) {
+              UIColor* col = parseColorCached(it->second);
+              if ([b.view isKindOfClass:[NLTemplateLabel class]]) {
+                ((NLTemplateLabel*)b.view).textColor = col;
+              } else if ([b.view isKindOfClass:[NLTemplateCoreTextView class]]) {
+                NLTemplateCoreTextView* ct = (NLTemplateCoreTextView*)b.view;
+                ct.textColor = col;
+                [ct setNeedsDisplay];
+              }
+            }
+          }
+        } else if (b.kind == BindingKind::Box) {
+          if (b.fieldA >= 0) {
+            auto it = entry.strOverrides.find(b.fieldA);
+            if (it != entry.strOverrides.end()) {
+              b.view.backgroundColor = parseColorCached(it->second);
+            }
+          }
+        } else if (b.kind == BindingKind::Visible && b.fieldA >= 0) {
+          auto it = entry.numOverrides.find(b.fieldA);
+          if (it != entry.numOverrides.end()) {
+            const float v = it->second;
+            b.view.hidden = (std::isnan(v) || v == 0.0f) ? YES : NO;
+          }
+        }
+      }
+      if (!effectivePreserve) {
+        cell->boundGen = -1;
+        needsLayoutSync = YES;
+      }
+    }
+  }
+  return needsLayoutSync;
+}
+
 - (void)shiftDataIndicesDelta:(int32_t)delta totalCount:(int32_t)totalCount {
   if (delta == 0) return;
   _dataStore.shiftIndices(delta, totalCount);
+  if (!_patchStore.empty()) {
+    std::unordered_map<int32_t, ItemFieldPatchRecord> shifted;
+    shifted.reserve(_patchStore.size());
+    for (auto& kv : _patchStore) {
+      const int32_t nk = kv.first + delta;
+      if (nk >= 0 && nk < totalCount) {
+        shifted.emplace(nk, std::move(kv.second));
+      }
+    }
+    _patchStore.swap(shifted);
+  }
   _requestedChunkTimes.clear();
   _lastPrefetchStart = -1;
   _lastPrefetchEnd = -1;
@@ -1874,6 +2038,7 @@ struct PooledCell {
   (void)inMomentum;
   NLTemplateSyncResult empty;
   if (_schema == nullptr || state == nullptr) return empty;
+  [self drainPendingChunks];
 
   UIView* parent = _containerView;
   if (parent == nil || parent.window == nil) {

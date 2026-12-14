@@ -31,12 +31,24 @@ struct NLTemplateSyncResult {
 
 - (void)setSchemaJson:(nonnull NSString*)schemaJson;
 
+- (void)enqueuePendingChunkStart:(int32_t)startIndex
+                           count:(int32_t)count
+                      totalCount:(int32_t)totalCount
+                           reset:(BOOL)reset
+                            data:(nonnull NSData*)data;
+
+- (void)drainPendingChunks;
+
 - (void)setDataChunkStart:(int32_t)startIndex
                     count:(int32_t)count
                totalCount:(int32_t)totalCount
                     reset:(BOOL)reset
                     bytes:(nonnull const uint8_t*)bytes
                    length:(size_t)length;
+
+- (BOOL)applyFieldPatches:(nonnull const uint8_t*)bytes
+                   length:(size_t)length
+           preserveLayout:(BOOL)preserveLayout;
 
 - (void)shiftDataIndicesDelta:(int32_t)delta totalCount:(int32_t)totalCount;
 

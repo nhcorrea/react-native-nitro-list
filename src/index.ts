@@ -9,6 +9,7 @@ export type {
   NativeTemplateCustomNode,
   NativeTemplateDragAxes,
   NativeTemplateDrawNode,
+  NativeTemplateFieldPatch,
   NativeTemplateFieldValue,
   NativeTemplateFontWeight,
   NativeTemplateGradientNode,

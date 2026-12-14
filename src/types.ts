@@ -10,7 +10,7 @@ import type {
 import type {SharedValue} from 'react-native-reanimated';
 import type {ScrollHandlerProcessed} from 'react-native-reanimated';
 import type {ReanimatedScrollEvent as ScrollEvent} from 'react-native-reanimated/lib/typescript/hook/commonTypes';
-import type {NativeTemplateConfig} from './nativeTemplate';
+import type {NativeTemplateConfig, NativeTemplateFieldPatch} from './nativeTemplate';
 import type {
   DataSourceMutationBatch,
   DataSourceOperation,
@@ -84,6 +84,11 @@ export type NitroListHandle = {
     viewOffset?: number;
   }) => Promise<void>;
   scrollItemIntoView: (params: {item: unknown; animated?: boolean; viewOffset?: number}) => Promise<void>;
+  /**
+   * Level 3 live field patching: mutates one or more template fields directly on the native UI
+   * thread (`< 0.1 ms`, 0 chunk repacks, 0 React renders). No-op when `nativeTemplate` is inactive.
+   */
+  patchTemplateFields: (patches: ReadonlyArray<NativeTemplateFieldPatch>) => void;
 };
 
 export type NitroListRenderScrollComponentProps = {

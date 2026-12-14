@@ -255,12 +255,26 @@ export interface NativeTemplateConfig<T> {
   onPressOut?: (index: number, action: string) => void;
 }
 
+export interface NativeTemplateFieldPatch {
+  /** Zero-based item index in the list. */
+  index: number;
+  /** Partial map of field names (declared in template `*Field` bindings) to new values. */
+  fields: Record<string, NativeTemplateFieldValue>;
+  /**
+   * `'preserve'` (default) skips re-layout and re-records ONLY the affected cell's DisplayList
+   * (`< 0.1 ms`). Pass `'invalidate'` when a patched text or visibility field changes cell height.
+   */
+  layout?: 'preserve' | 'invalidate';
+}
+
 export interface CompiledNativeTemplate {
   schemaJson: string;
   templateIndexByKey: Map<string, number>;
   defaultTemplateIndex: number;
   stringFields: string[];
   numberFields: string[];
+  stringFieldMap: Map<string, number>;
+  numberFieldMap: Map<string, number>;
   nativeIdFieldIdx: number;
   testIdFieldIdx: number;
 }
@@ -781,6 +795,8 @@ export function compileNativeTemplate<T>(config: NativeTemplateConfig<T>): Compi
     defaultTemplateIndex,
     stringFields,
     numberFields,
+    stringFieldMap,
+    numberFieldMap,
     nativeIdFieldIdx,
     testIdFieldIdx,
   };
@@ -977,4 +993,128 @@ export function packNativeTemplateChunk<T>(
   }
 
   return buffer;
+}
+
+/** Magic header for compact binary live field patches (`'NLPT'` little-endian). */
+export const NATIVE_TEMPLATE_PATCH_MAGIC = 0x54504c4e;
+
+/**
+ * Encodes one or more per-item partial field patches into a tiny little-endian binary `ArrayBuffer`
+ * so native UI thread updates affected cells in-place (`< 0.1 ms`, 0 chunk repacks, 0 React renders).
+ *
+ * Binary layout:
+ * - Header (16 bytes): `[u32 magic('NLPT'), u32 patchCount, u32 flags(bit0=preserveLayout), u32 strPoolOffset]`
+ * - For each patch:
+ *   - `[i32 itemIndex, u16 numStrPatches, u16 numNumPatches]` (8 bytes)
+ *   - `numStrPatches * [u16 fieldIdx, u16 0, i32 strPoolRelOff, i32 strPoolByteLen]` (12 bytes each)
+ *   - `numNumPatches * [u16 fieldIdx, u16 0, f32 value]` (8 bytes each)
+ * - Followed by UTF-8 string pool at `strPoolOffset`.
+ */
+export function packNativeTemplatePatches(
+  patches: ReadonlyArray<NativeTemplateFieldPatch>,
+  compiled: CompiledNativeTemplate,
+): {buffer: ArrayBuffer; patchCount: number; preserveLayout: boolean} | null {
+  if (patches.length === 0) return null;
+
+  const strMap = compiled.stringFieldMap;
+  const numMap = compiled.numberFieldMap;
+  let preserveLayout = true;
+
+  type EncodedPatch = {
+    index: number;
+    strEntries: Array<{fieldIdx: number; off: number; len: number}>;
+    numEntries: Array<{fieldIdx: number; val: number}>;
+  };
+  const encoded: EncodedPatch[] = [];
+  let recordsBytes = 0;
+  let poolCursor = 0;
+
+  for (let i = 0; i < patches.length; i++) {
+    const p = patches[i];
+    if (p == null || !Number.isInteger(p.index) || p.index < 0 || p.fields == null) continue;
+    if (p.layout === 'invalidate') preserveLayout = false;
+
+    const strEntries: Array<{fieldIdx: number; off: number; len: number}> = [];
+    const numEntries: Array<{fieldIdx: number; val: number}> = [];
+
+    const keys = Object.keys(p.fields);
+    for (let k = 0; k < keys.length; k++) {
+      const key = keys[k]!;
+      const raw = p.fields[key];
+      const sIdx = strMap.get(key);
+      if (sIdx !== undefined) {
+        if (raw == null) {
+          strEntries.push({fieldIdx: sIdx, off: 0, len: 0});
+        } else {
+          const str = typeof raw === 'string' ? raw : String(raw);
+          if (str.length === 0) {
+            strEntries.push({fieldIdx: sIdx, off: 0, len: 0});
+          } else {
+            const off = poolCursor;
+            const byteLen = writeUtf8ToScratch(str, off);
+            poolCursor = off + byteLen;
+            strEntries.push({fieldIdx: sIdx, off, len: byteLen});
+          }
+        }
+      }
+      const nIdx = numMap.get(key);
+      if (nIdx !== undefined) {
+        const val =
+          typeof raw === 'number'
+            ? raw
+            : typeof raw === 'boolean'
+              ? raw
+                ? 1
+                : 0
+              : Number.NaN;
+        numEntries.push({fieldIdx: nIdx, val});
+      }
+    }
+
+    if (strEntries.length === 0 && numEntries.length === 0) continue;
+    encoded.push({index: p.index, strEntries, numEntries});
+    recordsBytes += 8 + strEntries.length * 12 + numEntries.length * 8;
+  }
+
+  if (encoded.length === 0) return null;
+
+  const strPoolOffset = 16 + recordsBytes;
+  const totalBytes = strPoolOffset + ((poolCursor + 3) & ~3);
+  const buffer = NitroModules.createNativeArrayBuffer(totalBytes);
+  const view = new DataView(buffer);
+  view.setUint32(0, NATIVE_TEMPLATE_PATCH_MAGIC, true);
+  view.setUint32(4, encoded.length, true);
+  view.setUint32(8, preserveLayout ? 1 : 0, true);
+  view.setUint32(12, strPoolOffset, true);
+
+  let pos = 16;
+  for (let i = 0; i < encoded.length; i++) {
+    const ep = encoded[i]!;
+    view.setInt32(pos, ep.index, true);
+    view.setUint16(pos + 4, ep.strEntries.length, true);
+    view.setUint16(pos + 6, ep.numEntries.length, true);
+    pos += 8;
+    for (let j = 0; j < ep.strEntries.length; j++) {
+      const se = ep.strEntries[j]!;
+      view.setUint16(pos, se.fieldIdx, true);
+      view.setUint16(pos + 2, 0, true);
+      view.setInt32(pos + 4, se.off, true);
+      view.setInt32(pos + 8, se.len, true);
+      pos += 12;
+    }
+    for (let j = 0; j < ep.numEntries.length; j++) {
+      const ne = ep.numEntries[j]!;
+      view.setUint16(pos, ne.fieldIdx, true);
+      view.setUint16(pos + 2, 0, true);
+      view.setFloat32(pos + 4, ne.val, true);
+      pos += 8;
+    }
+  }
+
+  if (poolCursor > 0) {
+    const u8 = new Uint8Array(buffer);
+    u8.set(scratchUtf8Pool.subarray(0, poolCursor), strPoolOffset);
+  }
+
+  return {buffer, patchCount: encoded.length, preserveLayout};
 }

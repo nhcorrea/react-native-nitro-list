@@ -176,6 +176,7 @@ function createSectionListHandle<ItemT, SectionT extends NitroSectionBase<ItemT>
     reportContentInset: (insets) => base().reportContentInset(insets),
     scrollIndexIntoView: (params) => base().scrollIndexIntoView(params),
     scrollItemIntoView: (params) => base().scrollItemIntoView(params),
+    patchTemplateFields: (patches) => base().patchTemplateFields(patches),
     scrollToLocation({
       sectionIndex,
       itemIndex,
