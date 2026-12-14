@@ -13,16 +13,17 @@ Built as a high-performance alternative to `FlatList`, `FlashList`, and `LegendL
 
 ### Highlights
 
-- **Fast out of the box with any React JSX (`renderItem`):** Shared C++ layout and recycling pool paired with a UI-thread Native Host keep JS-thread work minimal, eliminate parent container re-renders on scroll, and deliver fast first-viewport paint.
-- **Opt-in Zero-JS Native Templates (`nativeTemplate`):** Render recycled native Android Views (`ViewGroup` + `TextView` + Fresco) and iOS UIKit Views (`UIView` + `UILabel` + `UIImageView`) directly on the UI thread with **zero JS calls during scroll** and **0.0% blank frames even under 100 ms JS stalls**. Toggle on/off per list or via a feature flag (`enabled: true | false`).
+- **Fast out of the box with any React JSX (`renderItem`):** Shared C++ layout and recycling pool paired with a UI-thread Native Host keep JS-thread work minimal, eliminate parent container re-renders on scroll, and deliver fast first-viewport paint. Opt into `hideItemsUntilMeasured` and `preventBlanking` to cut blank frames by **80%** under 100 ms JS freezes even in pure JSX.
+- **1,000,000-item `NitroListDataSource` & sparse C++ layout:** Virtualized `dataSource` backed by a C++ B-tree / piece-tree (`SparseLayoutCore`) handles **1,000,000 items** with **8.94 ms** mount (`9` `getItem` calls, `1` parent render), **0.407 ms** anchored prepends (`0 px` drift, `0` parent renders), and **0 px** `scrollToIndex(500_000)` error — plus automatic lazy evaluation for large `data` arrays (`>= 20,000` items).
+- **Opt-in Zero-JS Native Templates (`nativeTemplate`):** Render recycled native Android Views (`ViewGroup` + `TextView` + Fresco, with opt-in `androidHardwareBitmap` saving **~14 MB / ~11% PSS**) and iOS UIKit Views (`UIView` + `UILabel` / opt-in 1-line `CoreText` + `UIImageView`) directly on the UI thread with **zero JS calls during scroll** and **0.0% blank frames even under 100 ms JS stalls**. Toggle on/off per list or via a feature flag (`enabled: true | false`).
 - **Only one required peer dependency:** Requires only `react-native-nitro-modules` — **no Reanimated or Worklets required** unless you opt into `experimentalUiThreadScroll` / worklet callbacks.
-- **100k+ items & pixel-exact `scrollToIndex`:** Double-precision C++ prefix sums resolve ranges in O(log n) and converge to **0 px error** on dynamic-height 100k lists — every scroll command returns a `Promise`.
-- **Production chat, grids & sections:** Native UI-thread `maintainVisibleContentPosition` (**0 px drift** on prepends), `anchoredEndSpace`, [`/keyboard`](#keyboard-aware-chat-keyboard), [`/section-list`](#sections-section-list), multi-column grids with custom `span`, UI-thread sticky headers (`0 dp` lag), and native image prefetching (`getImageUris`).
+- **Pixel-exact `scrollToIndex` & clean resets (`dataKey`):** Double-precision C++ prefix sums resolve ranges in O(log n) and converge to **0 px error** on dynamic-height 100k–1M lists — every scroll command returns a `Promise`, supports `viewPositionFallback`, and `dataKey` resets list state cleanly across screen/conversation switches.
+- **Production chat, grids & sections:** Native UI-thread `maintainVisibleContentPosition` (**0 px drift** on prepends), `maintainScrollAtEnd` (**0 px drift** across 600 streaming updates), `anchoredEndSpace`, [`/keyboard`](#keyboard-aware-chat-keyboard), [`/section-list`](#sections-section-list), multi-column grids with custom `span`, UI-thread sticky headers (`0 dp` lag), and native image prefetching (`getImageUris`).
 
 ---
 
 - [Why it's fast](#why-its-fast) · [Requirements](#requirements) · [Installation](#installation) · [Quick start](#quick-start)
-- [Native templates (opt-in)](#native-templates-opt-in) · [Native image prefetching](#native-image-prefetching)
+- [1M+ items (`dataSource`)](#1m-items-with-datasource) · [Zero-blank JSX](#zero-blank-jsx-hideitemsuntilmeasured--preventblanking) · [Native templates (opt-in)](#native-templates-opt-in) · [Native image prefetching](#native-image-prefetching)
 - [Coming from FlatList](#coming-from-flatlist) · [Props](#props) · [Imperative handle](#imperative-handle)
 - [Sections](#sections-section-list) · [Keyboard-aware chat](#keyboard-aware-chat-keyboard) · [UI-thread scroll mode](#ui-thread-scroll-mode-experimental)
 - [Exported types](#exported-types) · [Performance monitoring](#performance-monitoring-dev) · [Recipes](#recipes) · [Troubleshooting](#troubleshooting) · [Benchmarks](#benchmarks)
@@ -111,8 +112,9 @@ The differences worth knowing:
 
 | Prop | Type | Description |
 | --- | --- | --- |
-| `data` | `ReadonlyArray<T> \| null \| undefined` | The items to render. |
-| `renderItem` | `({ item, index, target, renderMode }) => ReactElement \| null` | Renders one cell. `target` is `'Cell'` or `'StickyHeader'`; `renderMode` is only present with `adaptiveRenderMode`. |
+| `data` | `ReadonlyArray<T> \| null \| undefined` | The items to render. Arrays with `>= 20,000` items automatically engage C++ sparse lazy layout to avoid upfront O(N) scanning. |
+| `dataSource` | `NitroListDataSource<T>` | Virtualized external data source for 100k–1M+ lists and incremental `splice`/`move`/`update`/`reset` mutations in O(log B) without allocating or diffing a JS array. Takes precedence over `data`. See [1M+ items (`dataSource`)](#1m-items-with-datasource). |
+| `renderItem` | `({ item, index, target, renderMode }) => ReactElement \| null` | Renders one cell. `target` is `'Cell'` or `'StickyHeader'`; `renderMode` is only present with `adaptiveRenderMode`. With `dataSource`, `item` may be `undefined` for not-yet-loaded virtual indices so you can render a placeholder. |
 | `estimatedItemSize` | `number` | **Required.** Estimated cell size in dp (height, or width when `horizontal`). |
 | `keyExtractor` | `(item, index) => string` | Stable identity per item. Required in practice for prepend/insert tracking and `maintainVisibleContentPosition`; without it a data change invalidates every measurement. |
 | `getItemType` | `(item, index) => string \| number` | Segments React keys by cell type, so a header cell is never recycled into a row cell. Also gives each type its own size statistics. |
@@ -120,6 +122,7 @@ The differences worth knowing:
 | `autoFixedItemSizes` | `boolean` | Opt-in; needs `getItemType`. After at least 32 near-identical samples, a type can use a learned fixed size. The cache distinguishes tagged types, exact cross-axis constraints, font scale and the list/template. It does not share trust across list instances. `onLayout` verifies subsequent sizes and unfreezes a mismatch. Disabled with `overrideItemLayout`, where one type can span different widths. |
 | `itemsAreEqual` | `(prev, next, index) => boolean` | A new data array whose items are recreated-but-equal re-renders zero rows. The latest function is used, so it does not need a stable reference. Compare visual content only — the key is already equal by construction. |
 | `dataVersion` | `unknown` | Escape hatch for in-place mutation: change this value to force the list to treat `data` as changed even when the array identity did not. |
+| `dataKey` | `string \| number` | Identity of the logical dataset (for example, a `conversationId` or active tab). Changing `dataKey` resets scroll position, measurements, sticky state, and pending scroll commands cleanly without remounting the native `ScrollView`. |
 | `getImageUris` | `(item, index) => string \| readonly string[] \| null \| undefined` | Optional. Supplies image URIs for each item so the native host automatically prefetches lookahead images into Fresco (Android) / `NSURLSession` cache (iOS) in the scroll direction and cancels stale requests on reversal. |
 | `imagePrefetchConfig` | `{ lookaheadItems?, width?, height? }` | Optional tuning for `getImageUris` (`lookaheadItems` defaults to `8`; `width`/`height` in dp set native resize bounds). |
 | `nativeTemplate` | `NativeTemplateConfig<T>` | **Opt-in** zero-JS native declarative cell renderer (requires `recycleItems`). Renders recycled native Android Views / iOS UIKit views on the UI thread with 0 JS calls during scroll. Toggle on/off at runtime via `nativeTemplate.enabled`. See [Native templates (opt-in)](#native-templates-opt-in). |
@@ -139,6 +142,8 @@ Cells are keyed by item key. A new function identity never remounts a cell or di
 | --- | --- | --- |
 | `drawDistance` | `number` | How far beyond the viewport to render, in dp. Default `250`. Higher means fewer chances of blank space during fast scrolls at the cost of more mounted cells. At the top or bottom edge, the share that has nowhere to go on one side is rendered on the other. A list that mounts at the top without `getFixedItemSize` commits its first three items alone and fills the window on the next frame, so the first frame with content arrives sooner. |
 | `recycleItems` | `boolean` | Reuse mounted cells for items of the same type (`getItemType`) instead of unmounting the cell that left the window and mounting a new one. Default `false`. Scrolling creates far fewer native views. State held inside the component returned by `renderItem` survives when the cell moves to another item: derive it from `item`, or reset it with a `key` on that component. |
+| `hideItemsUntilMeasured` | `boolean` | Opt-in (`false` default). Keeps freshly bound dynamic-height items visually hidden (`INVISIBLE` / `hidden`) until their real native size is measured before paint, preventing single-frame overlap flashes without extra React renders. |
+| `preventBlanking` | `boolean \| { maxHoldMs?: number }` | Opt-in (`false` default, requires `recycleItems`). Soft UI-thread boundary pacing during fast flings when React/Fabric is still mounting leading-edge cells (default cap `100 ms`, never blocks the UI thread). Cuts blank frames by ~80% under heavy JS stalls in pure JSX. |
 | `clipItemsToBounds` | `boolean` | Android only. Clips each item to its own bounds, so items mounted outside the viewport are skipped when a frame is drawn instead of being replayed. Default `true`. Content that overflows an item (a badge with a negative offset, for example) is cut at the item's edge, and touches outside the item's bounds don't reach it. Set `false` if your items draw outside their bounds. |
 | `experimentalEagerMount` | `boolean` | Android only, experimental. Mounts each committed Fabric batch as soon as the UI thread is free, instead of at the start of the next frame, so the frame that follows only has to draw. Default `false`. Checked on React Native 0.86; on a version where early mounting is unavailable, the prop does nothing. While a list with the prop is mounted, every pending batch in the app is mounted early, in the same order. No effect on iOS, where Fabric already mounts this way. |
 | `horizontal` | `boolean` | Row layout: offsets, measurements, sticky headers and viewability all run on the x axis (cells report their width). |
@@ -226,7 +231,7 @@ await ref.current?.scrollToIndex({ index: 500, animated: true });
 | Method | Description |
 | --- | --- |
 | `scrollToOffset({ offset, animated? })` | Scroll to an absolute offset in dp. |
-| `scrollToIndex({ index, animated?, viewPosition?, viewOffset? })` | Scroll to an item. `viewPosition` places it in the viewport (`0` top, `0.5` centre, `1` bottom); `viewOffset` adds a dp nudge. Renders the destination window, then measures and corrects until the offset is exact. |
+| `scrollToIndex({ index, animated?, viewPosition?, viewOffset?, viewPositionFallback? })` | Scroll to an item. `viewPosition` places it in the viewport (`0` top, `0.5` centre, `1` bottom); `viewOffset` adds a dp nudge. When an item is taller than the viewport and `viewPosition` is omitted or ambiguous, `viewPositionFallback` (`'start'` default, or `'end'`) chooses which edge aligns. Renders the destination window, then measures and corrects until the offset is exact. |
 | `scrollToEnd(animated?)` | Scroll to the end of the content. |
 | `scrollIndexIntoView({ index, animated?, viewOffset? })` | Scroll **only if** the item is off-screen, aligning to the nearest edge by direction. |
 | `scrollItemIntoView({ item, animated?, viewOffset? })` | Same, resolving the index from the item by identity. |
@@ -258,9 +263,83 @@ All of them return a `Promise<void>` that settles when the scroll lands. A super
 
 From the root entry point:
 
-`NitroListProps`, `NitroListHandle`, `NitroListRenderItem`, `NitroListRenderTarget`, `NitroListRenderMode`, `NitroListScrollToIndexParams`, `NitroListScrollToOffsetParams`, `NitroListItemLayout`, `NitroListWindowSize`, `NitroListStickyHeaderConfig`, `NitroListMaintainVisibleContentPositionConfig`, `NitroListAlwaysRenderConfig`, `NitroListAnchoredEndSpaceConfig`, `NitroListViewabilityConfig`, `NitroListViewToken`, `NitroListOnViewableItemsChanged`, `NitroListRenderScrollComponent`, `NitroListRenderScrollComponentProps`, `NitroListRangeChangeEvent`, `NitroListImagePrefetchConfig`, `NitroListPerfSnapshot`, `NitroListScrollToIndexStats`, `LatencyDistributionSnapshot`, `NativeTemplateConfig`, `NativeTemplateNode`, `NativeTemplateBoxNode`, `NativeTemplateTextNode`, `NativeTemplateImageNode`, `NativeTemplateFieldValue`, `NativeTemplateAlign`, `NativeTemplateFontWeight`, `NativeTemplateResizeMode`.
+`NitroListProps`, `NitroListHandle`, `NitroListDataSource`, `DataSourceMutationBatch`, `DataSourceOperation`, `NitroListPreventBlankingConfig`, `NitroListRenderItem`, `NitroListRenderTarget`, `NitroListRenderMode`, `NitroListScrollToIndexParams`, `NitroListScrollToOffsetParams`, `NitroListItemLayout`, `NitroListWindowSize`, `NitroListStickyHeaderConfig`, `NitroListMaintainVisibleContentPositionConfig`, `NitroListAlwaysRenderConfig`, `NitroListAnchoredEndSpaceConfig`, `NitroListViewabilityConfig`, `NitroListViewToken`, `NitroListOnViewableItemsChanged`, `NitroListRenderScrollComponent`, `NitroListRenderScrollComponentProps`, `NitroListRangeChangeEvent`, `NitroListImagePrefetchConfig`, `NitroListPerfSnapshot`, `NitroListScrollToIndexStats`, `LatencyDistributionSnapshot`, `NativeTemplateConfig`, `NativeTemplateNode`, `NativeTemplateBoxNode`, `NativeTemplateTextNode`, `NativeTemplateImageNode`, `NativeTemplateFieldValue`, `NativeTemplateAlign`, `NativeTemplateFontWeight`, `NativeTemplateResizeMode`, `NativeTemplateIosTextRenderer`.
 
 Also exported from the root entry point: `resolveNativeImageUri`, `prefetchNitroListImages`, `cancelNitroListImagePrefetch`.
+
+## 1M+ items with `dataSource`
+
+For very large datasets (100k–1,000,000+ rows), database-backed cursors (SQLite/WatermelonDB/Legend-State), or live timelines with frequent prepends/inserts/updates, pass a `NitroListDataSource<T>` instead of cloning a giant JS array:
+
+```tsx
+import {
+  NitroList,
+  type DataSourceMutationBatch,
+  type NitroListDataSource,
+} from '@nhcorrea/react-native-nitro-list';
+
+class VirtualFeedSource implements NitroListDataSource<FeedRow> {
+  private length = 1_000_000;
+  private revision = 1;
+  private listeners = new Set<(batch: DataSourceMutationBatch) => void>();
+
+  getLength() { return this.length; }
+  getRevision() { return this.revision; }
+  getItem(index: number) { return fetchOrMaterializeRow(index); } // may return undefined while loading
+  getKey(index: number) { return `row-${index}`; }
+  getItemType(index: number) { return index % 4 === 0 ? 'photo' : 'text'; }
+  subscribe(listener: (batch: DataSourceMutationBatch) => void) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  prepend(count: number) {
+    const previousLength = this.length;
+    const previousRevision = this.revision;
+    this.length += count;
+    this.revision += 1;
+    const batch: DataSourceMutationBatch = {
+      previousRevision,
+      revision: this.revision,
+      previousLength,
+      length: this.length,
+      operations: [{ type: 'splice', index: 0, deleteCount: 0, insertCount: count }],
+    };
+    this.listeners.forEach((fn) => fn(batch));
+  }
+}
+
+<NitroList
+  dataSource={source}
+  renderItem={({ item, index }) => (item ? <Row item={item} /> : <RowSkeleton index={index} />)}
+  estimatedItemSize={72}
+  maintainVisibleContentPosition={{ data: true }}
+  recycleItems
+/>;
+```
+
+- **O(log B) C++ piece-tree layout (`SparseLayoutCore`):** Unmeasured runs compress into contiguous uniform pieces (`72 B` for 1,000,000 items in C++!), so mount, `scrollToIndex(500_000)`, `splice`, `move`, and surgical `update` run in sub-millisecond time with **0 parent React re-renders**.
+- **Works with plain `data` arrays too:** Passing a regular `data` array with `>= 20,000` items automatically activates C++ sparse lazy layout and O(1) prefix/suffix splice detection — no code changes required.
+- **Works with `nativeTemplate` too:** `nativeTemplate` pulls only the visible chunk window from `dataSource` via `onRequestData` and applies incremental shifts/updates without scanning the full dataset.
+
+## Zero-blank JSX (`hideItemsUntilMeasured` & `preventBlanking`)
+
+When you need arbitrary React JSX (`renderItem`) instead of `nativeTemplate`, two opt-in props harden fast flings and dynamic heights:
+
+```tsx
+<NitroList
+  data={posts}
+  renderItem={renderPost}
+  estimatedItemSize={220}
+  keyExtractor={(p) => p.id}
+  recycleItems
+  hideItemsUntilMeasured
+  preventBlanking={{ maxHoldMs: 100 }}
+/>
+```
+
+- `hideItemsUntilMeasured` gates freshly bound dynamic cells natively before draw until their real height is measured (zero extra React renders).
+- `preventBlanking` applies soft UI-thread boundary pacing during momentum when Fabric is still mounting leading-edge cells, capped at `maxHoldMs` (default `100 ms`) so it never freezes the UI thread. On low-end Android under 100 ms JS stalls, it reduces blank frames by **80%** (`3.23% -> 0.65%`) with negligible hitch impact (`+0.1`).
 
 ## Native templates (opt-in)
 
@@ -379,9 +458,11 @@ function Feed({ posts, onOpenPost }: { posts: Post[]; onOpenPost: (post: Post) =
 ```
 
 How it works under the hood:
-- **Zero JS during scroll:** Template nodes (`column`, `row`, `box`, `text`, `image`) are compiled once into a compact schema and flat data fields are packed into little-endian binary `ArrayBuffer` chunks with string deduplication. Native Android (`ViewGroup` + `TextView` + Fresco `GenericDraweeView`) and iOS UIKit (`UIView` + `UILabel` + `UIImageView` + `NSCache`) recycle, bind, measure, run MVCP, prefetch images, and position cells synchronously on the UI thread before draw.
-- **Scales to 100k+ items & live chat prepends:** Lists up to 4,096 items pack synchronously in ~2 ms; larger datasets pack only the head and tail synchronously and pull middle chunks on-demand with bounded memory. Pure prepends and appends shift existing native chunks in O(1) and pack only the newly inserted items.
-- **When to use `renderItem` vs `nativeTemplate`:** Keep standard `renderItem` JSX for cells with interactive inputs, complex animations, SVG/custom native modules, or third-party React components. Opt into `nativeTemplate` for high-volume data-driven feeds, chat timelines, and image grids where you want native RecyclerView/UICollectionView-class efficiency and immunity to JS-thread stalls.
+- **Zero JS during scroll:** Template nodes (`column`, `row`, `box`, `text`, `image` — supporting `borderWidth`/`borderColor` and `row` `flex`/`flexShrink` on both platforms) are compiled once into a compact schema and flat data fields are packed into little-endian binary `ArrayBuffer` chunks with string deduplication. Native Android (`ViewGroup` + `TextView` + Fresco `GenericDraweeView`) and iOS UIKit (`UIView` + `UILabel` / opt-in CoreText + `UIImageView` + `NSCache`) recycle, bind, measure, run MVCP, prefetch images, and position cells synchronously on the UI thread before draw.
+- **Immediate recycled image clearing & opt-in Android Hardware Bitmaps (`androidHardwareBitmap`):** When an image slot recycles to a new URI not already in memory cache, the previous bitmap clears immediately so stale thumbnails never flash. Setting `androidHardwareBitmap: true` on `image` nodes decodes images `>= 128px` on Android 10+ (API 29+) into `Bitmap.Config.HARDWARE` (GPU-only memory, skipping duplicate software RAM). Keep it off if a custom effect reads pixels on the CPU; verified to cut **~14 MB (~11%)** total app PSS on photo feeds and grids.
+- **Opt-in iOS 1-line CoreText (`iosRenderer: 'core-text'`):** On iOS `text` nodes with `numberOfLines: 1` (e.g. feed headers, prices, timestamps), setting `iosRenderer: 'core-text'` renders directly via `CTLineDraw` inside a lightweight `CALayer` (`NLTemplateCoreTextView`) with full VoiceOver `accessibilityLabel` support, avoiding `UILabel` TextKit overhead. Multi-line text falls back automatically to `UILabel`. Note the memory trade-off: each visible CoreText layer carries its own backing store (~30 KB per visible 1-line label), so enable it selectively on hot single-line fields.
+- **Scales to 1M+ items & live chat prepends:** Lists up to 4,096 items pack synchronously in ~2 ms; larger arrays and `NitroListDataSource` instances pack only the active window and pull middle chunks on-demand via `onRequestData` with bounded memory. Pure prepends, appends, and surgical updates shift/update native chunks incrementally without rescanning.
+- **When to use `renderItem` vs `nativeTemplate`:** Keep standard `renderItem` JSX for cells with interactive inputs, complex animations, SVG/custom native modules, or third-party React components (pair with `hideItemsUntilMeasured` + `preventBlanking` when JS can stall). Opt into `nativeTemplate` for high-volume data-driven feeds, chat timelines, and image grids where you want native RecyclerView/UICollectionView-class efficiency and immunity to JS-thread stalls.
 
 > **Verified on low-end Android hardware (Android 13, 5 paired repetitions):** With `nativeTemplate` enabled on dynamic feed, 3-column photo grid, chat reversal, chat prepend, and 100k jump scenarios, `NitroList` cuts JS instructions **10×–31×** (to 16–30 M during flings), cuts UI-thread work **30%–53%**, cuts total process instructions **1.8×–6.1×**, and maintains **0.0% blank frames (5/5)** even under 100 ms JS-thread freezes.
 
@@ -543,6 +624,8 @@ Dev builds print a one-time `[nitro-list]` warning, with the fix, when they dete
 - A JS `onScroll` under `experimentalUiThreadScroll`.
 - `renderItem` changing identity on 10 consecutive renders — every mounted cell re-renders each time.
 - `recycleItems` left unset on a list that has mounted 100 new cells after its first window — every item that enters the window creates its native views from scratch. Set `recycleItems`, or `recycleItems={false}` to keep fresh cells and silence it.
+- Slow JS renders exceeding the 120 Hz frame budget (`> 8.333 ms` in `__DEV__`, sampled cleanly without spam).
+- Hidden `0×0` containers (inactive tabs / `display: 'none'`) automatically preserve existing measured sizes and type means instead of corrupting estimates with `0 dp` samples.
 
 ## Recipes
 
@@ -630,22 +713,48 @@ To validate real-world behavior under tight CPU/GPU budgets, we run paired bench
 
 > Lower is better for instructions, CPU, hitch ratio, blank%, and target error. Results naturally vary with device tier, cell tree complexity, and React Native version — always profile your own screens.
 
+### v2.7.0 Feature Benchmarks (Physical Android 13 — Redmi 10C / `arm64-v8a`, 5 repetitions)
+
+#### 1,000,000-Item `NitroListDataSource` & Sparse C++ Layout
+
+| Operation *(1,000,000 items)* | On-Device `NitroListDataSource` (JSX, 5-rep median) | On-Device `NitroListDataSource` (`nativeTemplate` + HW bitmap, 5-rep median) | C++ `SparseLayoutCore` Host Microbench |
+| --- | --- | --- | --- |
+| **Initial mount** | **8.94 ms** *(9 `getItem` calls, 0 `getKey`, 1 parent render)* | **107.55 ms** | **0.71–0.88 µs** *(72 B memory)* |
+| **`scrollToIndex(500_000)`** | **60.01 ms** · **0 px error (5/5 PASS)** | **102.83 ms** · **0 px error (5/5 PASS)** | **0.04–0.12 µs** |
+| **Prepend 100 items** *(MVCP anchored)* | **0.407 ms** · **0 px drift (5/5 PASS)** · **0 parent renders** | **3.333 ms** | **0.42–0.46 µs** |
+| **Mid-list insert 10 at 500k** | **0.513 ms** · **0 parent renders** | — | **1.46–1.67 µs** |
+| **Single item update at 500k** | **0.287 ms** · **0 parent renders** | **0.403 ms** | **1.83–2.04 µs** |
+| **Peak process PSS** | **123.24 MB** *(5-rep median across full 1M JSX + template probe)* | *(shared process)* | — |
+
+#### Zero-Blank JSX (`preventBlanking` + `hideItemsUntilMeasured`) & Android Hardware Bitmaps
+
+| Benchmark *(5-rep median on Android 13)* | Baseline | v2.7.0 Opt-in | Delta |
+| --- | --- | --- | --- |
+| **Feed under 100 ms JS freeze** *(JSX default → JSX `preventBlanking + hideItemsUntilMeasured`)* | 3.23% blank · 25.4 hitch · 0 flashes | **0.65% blank** · 25.5 hitch · 0 flashes | **-80% blank frames** *(+0.1 hitch)* |
+| **Feed under 100 ms JS freeze** *(`nativeTemplate` SW → `androidHardwareBitmap: true`)* | 126.2 MB peak PSS · 0.00% blank · 6.5 hitch | **112.0 MB peak PSS** · **0.00% blank** · 6.5 hitch | **-14.2 MB (-11.2%) PSS** |
+| **3-column photo grid fling** *(`nativeTemplate` SW → `androidHardwareBitmap: true`)* | 129.7 MB peak PSS · 506 M UI · 1,830 ms CPU · 0.00% blank | **116.0 MB peak PSS** · **488 M UI** · **1,790 ms CPU** · **0.00% blank** | **-13.7 MB (-10.6%) PSS · -3.6% UI** |
+
+> iOS `iosRenderer: 'core-text'` is implemented and verified via unit/schema tests; physical iOS hardware measurements are pending an iOS test device.
+
 ### Architecture at a glance
 
 | Capability | NitroList | FlashList v2 | LegendList | FlatList |
 | --- | :---: | :---: | :---: | :---: |
 | C++ layout engine & recycling pool (JSI / Nitro) | Yes | JS / native view | JS | JS |
+| 1M-item sparse C++ piece-tree & `dataSource` mutations | Yes (O(log B)) | No | No | No |
 | UI-thread scroll, measurement, MVCP & sticky host | Yes (built-in) | Partial | Partial | No |
+| Opt-in Zero-Blank JSX (`hideItemsUntilMeasured` + `preventBlanking`) | Yes | No | Partial | No |
 | Opt-in Zero-JS native cell templates (`nativeTemplate`) | Yes (Android + iOS) | No | No | No |
 | Native directional image prefetch (`getImageUris`) | Yes (Fresco / URLSession) | No | No | No |
 | Works without Reanimated / Worklets | Yes | Yes | Yes | Yes |
-| Convergent `Promise` `scrollToIndex` on 100k dynamic items | Yes (0 px) | Yes | Approximate | Needs `getItemLayout` |
+| Convergent `Promise` `scrollToIndex` on 100k–1M dynamic items | Yes (0 px) | Yes | Approximate | Needs `getItemLayout` |
 
 ## Development
 
 - [`example/`](./example) — a small app with a feed, a grid, sections and a chat. Its README shows how to run it.
 - `npm run codegen` — regenerate Nitro bindings (`nitrogen/generated`) after touching `src/NitroListEngine.nitro.ts`, then build.
 - `npm test` — Jest suite for the TS layer.
+- `npm run test:sparse` — compiles and runs the C++ `SparseLayoutCore` unit, fuzz, and 1M microbench suite with ASan/UBSan.
 - `npm run test:engine` — tests the production engine and generated Nitro interface with ASan/UBSan; only the host transport is stubbed.
 - `npm run test:cpp` — compiles and runs the C++ `LayoutCore` host tests with ASan/UBSan (no device needed).
 - `npm run typecheck` / `npm run build` — TS validation and library output (`lib/`).
