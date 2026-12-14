@@ -160,6 +160,8 @@ if (homeHtml) {
     'nl-landing-cta',
     'nl-brand-wordmark',
     'Get started',
+    'data-gh-repo="nhcorrea/react-native-nitro-list"',
+    'data-gh-stars',
     'yarn add @nhcorrea/react-native-nitro-list react-native-nitro-modules',
     'bun add @nhcorrea/react-native-nitro-list react-native-nitro-modules',
   ]) {
@@ -293,6 +295,7 @@ for (const slug of docSlugs) {
       'nl-theme-toggle',
       'nl-brand-wordmark',
       'data-nl-open-search',
+      'data-gh-repo="nhcorrea/react-native-nitro-list"',
     ]) {
       if (!html.includes(token)) {
         fail(`dist/${htmlRel} is missing "${token}"`);

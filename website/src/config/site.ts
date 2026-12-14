@@ -71,7 +71,8 @@ export const PACKAGE_VERSION = rootPkg.version;
 export const AUTHOR_NAME = rootPkg.author;
 export const LICENSE_NAME = rootPkg.license;
 
-export const GITHUB_URL = 'https://github.com/nhcorrea/react-native-nitro-list';
+export const GITHUB_REPO = 'nhcorrea/react-native-nitro-list';
+export const GITHUB_URL = `https://github.com/${GITHUB_REPO}`;
 export const NPM_URL = `https://www.npmjs.com/package/${PACKAGE_NAME}`;
 export const INSTALL_COMMAND = `npm install ${PACKAGE_NAME} react-native-nitro-modules`;
 

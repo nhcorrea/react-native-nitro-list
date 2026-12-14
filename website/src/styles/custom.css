@@ -158,7 +158,7 @@ h4,
 .nl-landing-actions {
   display: flex;
   align-items: center;
-  gap: 1.25rem;
+  gap: 0.75rem;
   flex-shrink: 0;
 }
 
@@ -166,21 +166,70 @@ h4,
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
+  padding: 0.41rem 0.7rem;
+  border: 1px solid var(--nl-border);
+  border-radius: 0.45rem;
+  background: var(--nl-surface);
   color: var(--sl-color-gray-2);
-  font-size: 0.86rem;
+  font-size: 0.84rem;
   font-weight: 500;
+  line-height: 1.25;
   text-decoration: none;
   white-space: nowrap;
-  transition: color 0.15s ease;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background-color 0.15s ease;
 }
 
 .nl-landing-github:hover {
   color: var(--sl-color-white);
+  border-color: var(--nl-border-strong);
+  background: var(--nl-surface-elevated);
 }
 
-@media (max-width: 26rem) {
-  .nl-landing-github span {
+.nl-gh-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  margin-left: 0.08rem;
+  padding-left: 0.48rem;
+  border-left: 1px solid var(--nl-border);
+  color: var(--sl-color-gray-1);
+  font-family: var(--sl-font-mono);
+  font-size: 0.76rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.nl-gh-stars[hidden] {
+  display: none;
+}
+
+.nl-gh-star-icon {
+  color: var(--sl-color-gray-3);
+  transition: color 0.15s ease;
+}
+
+.nl-landing-github:hover .nl-gh-star-icon,
+.nl-sidebar-github:hover .nl-gh-star-icon {
+  color: var(--nl-red);
+}
+
+@media (max-width: 28rem) {
+  .nl-landing-github {
+    padding: 0.41rem 0.56rem;
+    gap: 0.35rem;
+  }
+
+  .nl-landing-github .nl-gh-label {
     display: none;
+  }
+
+  .nl-gh-stars {
+    margin-left: 0;
+    padding-left: 0.38rem;
   }
 }
 
@@ -467,7 +516,7 @@ site-search dialog[open]::backdrop {
 .nl-sidebar-socials {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.45rem;
 }
 
 .nl-sidebar-social {
@@ -483,6 +532,41 @@ site-search dialog[open]::backdrop {
 
 .nl-sidebar-social:hover {
   color: var(--sl-color-white);
+}
+
+.nl-sidebar-github {
+  gap: 0.35rem;
+  padding: 0.25rem 0.45rem;
+  border: 1px solid transparent;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.nl-sidebar-github:hover {
+  border-color: var(--nl-border);
+  background: var(--nl-surface);
+}
+
+.nl-sidebar-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.12rem 0.35rem;
+  border-radius: 9999px;
+  border: 1px solid var(--nl-border);
+  background: var(--nl-surface);
+  color: var(--sl-color-gray-2);
+  font-family: var(--sl-font-mono);
+  font-size: 0.7rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.nl-sidebar-stars[hidden] {
+  display: none;
 }
 
 .nl-theme-toggle {
