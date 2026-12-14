@@ -63,8 +63,8 @@ void main() {
   float tireR = exp(-dot(carRel - vec2(0.75, 0.02), carRel - vec2(0.75, 0.02)) * 2.4);
   float wingEnvelope = clamp(noseField + 0.72 * (tireL + tireR), 0.0, 1.35);
 
-  float flowWave = sin(v_ndc.x * 5.2 - sign(v_ndc.x + 0.0001) * u_time * (1.8 + 1.4 * u_speed) + u_pointer.x * 0.45);
-  float radialWave = sin(length(carRel * vec2(0.9, 1.25)) * 7.5 - u_time * (3.2 + 2.8 * u_speed));
+  float flowWave = sin(v_ndc.x * 5.2 - sign(v_ndc.x + 0.0001) * u_time * 3.0 + u_pointer.x * 0.45);
+  float radialWave = sin(length(carRel * vec2(0.9, 1.25)) * 7.5 - u_time * 5.4);
   float ridgeCoord = (v_ndc.y - u_carCenter.y) * 20.0 - wingEnvelope * 3.1 + flowWave * 0.42 + radialWave * 0.16;
 
   float ridgeDist = abs(fract(ridgeCoord) - 0.5) * 2.0;
@@ -164,7 +164,7 @@ void main() {
   vec3 col = mix(darkCarbon, crimsonCore, isRed * 0.85);
 
   // Preserve crisp white specular nose blade + sweeping airflow gleam
-  float sweep = 0.5 + 0.5 * sin(v_uv.y * 10.0 - u_time * (4.2 + 2.5 * u_speed));
+  float sweep = 0.5 + 0.5 * sin(v_uv.y * 10.0 - u_time * 6.0);
   vec3 whiteBlade = vec3(0.95, 0.96, 1.0) * (0.86 + 0.2 * sweep);
   col = mix(col, whiteBlade, isWhite);
 
@@ -227,14 +227,14 @@ void main() {
 
     if (kind > 1.5) {
       // Kind 2: Detaching wingtip / tire shoulder vortex trails
-      float life = fract(phase + u_time * (0.45 + 0.35 * pSpeed * (0.6 + 0.5 * u_speed)));
+      float life = fract(phase + u_time * (0.45 + 0.38 * pSpeed));
       float side = pos.x >= 0.0 ? 1.0 : -1.0;
       float swirl = life * 3.8 + phase * 6.283;
       pos.x += side * life * 0.28 + cos(swirl) * 0.025 * life;
       pos.y += life * 0.14 + sin(swirl) * 0.03 * life;
       pos.z -= life * 1.15;
-      size *= (1.0 - life * 0.55) * (0.9 + 0.3 * u_speed);
-      alpha *= sin(life * 3.14159) * (0.75 + 0.25 * u_speed);
+      size *= (1.0 - life * 0.55) * 1.15;
+      alpha *= sin(life * 3.14159);
     } else {
       // Micro airflow shimmer on F1 livery & specular ridge
       float flutter = sin(u_time * 4.5 + phase * 18.0);
@@ -263,7 +263,7 @@ void main() {
     v_alpha = clamp(alpha * twinkle, 0.0, 1.0);
   } else {
     // Kind 4: Perspective warp slipstream particles rushing from behind horizon
-    float zTravel = fract(phase - u_time * (0.18 + 0.32 * u_speed) * pSpeed);
+    float zTravel = fract(phase - u_time * 0.48 * pSpeed);
     float persp = 1.0 / (0.22 + zTravel * 2.15);
     vec2 offset = vec2(pos.x, pos.y + 0.32) * persp * 0.65;
     vec2 ndc = vec2(u_carCenter.x + offset.x, u_carCenter.y + 0.14 + offset.y) -
@@ -272,7 +272,7 @@ void main() {
 
     gl_Position = vec4(ndc, 0.0, 1.0);
     gl_PointSize = clamp(size * (0.65 + 0.9 * (1.0 - zTravel)) * u_dpr, 1.0, 24.0);
-    v_alpha = clamp(alpha * fade * (0.65 + 0.35 * u_speed), 0.0, 1.0);
+    v_alpha = clamp(alpha * fade, 0.0, 1.0);
   }
 }
 `;

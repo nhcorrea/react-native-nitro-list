@@ -90,7 +90,24 @@ h4,
   height: 0.96rem;
   width: auto;
   flex-shrink: 0;
-  display: block;
+}
+
+:root:not([data-theme='light']) .nl-theme-light-only {
+  display: none;
+}
+
+:root[data-theme='light'] .nl-theme-dark-only {
+  display: none;
+}
+
+@media print {
+  :root .nl-theme-dark-only {
+    display: none;
+  }
+
+  :root .nl-theme-light-only {
+    display: inline-block;
+  }
 }
 
 /* Tables with crisp telemetry alignment */

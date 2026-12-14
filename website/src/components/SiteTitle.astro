@@ -9,7 +9,7 @@ const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
 
 <a href={siteTitleHref} class="site-title sl-flex" aria-label={siteTitle}>
   <img
-    class="nl-brand-mark light:sl-hidden print:hidden"
+    class="nl-brand-mark nl-theme-dark-only print:hidden"
     src={logoDark.src}
     width={logoDark.width}
     height={logoDark.height}
@@ -17,7 +17,7 @@ const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
     aria-hidden="true"
   />
   <img
-    class="nl-brand-mark dark:sl-hidden print:block"
+    class="nl-brand-mark nl-theme-light-only print:block"
     src={logoLight.src}
     width={logoLight.width}
     height={logoLight.height}
@@ -25,14 +25,14 @@ const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
     aria-hidden="true"
   />
   <img
-    class="nl-brand-wordmark light:sl-hidden print:hidden"
+    class="nl-brand-wordmark nl-theme-dark-only print:hidden"
     src={wordmarkDark.src}
     width={wordmarkDark.width}
     height={wordmarkDark.height}
     alt={siteTitle}
   />
   <img
-    class="nl-brand-wordmark dark:sl-hidden print:block"
+    class="nl-brand-wordmark nl-theme-light-only print:block"
     src={wordmarkLight.src}
     width={wordmarkLight.width}
     height={wordmarkLight.height}

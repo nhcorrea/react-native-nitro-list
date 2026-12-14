@@ -25,43 +25,18 @@ function hash2d(x: number, y: number, seed = 0): number {
   return n - Math.floor(n);
 }
 
-/** Smooth 10-second qualifying-lap telemetry profile driving speed, braking glow, and apex sway. */
+/** Constant-speed seamless loop telemetry state with a gentle 12-second periodic apex sway. */
 export function computeTelemetryState(timeSec: number): TelemetryState {
-  const cycle = 10.0;
+  const cycle = 12.0;
   const phase = ((timeSec % cycle) + cycle) % cycle;
-  const norm = phase / cycle;
-
-  let speedKmh: number;
-  let isBraking = false;
-  let brakeIntensity = 0;
-
-  if (norm < 0.38) {
-    const p = norm / 0.38;
-    speedKmh = 310 + 28 * Math.sin(p * Math.PI * 0.5);
-  } else if (norm < 0.56) {
-    const p = (norm - 0.38) / 0.18;
-    const ease = 0.5 - 0.5 * Math.cos(p * Math.PI);
-    speedKmh = 338 - 112 * ease;
-    isBraking = p > 0.08 && p < 0.92;
-    brakeIntensity = isBraking ? Math.sin(((p - 0.08) / 0.84) * Math.PI) : 0;
-  } else if (norm < 0.72) {
-    const p = (norm - 0.56) / 0.16;
-    speedKmh = 226 + 38 * p * p;
-  } else {
-    const p = (norm - 0.72) / 0.28;
-    speedKmh = 264 + 46 * Math.sin(p * Math.PI * 0.5);
-  }
-
-  const sector: 'S1' | 'S2' | 'S3' = norm < 0.34 ? 'S1' : norm < 0.68 ? 'S2' : 'S3';
-  const speedNorm = clamp((speedKmh - 220) / 120, 0.15, 1);
-  const swayX = Math.sin(norm * Math.PI * 2) * 0.8 + Math.sin(norm * Math.PI * 4 + 0.7) * 0.2;
+  const swayX = Math.sin((phase / cycle) * Math.PI * 2) * 0.45;
 
   return {
-    speedKmh: Math.round(speedKmh),
-    sector,
-    isBraking,
-    speedNorm,
-    brakeIntensity: clamp(brakeIntensity, 0, 1),
+    speedKmh: 336,
+    sector: 'S2',
+    isBraking: false,
+    speedNorm: 1,
+    brakeIntensity: 0,
     swayX,
   };
 }

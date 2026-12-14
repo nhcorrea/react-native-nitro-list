@@ -59,7 +59,7 @@ function createCanvas2DFallback(
         for (let x = 0; x <= width; x += 24) {
           const dx = (x - cx) / (width * 0.28);
           const bump = Math.exp(-dx * dx) * (normY < 0.72 ? -18 : 8);
-          const wave = Math.sin(x * 0.014 - timeSec * (2.5 + 1.5 * state.speedNorm) + i * 0.3) * 4;
+          const wave = Math.sin(x * 0.014 - timeSec * 3.2 + i * 0.3) * 4;
           const y = baseY + bump + wave;
           if (x === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
