@@ -1,4 +1,5 @@
 #import "NLTemplateCanvasCell.h"
+#import "NLTemplateRegistry.h"
 
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreText/CoreText.h>
@@ -412,6 +413,369 @@ CGPathRef parseAndCacheSvgPath(NSString* d) {
   return nullptr;
 }
 
+// ---- NLD1 Compact Binary Canvas Op-Stream Playback ----
+
+NSData* _Nullable decodeDrawOpsBase64(NSString* _Nullable raw) {
+  if (raw == nil || raw.length < 12) return nil;
+  NSData* data = [[NSData alloc] initWithBase64EncodedString:raw options:NSDataBase64DecodingIgnoreUnknownCharacters];
+  if (data == nil || data.length < 8) return nil;
+  const uint8_t* b = static_cast<const uint8_t*>(data.bytes);
+  if (b[0] != 0x4E || b[1] != 0x4C || b[2] != 0x44 || b[3] != 0x31) return nil; // 'NLD1'
+  return data;
+}
+
+inline uint16_t readU16LE(const uint8_t* p) {
+  uint16_t v = 0;
+  std::memcpy(&v, p, sizeof(v));
+  return v;
+}
+
+inline uint32_t readU32LE(const uint8_t* p) {
+  uint32_t v = 0;
+  std::memcpy(&v, p, sizeof(v));
+  return v;
+}
+
+inline float readF32LE(const uint8_t* p) {
+  float v = 0.0f;
+  std::memcpy(&v, p, sizeof(v));
+  return v;
+}
+
+inline UIColor* colorFromARGB(uint32_t argb) {
+  const CGFloat a = static_cast<CGFloat>((argb >> 24) & 0xFF) / 255.0;
+  const CGFloat r = static_cast<CGFloat>((argb >> 16) & 0xFF) / 255.0;
+  const CGFloat g = static_cast<CGFloat>((argb >> 8) & 0xFF) / 255.0;
+  const CGFloat b = static_cast<CGFloat>(argb & 0xFF) / 255.0;
+  return [UIColor colorWithRed:r green:g blue:b alpha:a];
+}
+
+void executeDrawOpsInContext(CGContextRef ctx, NSData* data, CGRect rect) {
+  const size_t len = data.length;
+  if (len < 8) return;
+  const uint8_t* bytes = static_cast<const uint8_t*>(data.bytes);
+  if (readU32LE(bytes) != 0x31444C4Eu) return; // 'NLD1'
+  const uint32_t opCount = readU32LE(bytes + 4);
+  if (opCount == 0) return;
+
+  CGContextSaveGState(ctx);
+  CGContextClipToRect(ctx, rect);
+  CGContextTranslateCTM(ctx, rect.origin.x, rect.origin.y);
+  CGContextSetLineCap(ctx, kCGLineCapRound);
+  CGContextSetLineJoin(ctx, kCGLineJoinRound);
+  CGContextSetLineWidth(ctx, 1.0);
+  CGContextSetFillColorWithColor(ctx, UIColor.blackColor.CGColor);
+  CGContextSetStrokeColorWithColor(ctx, UIColor.blackColor.CGColor);
+
+  CGGradientRef activeGradient = nullptr;
+  CGPoint gradStart = CGPointZero;
+  CGPoint gradEnd = CGPointZero;
+
+  auto fillPathWithActive = [&](CGPathRef path) {
+    if (activeGradient != nullptr) {
+      CGContextSaveGState(ctx);
+      CGContextAddPath(ctx, path);
+      CGContextClip(ctx);
+      CGContextDrawLinearGradient(
+          ctx,
+          activeGradient,
+          gradStart,
+          gradEnd,
+          kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+      CGContextRestoreGState(ctx);
+    } else {
+      CGContextAddPath(ctx, path);
+      CGContextFillPath(ctx);
+    }
+  };
+
+  size_t pos = 8;
+  uint32_t executed = 0;
+  int32_t saveDepth = 0;
+
+  while (pos < len && executed < opCount) {
+    const uint8_t op = bytes[pos++];
+    executed++;
+    switch (op) {
+      case 1: { // FILL_COLOR
+        if (pos + 4 > len) goto done;
+        if (activeGradient != nullptr) {
+          CGGradientRelease(activeGradient);
+          activeGradient = nullptr;
+        }
+        UIColor* c = colorFromARGB(readU32LE(bytes + pos));
+        CGContextSetFillColorWithColor(ctx, c.CGColor);
+        pos += 4;
+        break;
+      }
+      case 2: { // STROKE_COLOR
+        if (pos + 8 > len) goto done;
+        UIColor* c = colorFromARGB(readU32LE(bytes + pos));
+        const float w = readF32LE(bytes + pos + 4);
+        CGContextSetStrokeColorWithColor(ctx, c.CGColor);
+        CGContextSetLineWidth(ctx, std::max<CGFloat>(0.5, w));
+        pos += 8;
+        break;
+      }
+      case 3: { // RECT
+        if (pos + 17 > len) goto done;
+        const uint8_t mode = bytes[pos];
+        const CGRect r = CGRectMake(
+            readF32LE(bytes + pos + 1),
+            readF32LE(bytes + pos + 5),
+            readF32LE(bytes + pos + 9),
+            readF32LE(bytes + pos + 13));
+        pos += 17;
+        CGPathRef p = CGPathCreateWithRect(r, nullptr);
+        if ((mode & 1) != 0) fillPathWithActive(p);
+        if ((mode & 2) != 0) {
+          CGContextAddPath(ctx, p);
+          CGContextStrokePath(ctx);
+        }
+        CGPathRelease(p);
+        break;
+      }
+      case 4: { // RRECT
+        if (pos + 25 > len) goto done;
+        const uint8_t mode = bytes[pos];
+        const CGRect r = CGRectMake(
+            readF32LE(bytes + pos + 1),
+            readF32LE(bytes + pos + 5),
+            readF32LE(bytes + pos + 9),
+            readF32LE(bytes + pos + 13));
+        const CGFloat rx = std::clamp<CGFloat>(readF32LE(bytes + pos + 17), 0.0, r.size.width * 0.5);
+        const CGFloat ry = std::clamp<CGFloat>(readF32LE(bytes + pos + 21), 0.0, r.size.height * 0.5);
+        pos += 25;
+        CGPathRef p = CGPathCreateWithRoundedRect(r, rx, ry, nullptr);
+        if ((mode & 1) != 0) fillPathWithActive(p);
+        if ((mode & 2) != 0) {
+          CGContextAddPath(ctx, p);
+          CGContextStrokePath(ctx);
+        }
+        CGPathRelease(p);
+        break;
+      }
+      case 5: { // CIRCLE
+        if (pos + 13 > len) goto done;
+        const uint8_t mode = bytes[pos];
+        const CGFloat cx = readF32LE(bytes + pos + 1);
+        const CGFloat cy = readF32LE(bytes + pos + 5);
+        const CGFloat rad = readF32LE(bytes + pos + 9);
+        pos += 13;
+        const CGRect r = CGRectMake(cx - rad, cy - rad, rad * 2.0, rad * 2.0);
+        CGPathRef p = CGPathCreateWithEllipseInRect(r, nullptr);
+        if ((mode & 1) != 0) fillPathWithActive(p);
+        if ((mode & 2) != 0) {
+          CGContextAddPath(ctx, p);
+          CGContextStrokePath(ctx);
+        }
+        CGPathRelease(p);
+        break;
+      }
+      case 6: { // OVAL
+        if (pos + 17 > len) goto done;
+        const uint8_t mode = bytes[pos];
+        const CGRect r = CGRectMake(
+            readF32LE(bytes + pos + 1),
+            readF32LE(bytes + pos + 5),
+            readF32LE(bytes + pos + 9),
+            readF32LE(bytes + pos + 13));
+        pos += 17;
+        CGPathRef p = CGPathCreateWithEllipseInRect(r, nullptr);
+        if ((mode & 1) != 0) fillPathWithActive(p);
+        if ((mode & 2) != 0) {
+          CGContextAddPath(ctx, p);
+          CGContextStrokePath(ctx);
+        }
+        CGPathRelease(p);
+        break;
+      }
+      case 7: { // LINE
+        if (pos + 16 > len) goto done;
+        const CGFloat x1 = readF32LE(bytes + pos);
+        const CGFloat y1 = readF32LE(bytes + pos + 4);
+        const CGFloat x2 = readF32LE(bytes + pos + 8);
+        const CGFloat y2 = readF32LE(bytes + pos + 12);
+        pos += 16;
+        CGContextBeginPath(ctx);
+        CGContextMoveToPoint(ctx, x1, y1);
+        CGContextAddLineToPoint(ctx, x2, y2);
+        CGContextStrokePath(ctx);
+        break;
+      }
+      case 8: { // POLYLINE
+        if (pos + 3 > len) goto done;
+        const uint8_t mode = bytes[pos];
+        const uint16_t count = readU16LE(bytes + pos + 1);
+        pos += 3;
+        if (pos + static_cast<size_t>(count) * 8 > len) goto done;
+        if (count >= 2) {
+          CGMutablePathRef mp = CGPathCreateMutable();
+          CGPathMoveToPoint(mp, nullptr, readF32LE(bytes + pos), readF32LE(bytes + pos + 4));
+          for (uint16_t pi = 1; pi < count; ++pi) {
+            const size_t off = pos + static_cast<size_t>(pi) * 8;
+            CGPathAddLineToPoint(mp, nullptr, readF32LE(bytes + off), readF32LE(bytes + off + 4));
+          }
+          if ((mode & 4) != 0) CGPathCloseSubpath(mp);
+          if ((mode & 1) != 0) fillPathWithActive(mp);
+          if ((mode & 2) != 0) {
+            CGContextAddPath(ctx, mp);
+            CGContextStrokePath(ctx);
+          }
+          CGPathRelease(mp);
+        }
+        pos += static_cast<size_t>(count) * 8;
+        break;
+      }
+      case 9: { // ARC
+        if (pos + 25 > len) goto done;
+        const uint8_t mode = bytes[pos];
+        const CGFloat x = readF32LE(bytes + pos + 1);
+        const CGFloat y = readF32LE(bytes + pos + 5);
+        const CGFloat w = readF32LE(bytes + pos + 9);
+        const CGFloat h = readF32LE(bytes + pos + 13);
+        const CGFloat startRad = readF32LE(bytes + pos + 17) * static_cast<CGFloat>(M_PI / 180.0);
+        const CGFloat sweepRad = readF32LE(bytes + pos + 21) * static_cast<CGFloat>(M_PI / 180.0);
+        pos += 25;
+        if (w > 0.0 && h > 0.0) {
+          const CGFloat cx = x + w * 0.5;
+          const CGFloat cy = y + h * 0.5;
+          const CGFloat rx = w * 0.5;
+          const CGFloat ry = h * 0.5;
+          CGAffineTransform tr = CGAffineTransformTranslate(CGAffineTransformIdentity, cx, cy);
+          tr = CGAffineTransformScale(tr, rx, ry);
+          CGMutablePathRef mp = CGPathCreateMutable();
+          if ((mode & 4) != 0) {
+            CGPathMoveToPoint(mp, &tr, 0.0, 0.0);
+          }
+          CGPathAddArc(mp, &tr, 0.0, 0.0, 1.0, startRad, startRad + sweepRad, sweepRad < 0.0);
+          if ((mode & 4) != 0) {
+            CGPathCloseSubpath(mp);
+          }
+          if ((mode & 1) != 0) fillPathWithActive(mp);
+          if ((mode & 2) != 0) {
+            CGContextAddPath(ctx, mp);
+            CGContextStrokePath(ctx);
+          }
+          CGPathRelease(mp);
+        }
+        break;
+      }
+      case 10: { // LINEAR_GRADIENT
+        if (pos + 18 > len) goto done;
+        gradStart = CGPointMake(readF32LE(bytes + pos), readF32LE(bytes + pos + 4));
+        gradEnd = CGPointMake(readF32LE(bytes + pos + 8), readF32LE(bytes + pos + 12));
+        const uint16_t count = readU16LE(bytes + pos + 16);
+        pos += 18;
+        if (pos + static_cast<size_t>(count) * 8 > len) goto done;
+        if (activeGradient != nullptr) {
+          CGGradientRelease(activeGradient);
+          activeGradient = nullptr;
+        }
+        if (count >= 2) {
+          NSMutableArray* cgCols = [NSMutableArray arrayWithCapacity:count];
+          std::vector<CGFloat> locs(count);
+          for (uint16_t si = 0; si < count; ++si) {
+            const size_t off = pos + static_cast<size_t>(si) * 8;
+            UIColor* c = colorFromARGB(readU32LE(bytes + off));
+            [cgCols addObject:(__bridge id)c.CGColor];
+            locs[si] = static_cast<CGFloat>(readF32LE(bytes + off + 4));
+          }
+          CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+          activeGradient = CGGradientCreateWithColors(cs, (__bridge CFArrayRef)cgCols, locs.data());
+          CGColorSpaceRelease(cs);
+        }
+        pos += static_cast<size_t>(count) * 8;
+        break;
+      }
+      case 11: { // CLIP_RRECT
+        if (pos + 24 > len) goto done;
+        const CGRect r = CGRectMake(
+            readF32LE(bytes + pos),
+            readF32LE(bytes + pos + 4),
+            readF32LE(bytes + pos + 8),
+            readF32LE(bytes + pos + 12));
+        const CGFloat rx = std::clamp<CGFloat>(readF32LE(bytes + pos + 16), 0.0, r.size.width * 0.5);
+        const CGFloat ry = std::clamp<CGFloat>(readF32LE(bytes + pos + 20), 0.0, r.size.height * 0.5);
+        pos += 24;
+        CGPathRef p = CGPathCreateWithRoundedRect(r, rx, ry, nullptr);
+        CGContextAddPath(ctx, p);
+        CGContextClip(ctx);
+        CGPathRelease(p);
+        break;
+      }
+      case 12: { // SAVE
+        CGContextSaveGState(ctx);
+        saveDepth++;
+        break;
+      }
+      case 13: { // RESTORE
+        if (saveDepth > 0) {
+          CGContextRestoreGState(ctx);
+          saveDepth--;
+        }
+        break;
+      }
+      case 14: { // TEXT
+        if (pos + 18 > len) goto done;
+        const CGFloat x = readF32LE(bytes + pos);
+        const CGFloat y = readF32LE(bytes + pos + 4);
+        const CGFloat fontSize = std::max<CGFloat>(1.0, readF32LE(bytes + pos + 8));
+        UIColor* col = colorFromARGB(readU32LE(bytes + pos + 12));
+        const uint16_t strLen = readU16LE(bytes + pos + 16);
+        pos += 18;
+        if (pos + strLen > len) goto done;
+        if (strLen > 0) {
+          NSString* str = [[NSString alloc] initWithBytes:(bytes + pos) length:strLen encoding:NSUTF8StringEncoding];
+          if (str != nil) {
+            UIFont* font = resolveFontCached(nil, fontSize, 400, NO);
+            NSDictionary* attrs = @{
+              NSFontAttributeName : font,
+              NSForegroundColorAttributeName : col,
+            };
+            // y is baseline (matching Android Canvas.drawText) -> offset by font.ascender
+            [str drawAtPoint:CGPointMake(x, y - font.ascender) withAttributes:attrs];
+          }
+        }
+        pos += strLen;
+        break;
+      }
+      case 15: { // PATH
+        if (pos + 3 > len) goto done;
+        const uint8_t mode = bytes[pos];
+        const uint16_t strLen = readU16LE(bytes + pos + 1);
+        pos += 3;
+        if (pos + strLen > len) goto done;
+        if (strLen > 0) {
+          NSString* dStr = [[NSString alloc] initWithBytes:(bytes + pos) length:strLen encoding:NSUTF8StringEncoding];
+          CGPathRef base = parseAndCacheSvgPath(dStr);
+          if (base != nullptr) {
+            if ((mode & 1) != 0) fillPathWithActive(base);
+            if ((mode & 2) != 0) {
+              CGContextAddPath(ctx, base);
+              CGContextStrokePath(ctx);
+            }
+          }
+        }
+        pos += strLen;
+        break;
+      }
+      default:
+        goto done;
+    }
+  }
+
+done:
+  while (saveDepth > 0) {
+    CGContextRestoreGState(ctx);
+    saveDepth--;
+  }
+  if (activeGradient != nullptr) {
+    CGGradientRelease(activeGradient);
+  }
+  CGContextRestoreGState(ctx);
+}
+
 // ---- Compiled Canvas Node Visual Descriptor ----
 
 struct SpanSpec {
@@ -517,6 +881,13 @@ struct CompiledVisualNode {
   std::string islandId;
   int32_t islandHydrate = 0;
   int32_t islandDragAxes = 0;
+
+  // Draw & Custom
+  int32_t drawField = -1;
+  bool cullOffscreen = true;
+  NSString* customType = nil;
+  int32_t customPropsField = -1;
+  NSString* customStaticProps = nil;
 };
 
 } // namespace
@@ -745,6 +1116,21 @@ std::shared_ptr<CompiledCanvasTemplate> compileCanvasTemplateFromDict(
       vn.islandHydrate = optInt(dict, @"hyd", 0);
       vn.islandDragAxes = optInt(dict, @"dAxes", 0);
       out->islandNodeIndices.push_back(myIdx);
+    } else if (kind == TemplateLayoutNode::kKindDraw) {
+      vn.drawField = optInt(dict, @"drawF", -1);
+      vn.cullOffscreen = optInt(dict, @"cull", 1) != 0;
+    } else if (kind == kKindCustom) {
+      vn.customType = optStr(dict, @"cType");
+      vn.customPropsField = optInt(dict, @"cPF", -1);
+      id csp = dict[@"cSP"];
+      if ([csp isKindOfClass:[NSString class]]) {
+        vn.customStaticProps = (NSString*)csp;
+      } else if (csp != nil && [NSJSONSerialization isValidJSONObject:csp]) {
+        NSData* jData = [NSJSONSerialization dataWithJSONObject:csp options:0 error:nil];
+        if (jData != nil) {
+          vn.customStaticProps = [[NSString alloc] initWithData:jData encoding:NSUTF8StringEncoding];
+        }
+      }
     }
 
     NSArray* chArr = dict[@"ch"];
@@ -879,6 +1265,9 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
   NSMutableArray<id>* _nodePathDs;
   NSMutableArray<id>* _nodePathFillColors;
   NSMutableArray<id>* _nodePathStrokeColors;
+  NSMutableArray<id>* _nodeDrawRaw;
+  NSMutableArray<id>* _nodeDrawData;
+  NSMutableArray<id>* _nodeCustomProps;
   std::vector<std::vector<UIColor*>> _nodeGradientColors;
 
   // Flat layout output arrays driven directly by C++ TemplateLayoutEngine
@@ -931,6 +1320,9 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
     _nodePathDs = [NSMutableArray arrayWithCapacity:n];
     _nodePathFillColors = [NSMutableArray arrayWithCapacity:n];
     _nodePathStrokeColors = [NSMutableArray arrayWithCapacity:n];
+    _nodeDrawRaw = [NSMutableArray arrayWithCapacity:n];
+    _nodeDrawData = [NSMutableArray arrayWithCapacity:n];
+    _nodeCustomProps = [NSMutableArray arrayWithCapacity:n];
     _nodeGradientColors.resize(n);
 
     _measuredW.assign(n, 0.0f);
@@ -956,6 +1348,9 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
       [_nodePathDs addObject:(vn.pathD ?: @"")];
       [_nodePathFillColors addObject:(vn.fillColor ?: NSNull.null)];
       [_nodePathStrokeColors addObject:(vn.strokeColor ?: NSNull.null)];
+      [_nodeDrawRaw addObject:@""];
+      [_nodeDrawData addObject:NSNull.null];
+      [_nodeCustomProps addObject:(vn.customStaticProps ?: NSNull.null)];
       _nodeGradientColors[i] = vn.gradientColors;
     }
 
@@ -1234,6 +1629,31 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
         if (rawS == nil) rawS = fieldView.getString(vn.strokeColorField);
         _nodePathStrokeColors[i] = rawS != nil ? parseColor(rawS) : (vn.strokeColor ?: (id)NSNull.null);
       }
+    } else if (vn.kind == TemplateLayoutNode::kKindDraw) {
+      if (vn.drawField >= 0) {
+        NSString* rawDraw = nil;
+        if (patchOverlay != nullptr) {
+          auto it = patchOverlay->strOverrides.find(vn.drawField);
+          if (it != patchOverlay->strOverrides.end()) rawDraw = it->second;
+        }
+        if (rawDraw == nil) rawDraw = fieldView.getString(vn.drawField);
+        NSString* safeRaw = rawDraw ?: @"";
+        if (![_nodeDrawRaw[i] isEqualToString:safeRaw]) {
+          _nodeDrawRaw[i] = safeRaw;
+          NSData* decoded = decodeDrawOpsBase64(safeRaw);
+          _nodeDrawData[i] = decoded ?: (id)NSNull.null;
+        }
+      }
+    } else if (vn.kind == kKindCustom) {
+      if (vn.customPropsField >= 0) {
+        NSString* rawProps = nil;
+        if (patchOverlay != nullptr) {
+          auto it = patchOverlay->strOverrides.find(vn.customPropsField);
+          if (it != patchOverlay->strOverrides.end()) rawProps = it->second;
+        }
+        if (rawProps == nil) rawProps = fieldView.getString(vn.customPropsField);
+        _nodeCustomProps[i] = rawProps ?: (vn.customStaticProps ?: (id)NSNull.null);
+      }
     }
   }
 
@@ -1336,6 +1756,27 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
         auto it = patch.strOverrides.find(vn.pathDField);
         if (it != patch.strOverrides.end()) {
           _nodePathDs[i] = it->second ?: @"";
+          changed = YES;
+        }
+      }
+    } else if (vn.kind == TemplateLayoutNode::kKindDraw) {
+      if (vn.drawField >= 0) {
+        auto it = patch.strOverrides.find(vn.drawField);
+        if (it != patch.strOverrides.end()) {
+          NSString* safeRaw = it->second ?: @"";
+          if (![_nodeDrawRaw[i] isEqualToString:safeRaw]) {
+            _nodeDrawRaw[i] = safeRaw;
+            NSData* decoded = decodeDrawOpsBase64(safeRaw);
+            _nodeDrawData[i] = decoded ?: (id)NSNull.null;
+            changed = YES;
+          }
+        }
+      }
+    } else if (vn.kind == kKindCustom) {
+      if (vn.customPropsField >= 0) {
+        auto it = patch.strOverrides.find(vn.customPropsField);
+        if (it != patch.strOverrides.end()) {
+          _nodeCustomProps[i] = it->second ?: (vn.customStaticProps ?: (id)NSNull.null);
           changed = YES;
         }
       }
@@ -1683,6 +2124,43 @@ static CGPathRef createRoundedRectPath(CGRect rect, const CompiledVisualNode& vn
       for (int32_t ci : vn.drawOrderChildren) {
         [self drawNode:static_cast<size_t>(ci) inContext:ctx];
       }
+      CGContextRestoreGState(ctx);
+    }
+    [self drawBordersInContext:ctx rect:rect vn:vn];
+  } else if (vn.kind == TemplateLayoutNode::kKindDraw) {
+    UIColor* bg = _nodeBgColors[idx];
+    if (bg != nil && bg != UIColor.clearColor && (vn.hasBg || vn.bgColorField >= 0)) {
+      CGContextSetFillColorWithColor(ctx, bg.CGColor);
+      CGPathRef p = createRoundedRectPath(rect, vn);
+      CGContextAddPath(ctx, p);
+      CGContextFillPath(ctx);
+      CGPathRelease(p);
+    }
+    id dataObj = _nodeDrawData[idx];
+    if ([dataObj isKindOfClass:[NSData class]]) {
+      NSData* data = (NSData*)dataObj;
+      if (data.length >= 8) {
+        if (!vn.cullOffscreen || CGRectIntersectsRect(CGContextGetClipBoundingBox(ctx), rect)) {
+          executeDrawOpsInContext(ctx, data, rect);
+        }
+      }
+    }
+    [self drawBordersInContext:ctx rect:rect vn:vn];
+  } else if (vn.kind == kKindCustom) {
+    UIColor* bg = _nodeBgColors[idx];
+    if (bg != nil && bg != UIColor.clearColor && (vn.hasBg || vn.bgColorField >= 0)) {
+      CGContextSetFillColorWithColor(ctx, bg.CGColor);
+      CGPathRef p = createRoundedRectPath(rect, vn);
+      CGContextAddPath(ctx, p);
+      CGContextFillPath(ctx);
+      CGPathRelease(p);
+    }
+    NLTemplateCanvasPainter painter = [NLTemplateRegistry painterForType:vn.customType];
+    if (painter != nil) {
+      id propsObj = _nodeCustomProps[idx];
+      NSString* propsJson = [propsObj isKindOfClass:[NSString class]] ? (NSString*)propsObj : vn.customStaticProps;
+      CGContextSaveGState(ctx);
+      painter(ctx, rect, propsJson, _compiled->screenScale);
       CGContextRestoreGState(ctx);
     }
     [self drawBordersInContext:ctx rect:rect vn:vn];

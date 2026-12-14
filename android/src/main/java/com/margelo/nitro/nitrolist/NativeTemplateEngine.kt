@@ -270,6 +270,7 @@ internal class NativeTemplateEngine {
     val fallbackSpec: NodeSpec? = null,
     val customType: String? = null,
     val customPropsField: Int = -1,
+    val customStaticProps: String? = null,
   )
 
   internal class TemplateSchema(
@@ -2129,6 +2130,7 @@ internal class NativeTemplateEngine {
       fallbackSpec = fallbackSpec,
       customType = if (obj.has("cType")) obj.optString("cType") else null,
       customPropsField = obj.optInt("cPF", -1),
+      customStaticProps = if (obj.has("cSP")) obj.opt("cSP")?.toString() else null,
     )
   }
 

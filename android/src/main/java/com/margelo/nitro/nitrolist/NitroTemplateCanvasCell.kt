@@ -36,7 +36,10 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
 import android.text.style.UnderlineSpan
+import android.util.Base64
 import android.util.LruCache
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
@@ -963,6 +966,7 @@ internal class CompiledCanvasNode(
   val islandDragAxes: Int,
   val customType: String?,
   val customPropsField: Int,
+  val customStaticProps: String?,
 ) {
   companion object {
     const val KIND_COLUMN = 0
@@ -986,6 +990,8 @@ internal class CompiledCanvasTemplate(
   val hasGradients: Boolean,
   val hasPaths: Boolean,
   val hasDynamicOpacity: Boolean,
+  val hasDrawNodes: Boolean,
+  val hasCustomNodes: Boolean,
 ) {
   companion object {
     fun compile(
@@ -1001,6 +1007,8 @@ internal class CompiledCanvasTemplate(
       var hasGradients = false
       var hasPaths = false
       var hasDynamicOpacity = false
+      var hasDrawNodes = false
+      var hasCustomNodes = false
 
       fun buildRadii8(spec: NativeTemplateEngine.NodeSpec): FloatArray? {
         val hasPerCorner =
@@ -1034,6 +1042,8 @@ internal class CompiledCanvasTemplate(
         if (spec.spans.isNotEmpty()) hasSpans = true
         if (kind == CompiledCanvasNode.KIND_GRADIENT) hasGradients = true
         if (kind == CompiledCanvasNode.KIND_PATH) hasPaths = true
+        if (kind == CompiledCanvasNode.KIND_DRAW) hasDrawNodes = true
+        if (kind == CompiledCanvasNode.KIND_CUSTOM) hasCustomNodes = true
         if (spec.opacityField >= 0) hasDynamicOpacity = true
 
         val radii8 = buildRadii8(spec)
@@ -1158,6 +1168,7 @@ internal class CompiledCanvasTemplate(
             islandDragAxes = spec.islandDragAxes,
             customType = spec.customType,
             customPropsField = spec.customPropsField,
+            customStaticProps = spec.customStaticProps,
           ),
         )
 
@@ -1346,6 +1357,7 @@ internal class CompiledCanvasTemplate(
           islandDragAxes = p.islandDragAxes,
           customType = p.customType,
           customPropsField = p.customPropsField,
+          customStaticProps = p.customStaticProps,
         )
 
         if (kind == CompiledCanvasNode.KIND_IMAGE) imgList.add(myIdx)
@@ -1383,6 +1395,8 @@ internal class CompiledCanvasTemplate(
         hasGradients = hasGradients,
         hasPaths = hasPaths,
         hasDynamicOpacity = hasDynamicOpacity,
+        hasDrawNodes = hasDrawNodes,
+        hasCustomNodes = hasCustomNodes,
       )
     }
   }
@@ -1447,6 +1461,17 @@ internal class NitroTemplateCanvasCell(
   private val nodePathD = if (compiled.hasPaths) Array(nodeCount) { compiled.nodes[it].pathD } else null
   private val nodePathFillColors = if (compiled.hasPaths) IntArray(nodeCount) { compiled.nodes[it].fillColor } else null
   private val nodePathStrokeColors = if (compiled.hasPaths) IntArray(nodeCount) { compiled.nodes[it].strokeColor } else null
+  private val nodeDrawRaw = if (compiled.hasDrawNodes) arrayOfNulls<String>(nodeCount) else null
+  private val nodeDrawBytes = if (compiled.hasDrawNodes) arrayOfNulls<ByteArray>(nodeCount) else null
+  private val nodeCustomProps = if (compiled.hasCustomNodes) Array(nodeCount) { compiled.nodes[it].customStaticProps } else null
+  private val drawFillPaint = if (compiled.hasDrawNodes) Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL } else null
+  private val drawStrokePaint = if (compiled.hasDrawNodes) Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+    strokeJoin = Paint.Join.ROUND
+  } else null
+  private val drawTextPaint = if (compiled.hasDrawNodes) Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG) else null
+  private val drawRectF = if (compiled.hasDrawNodes || compiled.hasCustomNodes) RectF() else null
 
   // Per-node measured/laid-out geometry (in cell-local px)
   private val nodeMeasuredW = IntArray(nodeCount)
@@ -1839,6 +1864,34 @@ internal class NitroTemplateCanvasCell(
             }
           }
         }
+        CompiledCanvasNode.KIND_DRAW -> {
+          if (n.bgColorField >= 0) {
+            nodeBgColors[i] = chunk.getColor(localIdx, n.bgColorField) ?: n.bgColor
+          }
+          if (n.aspectRatioField >= 0) {
+            val ar = chunk.getNumber(localIdx, n.aspectRatioField)
+            nodeAspects[i] = if (!ar.isNaN() && ar > 0f) ar else n.fallbackAspect
+          }
+          if (n.drawField >= 0 && nodeDrawRaw != null && nodeDrawBytes != null) {
+            val raw = chunk.getString(localIdx, n.drawField)
+            if (raw != nodeDrawRaw[i]) {
+              nodeDrawRaw[i] = raw
+              nodeDrawBytes[i] = decodeDrawOpsBase64(raw)
+            }
+          }
+        }
+        CompiledCanvasNode.KIND_CUSTOM -> {
+          if (n.bgColorField >= 0) {
+            nodeBgColors[i] = chunk.getColor(localIdx, n.bgColorField) ?: n.bgColor
+          }
+          if (n.aspectRatioField >= 0) {
+            val ar = chunk.getNumber(localIdx, n.aspectRatioField)
+            nodeAspects[i] = if (!ar.isNaN() && ar > 0f) ar else n.fallbackAspect
+          }
+          if (n.customPropsField >= 0 && nodeCustomProps != null) {
+            nodeCustomProps[i] = chunk.getString(localIdx, n.customPropsField) ?: n.customStaticProps
+          }
+        }
         else -> {
           if (n.bgColorField >= 0) {
             nodeBgColors[i] = chunk.getColor(localIdx, n.bgColorField) ?: n.bgColor
@@ -2081,6 +2134,25 @@ internal class NitroTemplateCanvasCell(
               }
             }
             anyChanged = true
+          }
+        }
+        CompiledCanvasNode.KIND_DRAW -> {
+          if (n.drawField >= 0 && strMap.indexOfKey(n.drawField) >= 0 && nodeDrawRaw != null && nodeDrawBytes != null) {
+            val raw = strMap.get(n.drawField)
+            if (raw != nodeDrawRaw[i]) {
+              nodeDrawRaw[i] = raw
+              nodeDrawBytes[i] = decodeDrawOpsBase64(raw)
+              anyChanged = true
+            }
+          }
+        }
+        CompiledCanvasNode.KIND_CUSTOM -> {
+          if (n.customPropsField >= 0 && strMap.indexOfKey(n.customPropsField) >= 0 && nodeCustomProps != null) {
+            val nextProps = strMap.get(n.customPropsField)
+            if (nextProps != nodeCustomProps[i]) {
+              nodeCustomProps[i] = nextProps
+              anyChanged = true
+            }
           }
         }
       }
@@ -2849,6 +2921,257 @@ internal class NitroTemplateCanvasCell(
     }
   }
 
+  private fun decodeDrawOpsBase64(raw: String?): ByteArray? {
+    if (raw.isNullOrEmpty()) return null
+    return try {
+      val bytes = Base64.decode(raw, Base64.DEFAULT)
+      if (bytes.size >= 8 &&
+        bytes[0] == 0x4e.toByte() &&
+        bytes[1] == 0x4c.toByte() &&
+        bytes[2] == 0x44.toByte() &&
+        bytes[3] == 0x31.toByte()
+      ) {
+        bytes
+      } else {
+        null
+      }
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  private fun executeDrawOps(
+    canvas: Canvas,
+    bytes: ByteArray,
+    l: Float,
+    t: Float,
+    r: Float,
+    b: Float,
+  ) {
+    val len = bytes.size
+    if (len < 8) return
+    val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+    if (bb.getInt(0) != 0x31444c4e) return // 'NLD1'
+    val opCount = bb.getInt(4)
+    if (opCount <= 0) return
+
+    val fp = drawFillPaint ?: return
+    val sp = drawStrokePaint ?: return
+    val tp = drawTextPaint ?: return
+    val rf = drawRectF ?: return
+
+    val d = density
+    fp.shader = null
+    fp.color = Color.BLACK
+    sp.color = Color.BLACK
+    sp.strokeWidth = d
+
+    val rootSave = canvas.save()
+    canvas.clipRect(l, t, r, b)
+    canvas.translate(l, t)
+    var pos = 8
+    var executed = 0
+    var saveDepth = 0
+
+    try {
+      while (pos < len && executed < opCount) {
+        val op = bytes[pos++].toInt() and 0xFF
+        executed++
+        when (op) {
+          1 -> { // FILL_COLOR
+            if (pos + 4 > len) break
+            fp.shader = null
+            fp.color = bb.getInt(pos)
+            pos += 4
+          }
+          2 -> { // STROKE_COLOR
+            if (pos + 8 > len) break
+            sp.color = bb.getInt(pos)
+            sp.strokeWidth = max(0.5f, bb.getFloat(pos + 4) * d)
+            pos += 8
+          }
+          3 -> { // RECT
+            if (pos + 17 > len) break
+            val mode = bytes[pos].toInt() and 0xFF
+            val x = bb.getFloat(pos + 1) * d
+            val y = bb.getFloat(pos + 5) * d
+            val w = bb.getFloat(pos + 9) * d
+            val h = bb.getFloat(pos + 13) * d
+            pos += 17
+            rf.set(x, y, x + w, y + h)
+            if ((mode and 1) != 0) canvas.drawRect(rf, fp)
+            if ((mode and 2) != 0) canvas.drawRect(rf, sp)
+          }
+          4 -> { // RRECT
+            if (pos + 25 > len) break
+            val mode = bytes[pos].toInt() and 0xFF
+            val x = bb.getFloat(pos + 1) * d
+            val y = bb.getFloat(pos + 5) * d
+            val w = bb.getFloat(pos + 9) * d
+            val h = bb.getFloat(pos + 13) * d
+            val rx = bb.getFloat(pos + 17) * d
+            val ry = bb.getFloat(pos + 21) * d
+            pos += 25
+            rf.set(x, y, x + w, y + h)
+            if ((mode and 1) != 0) canvas.drawRoundRect(rf, rx, ry, fp)
+            if ((mode and 2) != 0) canvas.drawRoundRect(rf, rx, ry, sp)
+          }
+          5 -> { // CIRCLE
+            if (pos + 13 > len) break
+            val mode = bytes[pos].toInt() and 0xFF
+            val cx = bb.getFloat(pos + 1) * d
+            val cy = bb.getFloat(pos + 5) * d
+            val rad = bb.getFloat(pos + 9) * d
+            pos += 13
+            if ((mode and 1) != 0) canvas.drawCircle(cx, cy, rad, fp)
+            if ((mode and 2) != 0) canvas.drawCircle(cx, cy, rad, sp)
+          }
+          6 -> { // OVAL
+            if (pos + 17 > len) break
+            val mode = bytes[pos].toInt() and 0xFF
+            val x = bb.getFloat(pos + 1) * d
+            val y = bb.getFloat(pos + 5) * d
+            val w = bb.getFloat(pos + 9) * d
+            val h = bb.getFloat(pos + 13) * d
+            pos += 17
+            rf.set(x, y, x + w, y + h)
+            if ((mode and 1) != 0) canvas.drawOval(rf, fp)
+            if ((mode and 2) != 0) canvas.drawOval(rf, sp)
+          }
+          7 -> { // LINE
+            if (pos + 16 > len) break
+            val x1 = bb.getFloat(pos) * d
+            val y1 = bb.getFloat(pos + 4) * d
+            val x2 = bb.getFloat(pos + 8) * d
+            val y2 = bb.getFloat(pos + 12) * d
+            pos += 16
+            canvas.drawLine(x1, y1, x2, y2, sp)
+          }
+          8 -> { // POLYLINE
+            if (pos + 3 > len) break
+            val mode = bytes[pos].toInt() and 0xFF
+            val count = bb.getShort(pos + 1).toInt() and 0xFFFF
+            pos += 3
+            if (pos + count * 8 > len) break
+            if (count >= 2) {
+              scratchPath.rewind()
+              scratchPath.moveTo(bb.getFloat(pos) * d, bb.getFloat(pos + 4) * d)
+              for (pi in 1 until count) {
+                val pOff = pos + pi * 8
+                scratchPath.lineTo(bb.getFloat(pOff) * d, bb.getFloat(pOff + 4) * d)
+              }
+              if ((mode and 4) != 0) scratchPath.close()
+              if ((mode and 1) != 0) canvas.drawPath(scratchPath, fp)
+              if ((mode and 2) != 0) canvas.drawPath(scratchPath, sp)
+            }
+            pos += count * 8
+          }
+          9 -> { // ARC
+            if (pos + 25 > len) break
+            val mode = bytes[pos].toInt() and 0xFF
+            val x = bb.getFloat(pos + 1) * d
+            val y = bb.getFloat(pos + 5) * d
+            val w = bb.getFloat(pos + 9) * d
+            val h = bb.getFloat(pos + 13) * d
+            val startDeg = bb.getFloat(pos + 17)
+            val sweepDeg = bb.getFloat(pos + 21)
+            pos += 25
+            rf.set(x, y, x + w, y + h)
+            val useCenter = (mode and 4) != 0
+            if ((mode and 1) != 0) canvas.drawArc(rf, startDeg, sweepDeg, useCenter, fp)
+            if ((mode and 2) != 0) canvas.drawArc(rf, startDeg, sweepDeg, useCenter, sp)
+          }
+          10 -> { // LINEAR_GRADIENT
+            if (pos + 18 > len) break
+            val x1 = bb.getFloat(pos) * d
+            val y1 = bb.getFloat(pos + 4) * d
+            val x2 = bb.getFloat(pos + 8) * d
+            val y2 = bb.getFloat(pos + 12) * d
+            val count = bb.getShort(pos + 16).toInt() and 0xFFFF
+            pos += 18
+            if (pos + count * 8 > len) break
+            if (count >= 2) {
+              val cols = IntArray(count)
+              val stops = FloatArray(count)
+              for (si in 0 until count) {
+                val sOff = pos + si * 8
+                cols[si] = bb.getInt(sOff)
+                stops[si] = bb.getFloat(sOff + 4)
+              }
+              fp.shader = LinearGradient(x1, y1, x2, y2, cols, stops, Shader.TileMode.CLAMP)
+            }
+            pos += count * 8
+          }
+          11 -> { // CLIP_RRECT
+            if (pos + 24 > len) break
+            val x = bb.getFloat(pos) * d
+            val y = bb.getFloat(pos + 4) * d
+            val w = bb.getFloat(pos + 8) * d
+            val h = bb.getFloat(pos + 12) * d
+            val rx = bb.getFloat(pos + 16) * d
+            val ry = bb.getFloat(pos + 20) * d
+            pos += 24
+            clipPath.rewind()
+            rf.set(x, y, x + w, y + h)
+            clipPath.addRoundRect(rf, rx, ry, Path.Direction.CW)
+            canvas.clipPath(clipPath)
+          }
+          12 -> { // SAVE
+            canvas.save()
+            saveDepth++
+          }
+          13 -> { // RESTORE
+            if (saveDepth > 0) {
+              canvas.restore()
+              saveDepth--
+            }
+          }
+          14 -> { // TEXT
+            if (pos + 18 > len) break
+            val x = bb.getFloat(pos) * d
+            val y = bb.getFloat(pos + 4) * d
+            val fontSize = bb.getFloat(pos + 8) * scaledDensity
+            val argb = bb.getInt(pos + 12)
+            val strLen = bb.getShort(pos + 16).toInt() and 0xFFFF
+            pos += 18
+            if (pos + strLen > len) break
+            if (strLen > 0) {
+              val text = String(bytes, pos, strLen, Charsets.UTF_8)
+              tp.textSize = max(1f, fontSize)
+              tp.color = argb
+              canvas.drawText(text, x, y, tp)
+            }
+            pos += strLen
+          }
+          15 -> { // PATH
+            if (pos + 3 > len) break
+            val mode = bytes[pos].toInt() and 0xFF
+            val strLen = bb.getShort(pos + 1).toInt() and 0xFFFF
+            pos += 3
+            if (pos + strLen > len) break
+            if (strLen > 0) {
+              val dStr = String(bytes, pos, strLen, Charsets.UTF_8)
+              val basePath = NitroTemplatePathCache.get(dStr)
+              if (basePath != null) {
+                pathMatrix.reset()
+                pathMatrix.setScale(d, d)
+                scratchPath.rewind()
+                basePath.transform(pathMatrix, scratchPath)
+                if ((mode and 1) != 0) canvas.drawPath(scratchPath, fp)
+                if ((mode and 2) != 0) canvas.drawPath(scratchPath, sp)
+              }
+            }
+            pos += strLen
+          }
+          else -> break
+        }
+      }
+    } finally {
+      fp.shader = null
+      canvas.restoreToCount(rootSave)
+    }
+  }
+
   private fun drawNodeRecursive(canvas: Canvas, idx: Int, hardwareCanvas: Boolean) {
     if (!nodeVisible[idx]) return
     val l = nodeLeft[idx].toFloat()
@@ -3156,8 +3479,42 @@ internal class NitroTemplateCanvasCell(
         drawBoxBorders(canvas, n, l, t, r, b)
       }
 
+      CompiledCanvasNode.KIND_DRAW -> {
+        val bg = nodeBgColors[idx]
+        if (bg != Color.TRANSPARENT && (n.hasBg || n.bgColorField >= 0)) {
+          fillPaint.color = bg
+          drawShapeFill(canvas, n, l, t, r, b, fillPaint)
+        }
+        val bytes = nodeDrawBytes?.get(idx)
+        if (bytes != null && bytes.size >= 8) {
+          if (!n.cullOffscreen || !canvas.quickReject(l, t, r, b, Canvas.EdgeType.AA)) {
+            executeDrawOps(canvas, bytes, l, t, r, b)
+          }
+        }
+        drawBoxBorders(canvas, n, l, t, r, b)
+      }
+
+      CompiledCanvasNode.KIND_CUSTOM -> {
+        val bg = nodeBgColors[idx]
+        if (bg != Color.TRANSPARENT && (n.hasBg || n.bgColorField >= 0)) {
+          fillPaint.color = bg
+          drawShapeFill(canvas, n, l, t, r, b, fillPaint)
+        }
+        val painter = NitroTemplateRegistry.get(n.customType)
+        if (painter != null) {
+          val bounds = drawRectF ?: RectF()
+          bounds.set(l, t, r, b)
+          val save = canvas.save()
+          try {
+            painter.draw(canvas, bounds, nodeCustomProps?.get(idx) ?: n.customStaticProps, density)
+          } finally {
+            canvas.restoreToCount(save)
+          }
+        }
+        drawBoxBorders(canvas, n, l, t, r, b)
+      }
+
       else -> {
-        // KIND_DRAW / KIND_CUSTOM (populated in Cycle 11)
         val bg = nodeBgColors[idx]
         if (bg != Color.TRANSPARENT && (n.hasBg || n.bgColorField >= 0)) {
           fillPaint.color = bg

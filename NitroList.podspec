@@ -17,8 +17,13 @@ Pod::Spec.new do |s|
     "ios/**/*.{swift,h,hpp,m,mm}",
     "cpp/*.{hpp,cpp}",
   ]
+  s.public_header_files = [
+    "ios/NLTemplateRegistry.h",
+  ]
   s.private_header_files = [
-    "ios/**/*.{h,hpp}",
+    "ios/HybridNitroListNativeHost.hpp",
+    "ios/NitroNativeTemplateEngine.h",
+    "ios/NLTemplateCanvasCell.h",
     "cpp/*.hpp",
   ]
 
