@@ -37,8 +37,9 @@ void main() {
   float aspect = u_resolution.x / max(1.0, u_resolution.y);
   vec2 carRel = (v_ndc - u_carCenter) / max(vec2(0.05), u_carHalf);
 
-  // Base carbon obsidian gradient
-  vec3 col = vec3(0.018, 0.018, 0.028);
+  // Exact page background (#09090b -> vec3(0.0353, 0.0353, 0.0431)) for seamless blending
+  const vec3 PAGE_BG = vec3(0.0353, 0.0353, 0.0431);
+  vec3 col = PAGE_BG;
 
   // Astra-inspired curved radial horizon nebula centered behind the airbox crest
   vec2 horizonFocus = vec2(u_carCenter.x, u_carCenter.y + u_carHalf.y * 0.55);
@@ -90,9 +91,9 @@ void main() {
   float underglow = exp(-dot(shadowDelta, shadowDelta) * 1.45);
   col += vec3(0.62, 0.05, 0.10) * underglow * (0.45 + 0.35 * u_speed + 0.35 * u_brake);
 
-  // Subtle edge vignette keeping center framed
-  float vignette = 1.0 - smoothstep(0.55, 1.38, length(v_ndc * vec2(0.85, 0.9)));
-  col *= mix(0.65, 1.0, vignette);
+  // Smooth perimeter feather back into exact page background (#09090b)
+  float borderFade = smoothstep(1.0, 0.64, abs(v_ndc.x)) * smoothstep(1.0, 0.72, abs(v_ndc.y));
+  col = mix(PAGE_BG, col, borderFade);
 
   gl_FragColor = vec4(col, 1.0);
 }
@@ -334,6 +335,9 @@ void main() {
 
   vec3 col = drawStarburst(dApex * 1.15, 0.72 * pulse, vec3(1.0, 0.26, 0.32));
   col += drawStarburst(dHorizon * 1.45, 0.46 * (0.85 + 0.15 * u_speed), vec3(0.98, 0.36, 0.32));
+
+  float edgeAtten = smoothstep(1.0, 0.64, abs(v_ndc.x)) * smoothstep(1.0, 0.72, abs(v_ndc.y));
+  col *= edgeAtten;
 
   float lum = clamp(max(col.r, max(col.g, col.b)), 0.0, 1.0);
   gl_FragColor = vec4(col, lum);

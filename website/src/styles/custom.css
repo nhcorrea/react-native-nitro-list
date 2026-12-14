@@ -617,9 +617,9 @@ starlight-toc a[aria-current='true'] {
   width: 100%;
   min-height: 33rem;
   height: clamp(33rem, 74vh, 42rem);
-  border-radius: 0.85rem;
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  background: #050508;
+  border-radius: 0;
+  border: 0;
+  background: #09090b;
   overflow: hidden;
   isolation: isolate;
 }
@@ -630,43 +630,10 @@ starlight-toc a[aria-current='true'] {
   }
 }
 
-.nl-hero-corner {
-  position: absolute;
-  z-index: 4;
-  width: 6px;
-  height: 6px;
-  pointer-events: none;
-  border-color: rgba(255, 59, 71, 0.72);
-  border-style: solid;
-  border-width: 0;
-}
-
-.nl-hero-corner.tl {
-  top: 0;
-  left: 0;
-  border-top-width: 1px;
-  border-left-width: 1px;
-}
-
-.nl-hero-corner.tr {
-  top: 0;
-  right: 0;
-  border-top-width: 1px;
-  border-right-width: 1px;
-}
-
-.nl-hero-corner.bl {
-  bottom: 0;
-  left: 0;
-  border-bottom-width: 1px;
-  border-left-width: 1px;
-}
-
-.nl-hero-corner.br {
-  bottom: 0;
-  right: 0;
-  border-bottom-width: 1px;
-  border-right-width: 1px;
+:root[data-theme='light'] .nl-hero-cinema {
+  border-radius: 0.9rem;
+  border: 1px solid rgba(9, 9, 11, 0.08);
+  box-shadow: 0 20px 44px -26px rgba(9, 9, 11, 0.35);
 }
 
 .nl-hero-stage {
@@ -675,7 +642,18 @@ starlight-toc a[aria-current='true'] {
   z-index: 1;
   background:
     radial-gradient(circle at 50% 62%, rgba(225, 29, 46, 0.16), transparent 62%),
-    #050508;
+    #09090b;
+}
+
+.nl-hero-stage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    linear-gradient(to bottom, #09090b 0%, transparent 8%, transparent 82%, #09090b 100%),
+    linear-gradient(to right, #09090b 0%, transparent 10%, transparent 90%, #09090b 100%);
 }
 
 .nl-stage-canvas {
@@ -697,83 +675,6 @@ starlight-toc a[aria-current='true'] {
   width: min(76%, 34rem);
   height: auto;
   object-fit: contain;
-}
-
-.nl-stage-hud {
-  position: absolute;
-  inset-inline: 1rem;
-  bottom: 0.85rem;
-  z-index: 3;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.65rem;
-  font-family: var(--sl-font-mono);
-  font-size: 0.68rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: #8c8c9c;
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
-}
-
-@media (min-width: 48rem) {
-  .nl-stage-hud {
-    inset-inline: 1.35rem;
-    bottom: 1rem;
-  }
-}
-
-.nl-stage-hud-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.65rem;
-}
-
-.nl-stage-metrics {
-  color: #c2c2d0;
-}
-
-.nl-stage-toggle {
-  pointer-events: auto;
-  padding: 0.18rem 0.55rem;
-  border-radius: 0.35rem;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(12, 12, 16, 0.72);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  color: #c8c8d4;
-  font-family: var(--sl-font-mono);
-  font-size: 0.66rem;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    color 0.15s ease,
-    background-color 0.15s ease;
-}
-
-.nl-stage-toggle:hover {
-  border-color: rgba(255, 255, 255, 0.3);
-  color: #ffffff;
-  background: rgba(22, 22, 28, 0.85);
-}
-
-.nl-stage-live {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.42rem;
-  color: #e4e4ec;
-}
-
-.nl-stage-dot {
-  width: 0.42rem;
-  height: 0.42rem;
-  border-radius: 9999px;
-  background: #ff3b47;
-  box-shadow: 0 0 8px rgba(255, 59, 71, 0.8);
 }
 
 .nl-hero-overlay {

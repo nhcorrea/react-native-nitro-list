@@ -36,7 +36,7 @@ function createCanvas2DFallback(
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     },
     render: (timeSec: number, pointerX: number, pointerY: number, state: TelemetryState) => {
-      ctx.fillStyle = '#050508';
+      ctx.fillStyle = '#09090b';
       ctx.fillRect(0, 0, width, height);
 
       const cx = width * 0.5 + (state.swayX * 0.032 + pointerX * 0.025) * width * 0.5;
@@ -45,7 +45,7 @@ function createCanvas2DFallback(
       // Soft horizon crimson bloom
       const grad = ctx.createRadialGradient(cx, cy - height * 0.1, 8, cx, cy, width * 0.55);
       grad.addColorStop(0, 'rgba(225, 29, 46, 0.24)');
-      grad.addColorStop(1, 'rgba(5, 5, 8, 0)');
+      grad.addColorStop(1, 'rgba(9, 9, 11, 0)');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, width, height);
 
@@ -104,22 +104,15 @@ export function initHeroAnimation(): void {
   if (!carSrc) return;
 
   const pointerHost = stage.closest('.nl-hero-cinema') ?? stage;
-  const speedEl = stage.querySelector<HTMLElement>('[data-hero-speed]');
-  const sectorEl = stage.querySelector<HTMLElement>('[data-hero-sector]');
-  const toggleBtn = stage.querySelector<HTMLButtonElement>('[data-hero-toggle]');
-
   const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-  let userPaused = motionQuery.matches;
+  let reducedMotion = motionQuery.matches;
   let inViewport = true;
   let tabVisible = document.visibilityState !== 'hidden';
   let destroyed = false;
   let rafId = 0;
   let lastTimestamp = 0;
   let simTimeSec = 1.65;
-  let lastHudUpdateMs = 0;
-  let lastSpeedText = '';
-  let lastSectorText = '';
 
   let targetPointerX = 0;
   let targetPointerY = 0;
@@ -129,16 +122,6 @@ export function initHeroAnimation(): void {
   let cssWidth = 0;
   let cssHeight = 0;
   let renderer: HeroWebGLRenderer | null = null;
-
-  function updateToggleUi(): void {
-    if (!toggleBtn) return;
-    toggleBtn.textContent = userPaused ? 'Play' : 'Pause';
-    toggleBtn.setAttribute('aria-pressed', userPaused ? 'true' : 'false');
-    toggleBtn.setAttribute(
-      'aria-label',
-      userPaused ? 'Play telemetry animation' : 'Pause telemetry animation'
-    );
-  }
 
   function resizeRenderer(): void {
     const host = canvas?.parentElement;
@@ -157,28 +140,14 @@ export function initHeroAnimation(): void {
     }
   }
 
-  function drawFrame(nowMs: number, forceHud = false): void {
+  function drawFrame(): void {
     if (!renderer || cssWidth <= 0 || cssHeight <= 0) return;
-
     const state = computeTelemetryState(simTimeSec);
     renderer.render(simTimeSec, currentPointerX, currentPointerY, state);
-
-    if (forceHud || nowMs - lastHudUpdateMs >= 120) {
-      lastHudUpdateMs = nowMs;
-      const nextSpeed = `${state.speedKmh} KM/H`;
-      if (speedEl && nextSpeed !== lastSpeedText) {
-        speedEl.textContent = nextSpeed;
-        lastSpeedText = nextSpeed;
-      }
-      if (sectorEl && state.sector !== lastSectorText) {
-        sectorEl.textContent = state.sector;
-        lastSectorText = state.sector;
-      }
-    }
   }
 
   function shouldRun(): boolean {
-    return !destroyed && renderer !== null && !userPaused && inViewport && tabVisible;
+    return !destroyed && renderer !== null && !reducedMotion && inViewport && tabVisible;
   }
 
   function syncLoop(): void {
@@ -206,7 +175,7 @@ export function initHeroAnimation(): void {
     }
     lastTimestamp = timestampMs;
 
-    drawFrame(timestampMs);
+    drawFrame();
     if (shouldRun()) {
       rafId = window.requestAnimationFrame(tick);
     }
@@ -225,30 +194,20 @@ export function initHeroAnimation(): void {
     targetPointerY = 0;
   }
 
-  function onToggleClick(): void {
-    userPaused = !userPaused;
-    updateToggleUi();
-    syncLoop();
-    if (userPaused) {
-      drawFrame(performance.now(), true);
-    }
-  }
-
   function onVisibilityChange(): void {
     tabVisible = document.visibilityState !== 'hidden';
     syncLoop();
   }
 
   function onMotionChange(event: MediaQueryListEvent): void {
-    userPaused = event.matches;
-    updateToggleUi();
+    reducedMotion = event.matches;
     syncLoop();
-    drawFrame(performance.now(), true);
+    drawFrame();
   }
 
   const resizeObserver = new ResizeObserver(() => {
     resizeRenderer();
-    drawFrame(performance.now(), true);
+    drawFrame();
   });
   if (canvas.parentElement) {
     resizeObserver.observe(canvas.parentElement);
@@ -267,11 +226,8 @@ export function initHeroAnimation(): void {
 
   pointerHost.addEventListener('pointermove', onPointerMove, { passive: true });
   pointerHost.addEventListener('pointerleave', onPointerLeave, { passive: true });
-  toggleBtn?.addEventListener('click', onToggleClick);
   document.addEventListener('visibilitychange', onVisibilityChange);
   motionQuery.addEventListener('change', onMotionChange);
-
-  updateToggleUi();
 
   const carImage = new Image();
   carImage.decoding = 'async';
@@ -281,7 +237,7 @@ export function initHeroAnimation(): void {
     cssWidth = 0;
     cssHeight = 0;
     resizeRenderer();
-    drawFrame(performance.now(), true);
+    drawFrame();
     syncLoop();
   };
 
@@ -300,7 +256,6 @@ export function initHeroAnimation(): void {
       intersectionObserver.disconnect();
       pointerHost.removeEventListener('pointermove', onPointerMove);
       pointerHost.removeEventListener('pointerleave', onPointerLeave);
-      toggleBtn?.removeEventListener('click', onToggleClick);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       motionQuery.removeEventListener('change', onMotionChange);
       renderer?.destroy();

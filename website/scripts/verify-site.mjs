@@ -123,9 +123,6 @@ if (homeHtml) {
     'nitro-hero-stage',
     'data-hero-canvas',
     'data-car-src',
-    'data-hero-toggle',
-    'data-hero-speed',
-    'data-hero-sector',
     '<noscript>',
     'C++ lists for React Native.',
     'nl-editorial-grid',
@@ -145,6 +142,9 @@ if (homeHtml) {
     '#10b981',
     '<site-search',
     'nl-header-nav',
+    'NITRO ENGINE',
+    'data-hero-toggle',
+    'data-hero-speed',
   ]) {
     if (homeHtml.includes(unwanted)) {
       fail(`dist/index.html still contains removed token "${unwanted}"`);
