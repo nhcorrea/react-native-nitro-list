@@ -64,7 +64,7 @@ for (const flavor of ['module', 'commonjs']) {
   }
 
   const mainEntry = readFileSync(join(base, 'index.js'), 'utf8');
-  for (const forbidden of ['keyboard', 'section-list', 'react-native-keyboard-controller']) {
+  for (const forbidden of ['keyboard', 'section-list', 'babel', 'react-native-keyboard-controller']) {
     if (mainEntry.includes(forbidden)) {
       failures.push(`main ${flavor} entry references "${forbidden}" — subpath leaked into "."`);
     }
