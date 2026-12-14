@@ -1,12 +1,12 @@
 /**
- * Zero-allocation compact binary DisplayList writer for `<Nitro.Draw>` (`type: 'draw'`).
+ * Zero-allocation compact binary DisplayList writer for `<NitroList.Draw>` (`type: 'draw'`).
  *
  * Encodes vector graphics commands (sparklines, charts, waveforms, gauges, custom shapes) into a
  * compact little-endian `'NLD1'` binary op stream (base64-wrapped for safe UTF-8 transport through
  * `nativeTemplate` string fields) executed directly on Android HWUI `Canvas` and iOS `CGContext`.
  */
 
-export const NITRO_DRAW_MAGIC = 0x31444c4e; // 'NLD1'
+export const NITRO_LIST_DRAW_MAGIC = 0x31444c4e; // 'NLD1'
 
 export const DRAW_OP_FILL_COLOR = 1;
 export const DRAW_OP_STROKE_COLOR = 2;
@@ -102,12 +102,12 @@ export function parseDrawColor(color: string | number): number {
   return 0xff000000;
 }
 
-export interface NitroDrawGradientStop {
+export interface NitroListDrawGradientStop {
   color: string | number;
   position: number;
 }
 
-export class NitroDrawWriter {
+export class NitroListDrawWriter {
   private buf: ArrayBuffer;
   private u8: Uint8Array;
   private dv: DataView;
@@ -192,7 +192,7 @@ export class NitroDrawWriter {
     y1: number,
     x2: number,
     y2: number,
-    stops: ReadonlyArray<NitroDrawGradientStop>,
+    stops: ReadonlyArray<NitroListDrawGradientStop>,
   ): this {
     const count = stops.length;
     if (count < 2) return this;
@@ -374,7 +374,7 @@ export class NitroDrawWriter {
 
   /** Finalizes the binary op stream into a compact base64 string and resets cursor for reuse. */
   finish(): string {
-    this.dv.setUint32(0, NITRO_DRAW_MAGIC, true);
+    this.dv.setUint32(0, NITRO_LIST_DRAW_MAGIC, true);
     this.dv.setUint32(4, this.opCount, true);
     const encoded = encodeBase64(this.u8, this.pos);
     this.pos = 8;
@@ -383,10 +383,10 @@ export class NitroDrawWriter {
   }
 }
 
-const sharedWriter = new NitroDrawWriter(1024);
+const sharedWriter = new NitroListDrawWriter(1024);
 
-/** Convenience helper that reuses a shared zero-alloc `NitroDrawWriter` instance. */
-export function buildNitroDrawOps(draw: (w: NitroDrawWriter) => void): string {
+/** Convenience helper that reuses a shared zero-alloc `NitroListDrawWriter` instance. */
+export function buildNitroListDrawOps(draw: (w: NitroListDrawWriter) => void): string {
   sharedWriter.reset();
   draw(sharedWriter);
   return sharedWriter.finish();

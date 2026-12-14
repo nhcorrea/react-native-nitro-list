@@ -189,7 +189,7 @@ function IslandTouchBox({dragAxes, style, children}: IslandTouchBoxProps) {
 }
 
 /**
- * Dedicated, recycled React Island overlay layer for Hybrid Canvas + React Islands (`<Nitro.Island>`).
+ * Dedicated, recycled React Island overlay layer for Hybrid Canvas + React Islands (`<NitroList.Island>`).
  * Zero cost when a template has no islands; suppresses `onSettle` islands during fast flings so
  * native fallback canvases paint at 60fps with 0 JS work, and resets state via monotonic `generation`
  * on every slot recycle.

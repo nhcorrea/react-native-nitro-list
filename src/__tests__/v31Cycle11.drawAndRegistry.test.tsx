@@ -9,9 +9,9 @@ import {
   DRAW_MODE_CLOSE,
   DRAW_MODE_FILL,
   DRAW_MODE_STROKE,
-  NITRO_DRAW_MAGIC,
-  NitroDrawWriter,
-  buildNitroDrawOps,
+  NITRO_LIST_DRAW_MAGIC,
+  NitroListDrawWriter,
+  buildNitroListDrawOps,
 } from '../template';
 
 interface TickerRow {
@@ -20,7 +20,7 @@ interface TickerRow {
   gaugeProps: string;
 }
 
-describe('v3.1 Cycle 11: native <Nitro.Draw> (NLD1) & Custom Node Registry compilation + live patching', () => {
+describe('v3.1 Cycle 11: native <NitroList.Draw> (NLD1) & Custom Node Registry compilation + live patching', () => {
   it('compiles draw and custom nodes into exact wire JSON keys and packs binary chunks cleanly', () => {
     const config: NativeTemplateConfig<TickerRow> = {
       templates: {
@@ -77,7 +77,7 @@ describe('v3.1 Cycle 11: native <Nitro.Draw> (NLD1) & Custom Node Registry compi
     const rows: TickerRow[] = [
       {
         symbol: 'BTC',
-        sparklineOps: buildNitroDrawOps((w) => {
+        sparklineOps: buildNitroListDrawOps((w) => {
           w.linearGradient(0, 0, 0, 36, [
             {position: 0, color: '#22C55E55'},
             {position: 1, color: '#22C55E00'},
@@ -94,12 +94,12 @@ describe('v3.1 Cycle 11: native <Nitro.Draw> (NLD1) & Custom Node Registry compi
     expect(chunk.byteLength).toBeGreaterThan(32);
 
     // Live <0.1ms field patch updating BOTH sparklineOps and gaugeProps!
-    const nextOps = new NitroDrawWriter()
+    const nextOps = new NitroListDrawWriter()
       .stroke('#EF4444', 2)
       .polyline([0, 10, 40, 22, 80, 28, 120, 32], DRAW_MODE_STROKE)
       .finish();
     const rawBytes = Buffer.from(nextOps, 'base64');
-    expect(rawBytes.readUInt32LE(0)).toBe(NITRO_DRAW_MAGIC);
+    expect(rawBytes.readUInt32LE(0)).toBe(NITRO_LIST_DRAW_MAGIC);
     expect(rawBytes.readUInt32LE(4)).toBe(2);
 
     const packedPatch = packNativeTemplatePatches(

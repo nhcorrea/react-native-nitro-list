@@ -1,6 +1,6 @@
 ---
-title: Native Templates, /template & Babel v2
-description: Single-View HWUI RenderNode & iOS Canvas cells, typed /template primitives, Babel Compiler v2, live patching, Hybrid Islands, and Nitro.Draw.
+title: Native Templates, NitroList.* & Babel v2
+description: Single-View HWUI RenderNode & iOS Canvas cells, typed NitroList.* primitives, Babel Compiler v2, live patching, Hybrid Islands, and NitroList.Draw.
 section: Guides
 keywords:
   - nativeTemplate
@@ -19,7 +19,7 @@ By default, `NitroList` renders any arbitrary React JSX through `renderItem` whi
 When you want **maximum native throughput** on data-driven feeds, chats, tickers, or photo grids — **zero React/JS calls during scroll** and **0.0% blank frames even when the JS thread freezes for 100 ms** — NitroList 3.0 gives you a complete, React-Native-feeling native canvas engine with three ergonomic authoring paths:
 
 1. **Standard JSX + Babel Compiler v2 (`@nhcorrea/react-native-nitro-list/babel`)** — write familiar `<View>`, `<Text>`, `<Image>`, `<Pressable>`, `<LinearGradient>` and compile automatically at build time.
-2. **Strictly typed `<Nitro.*>` primitives (`@nhcorrea/react-native-nitro-list/template`)** — get compile-time type safety for native-compilable styles, gradients, SVG paths, binary `<Nitro.Draw>` canvases, and `<Nitro.Island>` cutouts (with automatic standard RN fallbacks when Babel is not enabled).
+2. **Strictly typed `<NitroList.*>` primitives (directly on `NitroList` & via `@nhcorrea/react-native-nitro-list/template`)** — get compile-time type safety for native-compilable styles, gradients, SVG paths, binary `<NitroList.Draw>` canvases, and `<NitroList.Island>` cutouts with a single import (and automatic standard RN fallbacks when Babel is not enabled).
 3. **Declarative `nativeTemplate` config objects** — full programmatic control with an `enabled` feature flag, 100% compatible with NitroList `2.x`.
 
 ## How v3.0 renders under the hood
@@ -33,7 +33,7 @@ When you want **maximum native throughput** on data-driven feeds, chats, tickers
   Across feed, 3-column grid, bidirectional chat, 100 ms JS freeze, and live prepend, `nativeTemplate` uses **3.72×–6.47× less JS CPU** than LegendList and FlashList, holds **0.00% blank frames**, **0 mounts**, **0 JS renders**, and **`longestHitchMs = 16.6 ms`** (zero hitches beyond a single 60 Hz frame).
 </Aside>
 
-## 1. Typed `<Nitro.*>` primitives & Babel Compiler v2
+## 1. Typed `<NitroList.*>` primitives & Babel Compiler v2
 
 Enable the zero-dependency Babel plugin in `babel.config.js`:
 
@@ -52,11 +52,10 @@ module.exports = {
 };
 ```
 
-Then write normal JSX using React Native primitives or `@nhcorrea/react-native-nitro-list/template`:
+Then write normal JSX using React Native primitives or the strictly typed `NitroList.*` compound components directly from `NitroList` (single import — no extra namespace needed):
 
 ```tsx
 import { NitroList } from '@nhcorrea/react-native-nitro-list';
-import { Nitro } from '@nhcorrea/react-native-nitro-list/template';
 
 type Post = {
   id: string;
@@ -76,7 +75,7 @@ export function Feed({ posts, onOpen, onMention, onMenu }: Props) {
       keyExtractor={(p) => p.id}
       recycleItems
       renderItem={({ item }) => (
-        <Nitro.Pressable
+        <NitroList.Pressable
           style={{
             backgroundColor: '#ffffff',
             paddingHorizontal: 16,
@@ -91,26 +90,26 @@ export function Feed({ posts, onOpen, onMention, onMenu }: Props) {
           onPress={() => onOpen(item.id)}
           onLongPress={() => onMenu(item.id)}
         >
-          <Nitro.View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <Nitro.Image
+          <NitroList.View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <NitroList.Image
               source={{ uri: item.avatar }}
               style={{ width: 40, height: 40, borderRadius: 20 }}
             />
-            <Nitro.Text style={{ fontSize: 15, color: '#111827' }}>
-              <Nitro.Text style={{ fontWeight: '700' }}>{item.author}</Nitro.Text>{' '}
-              <Nitro.Text
+            <NitroList.Text style={{ fontSize: 15, color: '#111827' }}>
+              <NitroList.Text style={{ fontWeight: '700' }}>{item.author}</NitroList.Text>{' '}
+              <NitroList.Text
                 style={{ color: '#1d9bf0', textDecorationLine: 'underline' }}
                 onPress={() => onMention(item.handle)}
               >
                 @{item.handle}
-              </Nitro.Text>
-            </Nitro.Text>
-          </Nitro.View>
-          <Nitro.Text numberOfLines={3} style={{ fontSize: 15, lineHeight: 21, color: '#1f2937' }}>
+              </NitroList.Text>
+            </NitroList.Text>
+          </NitroList.View>
+          <NitroList.Text numberOfLines={3} style={{ fontSize: 15, lineHeight: 21, color: '#1f2937' }}>
             {item.body}
-          </Nitro.Text>
+          </NitroList.Text>
           {item.badge ? (
-            <Nitro.View
+            <NitroList.View
               style={{
                 position: 'absolute',
                 top: 10,
@@ -122,12 +121,12 @@ export function Feed({ posts, onOpen, onMention, onMenu }: Props) {
                 paddingVertical: 2,
               }}
             >
-              <Nitro.Text style={{ fontSize: 11, fontWeight: '700', color: '#ffffff' }}>
+              <NitroList.Text style={{ fontSize: 11, fontWeight: '700', color: '#ffffff' }}>
                 {item.badge}
-              </Nitro.Text>
-            </Nitro.View>
+              </NitroList.Text>
+            </NitroList.View>
           ) : null}
-        </Nitro.Pressable>
+        </NitroList.Pressable>
       )}
     />
   );
@@ -162,45 +161,45 @@ listRef.current?.patchTemplateFields([
 - **Native press feedback:** Configure `pressOpacity`, `pressScale`, `androidRippleColor`, `onLongPress`, `onPressIn`, and `onPressOut` with zero touch-blocking during scroll gestures.
 - **Per-digit `numericRoll`:** Set `numericRoll: true` on a single-line text node to animate changing digits natively on the UI thread when patched.
 
-## 3. Hybrid Canvas + React Islands (`<Nitro.Island>` / `renderIsland`)
+## 3. Hybrid Canvas + React Islands (`<NitroList.Island>` / `renderIsland`)
 
 Embed interactive React subtrees (video players, Reanimated gestures, maps, Lottie, forms) inside native canvas cells while the rest of the row stays zero-JS:
 
 ```tsx
-<Nitro.View style={{ padding: 12, gap: 8 }}>
-  <Nitro.Text style={{ fontSize: 16, fontWeight: '700' }}>{item.title}</Nitro.Text>
-  <Nitro.Island
+<NitroList.View style={{ padding: 12, gap: 8 }}>
+  <NitroList.Text style={{ fontSize: 16, fontWeight: '700' }}>{item.title}</NitroList.Text>
+  <NitroList.Island
     id="video"
     hydrate="onSettle"
     dragAxes="horizontal"
     style={{ height: 220, borderRadius: 12 }}
-    fallback={<Nitro.Image source={{ uri: item.poster }} style={{ height: 220, borderRadius: 12 }} />}
+    fallback={<NitroList.Image source={{ uri: item.poster }} style={{ height: 220, borderRadius: 12 }} />}
   >
     <VideoPlayer url={item.videoUrl} />
-  </Nitro.Island>
-</Nitro.View>
+  </NitroList.Island>
+</NitroList.View>
 ```
 
 - **`hydrate` modes:** `'immediate'` (mounts when visible), `'onSettle'` (paints native `fallback` during flings `> 40 dp/s` and hydrates `120 ms` after settle), or `'onPress'` (paints native `fallback` until the user taps the cutout).
 - **Recycled slot pool & `generation` counter:** `NitroListIslandLayer` recycles mounted island containers and increments `generation` whenever a slot rebinds so child state never leaks across rows.
 - **Declarative usage:** You can also place `{ type: 'island', islandId: 'video', hydrate: 'onSettle', height: 220, fallback: ... }` in a manual `templates` tree and supply `renderIsland: ({ islandId, item, index, width, height, generation }) => ...` on `NativeTemplateConfig`.
 
-## 4. Custom canvas drawing (`<Nitro.Draw>`) & native registries (`type: 'custom'`)
+## 4. Custom canvas drawing (`<NitroList.Draw>`) & native registries (`type: 'custom'`)
 
-### `<Nitro.Draw>` + `NitroDrawWriter`
+### `<NitroList.Draw>` + `NitroListDrawWriter`
 
 Encode compact little-endian `'NLD1'` binary DisplayLists (15 opcodes) in JS and execute them natively on Android HWUI `Canvas` and iOS `CGContext`:
 
 ```tsx
+import { NitroList } from '@nhcorrea/react-native-nitro-list';
 import {
-  Nitro,
-  buildNitroDrawOps,
+  buildNitroListDrawOps,
   DRAW_MODE_CLOSE,
   DRAW_MODE_FILL,
   DRAW_MODE_STROKE,
 } from '@nhcorrea/react-native-nitro-list/template';
 
-const sparklineOps = buildNitroDrawOps((w) => {
+const sparklineOps = buildNitroListDrawOps((w) => {
   w.linearGradient(0, 0, 0, 36, [
     { position: 0, color: '#22c55e55' },
     { position: 1, color: '#22c55e00' },
@@ -211,7 +210,7 @@ const sparklineOps = buildNitroDrawOps((w) => {
 });
 
 // Inside renderItem or extractFields:
-<Nitro.Draw ops={item.sparklineOps} style={{ width: 120, height: 36 }} />;
+<NitroList.Draw ops={item.sparklineOps} style={{ width: 120, height: 36 }} />;
 ```
 
 Supported opcodes: `fill`, `stroke`, `rect`, `rrect`, `circle`, `oval`, `line`, `polyline`, `arc`, `linearGradient`, `clipRRect`, `save`, `restore`, `text`, and SVG `path`. Decoded bytes are cached per node and can be updated live via `patchTemplateFields`.
@@ -263,6 +262,6 @@ NitroTemplateRegistry.register("radial-gauge") { canvas, bounds, propsJson, dens
 - **Image (`image`):** `uri`/`uriField`, `aspectRatio`/`aspectRatioField`, `resizeMode` (`cover`/`contain`/`stretch`), `tintColor`/`tintColorField`, per-corner radii, `borderWidth`/`borderColor`, `androidHardwareBitmap` (saves `~14 MB` PSS on Android 10+). Use `resolveNativeImageUri(source)` for `require(...)` assets or `{ uri }`.
 - **Gradient (`gradient`):** `colors`/`colorsField`, `locations`, `startX`/`startY`/`endX`/`endY`, plus full box styling and child nodes.
 - **SVG Path (`path`):** `d`/`dField`, `viewBoxWidth`, `viewBoxHeight`, `fill`/`fillField`, `stroke`/`strokeField`, `strokeWidth`, `fillRule` (`nonzero`/`evenodd`).
-- **Binary Draw (`draw`):** `drawField` (base64 `'NLD1'` stream from `NitroDrawWriter`), `cullOffscreen` (default `true`).
+- **Binary Draw (`draw`):** `drawField` (base64 `'NLD1'` stream from `NitroListDrawWriter`), `cullOffscreen` (default `true`).
 - **React Island (`island`):** `islandId`, `hydrate` (`immediate`/`onSettle`/`onPress`), `dragAxes` (`none`/`horizontal`/`vertical`/`both`), `fallback` (native-rendered subtree).
 - **Custom Native (`custom`):** `customType`, `propsField`, `staticProps`.

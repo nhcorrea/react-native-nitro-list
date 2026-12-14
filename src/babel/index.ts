@@ -4,9 +4,9 @@
  * Opt-in, zero-dependency Babel AST compiler plugin for NitroList v3.1.
  *
  * Lowers declarative `<View>` / `<Text>` / `<Image>` / `<Pressable>` / `<TouchableOpacity>`,
- * `<Nitro.*>` primitives (`@nhcorrea/react-native-nitro-list/template`), `<LinearGradient>`,
- * nested `<Text>` spans, SVG `<Nitro.Path>`, programmatic `<Nitro.Draw>`, and hybrid
- * `<Nitro.Island>` cutouts inside `<NitroList />` into a zero-JS `nativeTemplate` prop at build
+ * `<NitroList.*>` primitives (directly on `NitroList` or via `@nhcorrea/react-native-nitro-list/template`), `<LinearGradient>`,
+ * nested `<Text>` spans, SVG `<NitroList.Path>`, programmatic `<NitroList.Draw>`, and hybrid
+ * `<NitroList.Island>` cutouts inside `<NitroList />` into a zero-JS `nativeTemplate` prop at build
  * time while keeping `renderItem` intact as an automatic runtime fallback.
  *
  * Strict automatic bailout with actionable `explain` hints (`buildBailoutHint`): any unsupported
@@ -37,13 +37,13 @@ export interface NitroListBabelPluginOptions {
   /** Log compilation and bailout diagnostics during bundling (default: `false`). */
   debug?: boolean;
   /**
-   * Opt-in: automatically wrap unsupported child components with explicit static `width` & `height`
-   * as `<Nitro.Island hydrate="onSettle">` instead of bailing out the entire row (default: `false`).
+   * Opt-in: automatically wrap unsupported child components with explicit static `height`
+   * as `<NitroList.Island hydrate="onSettle">` instead of bailing out the entire row (default: `false`).
    */
   autoIslands?: boolean;
   /** Package specifiers recognized as NitroList exports (default: `['@nhcorrea/react-native-nitro-list']`). */
   importSources?: string[];
-  /** Package specifiers recognized as `<Nitro.*>` template primitive exports. */
+  /** Package specifiers recognized as `NitroListTemplate` / `NitroList*` template primitive exports. */
   templateImportSources?: string[];
   /** Optional hook invoked for every analyzed `<NitroList />` element. */
   onReport?: (report: NitroListBabelCompileReport) => void;
@@ -614,7 +614,7 @@ function rewriteItemAndIndex(
   return visit(rawNode);
 }
 
-/** Rewrites item/index references inside arbitrary JSX subtree (e.g., `<Nitro.Island>` children). */
+/** Rewrites item/index references inside arbitrary JSX subtree (e.g., `<NitroList.Island>` children). */
 function rewriteJsxSubtree(rawNode: BabelNode, ctx: LoweringContext): BabelNode {
   const t = ctx.t;
   function visit(node: BabelNode): BabelNode {
@@ -2026,21 +2026,22 @@ export function nitroListBabelPlugin(
                   (spec.imported?.name === 'NitroList' || spec.imported?.value === 'NitroList')
                 ) {
                   nitroListNames.add(spec.local.name);
+                  nitroNamespaceNames.add(spec.local.name);
                 }
               }
             } else if (templateImportSources.has(source)) {
               for (const spec of stmt.specifiers ?? []) {
                 if (spec.type !== 'ImportSpecifier') continue;
                 const imp: string = spec.imported?.name ?? spec.imported?.value;
-                if (imp === 'Nitro') nitroNamespaceNames.add(spec.local.name);
-                else if (imp === 'NitroView') rnPrimitives.set(spec.local.name, 'View');
-                else if (imp === 'NitroText') rnPrimitives.set(spec.local.name, 'Text');
-                else if (imp === 'NitroImage') rnPrimitives.set(spec.local.name, 'Image');
-                else if (imp === 'NitroPressable') rnPrimitives.set(spec.local.name, 'Pressable');
-                else if (imp === 'NitroGradient') rnPrimitives.set(spec.local.name, 'Gradient');
-                else if (imp === 'NitroPath') rnPrimitives.set(spec.local.name, 'Path');
-                else if (imp === 'NitroDraw') rnPrimitives.set(spec.local.name, 'Draw');
-                else if (imp === 'NitroIsland') rnPrimitives.set(spec.local.name, 'Island');
+                if (imp === 'NitroListTemplate') nitroNamespaceNames.add(spec.local.name);
+                else if (imp === 'NitroListView') rnPrimitives.set(spec.local.name, 'View');
+                else if (imp === 'NitroListText') rnPrimitives.set(spec.local.name, 'Text');
+                else if (imp === 'NitroListImage') rnPrimitives.set(spec.local.name, 'Image');
+                else if (imp === 'NitroListPressable') rnPrimitives.set(spec.local.name, 'Pressable');
+                else if (imp === 'NitroListGradient') rnPrimitives.set(spec.local.name, 'Gradient');
+                else if (imp === 'NitroListPath') rnPrimitives.set(spec.local.name, 'Path');
+                else if (imp === 'NitroListDraw') rnPrimitives.set(spec.local.name, 'Draw');
+                else if (imp === 'NitroListIsland') rnPrimitives.set(spec.local.name, 'Island');
               }
             } else if (GRADIENT_IMPORT_SOURCES.has(source)) {
               for (const spec of stmt.specifiers ?? []) {

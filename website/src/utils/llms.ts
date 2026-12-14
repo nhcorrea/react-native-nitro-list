@@ -296,7 +296,7 @@ export function MyList({ items }: { items: Item[] }) {
 
 - Core: \`data\` (auto-sparse \`>= 20,000\` items), \`dataSource\` (\`NitroListDataSource<T>\` for 100k–1M+ lists with \`O(log B)\` \`splice\`/\`move\`/\`update\`/\`reset\`), \`dataKey\` (clean dataset reset without remount), \`renderItem\`, \`estimatedItemSize\`, \`keyExtractor\`, \`getItemType\`, \`getFixedItemSize\`, \`autoFixedItemSizes\`, \`itemsAreEqual\`, \`dataVersion\`
 - Recycling, Zero-Blank & Performance: \`recycleItems\`, \`drawDistance\` (default \`250\`), \`hideItemsUntilMeasured\` (native pre-draw gate), \`preventBlanking\` (\`boolean | { maxHoldMs?: number }\`, default \`32 ms\`, clamped \`0–120 ms\`), \`clipItemsToBounds\` (Android, default \`true\`), \`adaptiveRenderMode\`, \`experimentalEagerMount\`, \`prepareItem\`
-- Native Media & Templates: \`getImageUris\`, \`imagePrefetchConfig\`, \`nativeTemplate\` (requires \`recycleItems\`; single-View HWUI \`RenderNode\` on Android API 29+ & \`NLTemplateCanvasCell\` on iOS powered by shared C++ \`TemplateLayoutEngine\`; full CSS/borders/shadows/typography, inline \`spans[]\`, \`gradient\`, SVG \`path\`, \`tintColor\`, \`onLongPress\`/\`pressOpacity\`/\`pressScale\`/\`androidRippleColor\`, \`numericRoll\`, \`renderIsland\` Hybrid React Islands, \`<Nitro.Draw>\`, and \`NitroTemplateRegistry\`/\`NLTemplateRegistry\`)
+- Native Media & Templates: \`getImageUris\`, \`imagePrefetchConfig\`, \`nativeTemplate\` (requires \`recycleItems\`; single-View HWUI \`RenderNode\` on Android API 29+ & \`NLTemplateCanvasCell\` on iOS powered by shared C++ \`TemplateLayoutEngine\`; full CSS/borders/shadows/typography, inline \`spans[]\`, \`gradient\`, SVG \`path\`, \`tintColor\`, \`onLongPress\`/\`pressOpacity\`/\`pressScale\`/\`androidRippleColor\`, \`numericRoll\`, \`renderIsland\` Hybrid React Islands, \`<NitroList.Draw>\`, and \`NitroTemplateRegistry\`/\`NLTemplateRegistry\`)
 - Live Patching & Imperative Handle: \`ref.current.patchTemplateFields(patches)\` for \`< 0.1 ms\` in-place UI-thread field updates without chunk repacks (automatic for visible-window \`DataSource.update\`)
 - Grids & Sticky: \`horizontal\`, \`numColumns\`, \`overrideItemLayout\`, \`columnWrapperStyle\`, \`snapToIndices\`, \`stickyHeaderIndices\`, \`stickyHeaderConfig\`, \`onChangeStickyIndex\`
 - Anchoring & Chat: \`initialScrollIndex\`, \`initialScrollOffset\`, \`initialScrollAtEnd\`, \`maintainVisibleContentPosition\`, \`alignItemsAtEnd\`, \`maintainScrollAtEnd\`, \`anchoredEndSpace\`, \`alwaysRender\`
@@ -346,8 +346,8 @@ All scroll commands return a \`Promise<void>\` that resolves when scrolling sett
 
 ## Additional Entry Points & CLI
 
-- \`${PACKAGE_NAME}/template\`: Typed \`Nitro.View\`, \`Nitro.Text\`, \`Nitro.Image\`, \`Nitro.Pressable\`, \`Nitro.Gradient\`, \`Nitro.Path\`, \`Nitro.Draw\`, \`Nitro.Island\` primitives with RN fallbacks + \`NitroDrawWriter\` / \`buildNitroDrawOps\`
-- \`${PACKAGE_NAME}/babel\`: Zero-dependency Babel Compiler v2 lowering JSX / \`<Nitro.*>\` directly into \`nativeTemplate\` + \`renderIsland\` (with opt-in \`autoIslands: true\`)
+- \`${PACKAGE_NAME}/template\`: Named \`NitroListView\`..\`NitroListIsland\` & \`NitroListTemplate\` primitives (also attached as \`NitroList.View\`..\`NitroList.Island\` directly on \`NitroList\`) + \`NitroListDrawWriter\` / \`buildNitroListDrawOps\`
+- \`${PACKAGE_NAME}/babel\`: Zero-dependency Babel Compiler v2 lowering JSX / \`<NitroList.*>\` directly into \`nativeTemplate\` + \`renderIsland\` (with opt-in \`autoIslands: true\`)
 - \`npx nitro-list-explain <path>\`: CLI reporting native compilation coverage and actionable bailout hints
 - \`${PACKAGE_NAME}/section-list\`: \`NitroSectionList\`, \`scrollToLocation\`, \`flattenSections\`, \`flatIndexForLocation\`
 - \`${PACKAGE_NAME}/keyboard\`: \`KeyboardAwareNitroList\`, \`useKeyboardScrollToEnd\`, \`getKeyboardControllerModule\`

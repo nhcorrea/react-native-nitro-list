@@ -34,6 +34,7 @@ export type {
   DataSourceOperation,
   NitroListAlwaysRenderConfig,
   NitroListAnchoredEndSpaceConfig,
+  NitroListComponent,
   NitroListDataSource,
   NitroListHandle,
   NitroListImagePrefetchConfig,

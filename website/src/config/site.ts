@@ -203,7 +203,7 @@ export const DOC_SECTIONS: DocSectionSpec[] = [
         slug: 'features/native-templates',
         label: 'Native Templates & /template',
         summary:
-          'Single-View native canvas templates (Android HWUI RenderNode + iOS NLTemplateCanvasCell), /template <Nitro.*> primitives, Babel Compiler v2, live <0.1ms field patching, Hybrid React Islands, <Nitro.Draw>, and native registries.',
+          'Single-View native canvas templates (Android HWUI RenderNode + iOS NLTemplateCanvasCell), NitroList.* primitives, Babel Compiler v2, live <0.1ms field patching, Hybrid React Islands, <NitroList.Draw>, and native registries.',
       },
       {
         slug: 'guides/chat-and-keyboard',

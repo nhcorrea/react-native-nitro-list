@@ -708,11 +708,10 @@ describe('@nhcorrea/react-native-nitro-list/babel', () => {
     expect(mentioned).toEqual(['natha']);
   });
 
-  it('compiles Nitro.* primitives, press feedback, onLongPress, LinearGradient, Path, Draw, and static theme tokens', () => {
+  it('compiles NitroList.* primitives, press feedback, onLongPress, LinearGradient, Path, Draw, and static theme tokens', () => {
     const src = `
       import React from 'react';
       import {NitroList} from '@nhcorrea/react-native-nitro-list';
-      import {Nitro} from '@nhcorrea/react-native-nitro-list/template';
       import {LinearGradient} from 'expo-linear-gradient';
 
       const theme = {
@@ -731,7 +730,7 @@ describe('@nhcorrea/react-native-nitro-list/babel', () => {
           <NitroList
             data={items}
             renderItem={({item}) => (
-              <Nitro.Pressable
+              <NitroList.Pressable
                 style={{backgroundColor: theme.colors.card, padding: theme.space.md}}
                 pressOpacity={0.8}
                 pressScale={0.97}
@@ -746,18 +745,18 @@ describe('@nhcorrea/react-native-nitro-list/babel', () => {
                   end={{x: 1, y: 0}}
                   style={{height: 4, borderRadius: 2}}
                 />
-                <Nitro.Text numericRoll style={{color: '#FFFFFF', fontSize: 18}}>
+                <NitroList.Text numericRoll style={{color: '#FFFFFF', fontSize: 18}}>
                   {item.price}
-                </Nitro.Text>
-                <Nitro.Path
+                </NitroList.Text>
+                <NitroList.Path
                   d="M12 21L3 12L12 3"
                   viewBoxWidth={24}
                   viewBoxHeight={24}
                   fill={theme.colors.accent}
                   style={{width: 18, height: 18}}
                 />
-                <Nitro.Draw ops={item.sparklineOps} style={{width: 100, height: 32}} />
-              </Nitro.Pressable>
+                <NitroList.Draw ops={item.sparklineOps} style={{width: 100, height: 32}} />
+              </NitroList.Pressable>
             )}
           />
         );
@@ -806,27 +805,26 @@ describe('@nhcorrea/react-native-nitro-list/babel', () => {
     expect(events).toEqual(['tap:btc', 'long:btc', 'in:btc', 'out:btc']);
   });
 
-  it('compiles explicit <Nitro.Island> with native fallback and auto-emits renderIsland', () => {
+  it('compiles explicit <NitroList.Island> with native fallback and auto-emits renderIsland', () => {
     const src = `
       import React from 'react';
       import {NitroList} from '@nhcorrea/react-native-nitro-list';
-      import {Nitro} from '@nhcorrea/react-native-nitro-list/template';
       function Screen() {
         return (
           <NitroList
             data={items}
             renderItem={({item}) => (
-              <Nitro.View style={{padding: 12}}>
-                <Nitro.Text>{item.title}</Nitro.Text>
-                <Nitro.Island
+              <NitroList.View style={{padding: 12}}>
+                <NitroList.Text>{item.title}</NitroList.Text>
+                <NitroList.Island
                   id="video"
                   hydrate="onSettle"
                   dragAxes="horizontal"
                   style={{height: 200}}
-                  fallback={<Nitro.Image source={{uri: item.poster}} style={{height: 200}} />}>
+                  fallback={<NitroList.Image source={{uri: item.poster}} style={{height: 200}} />}>
                   <CustomVideoPlayer url={item.videoUrl} />
-                </Nitro.Island>
-              </Nitro.View>
+                </NitroList.Island>
+              </NitroList.View>
             )}
           />
         );

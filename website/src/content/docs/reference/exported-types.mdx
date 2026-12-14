@@ -15,7 +15,7 @@ keywords:
 
 ### Runtime exports
 
-- `NitroList`
+- `NitroList` (with attached compound primitives `NitroList.View`, `NitroList.Text`, `NitroList.Image`, `NitroList.Pressable`, `NitroList.Gradient`, `NitroList.Path`, `NitroList.Draw`, `NitroList.Island`)
 - `resolveNativeImageUri`
 - `compileNativeTemplate`
 - `packNativeTemplateChunk`
@@ -37,13 +37,13 @@ keywords:
 
 ### Runtime exports
 
-- `Nitro` namespace (`Nitro.View`, `Nitro.Text`, `Nitro.Image`, `Nitro.Pressable`, `Nitro.Gradient`, `Nitro.Path`, `Nitro.Draw`, `Nitro.Island`)
-- Named components: `NitroView`, `NitroText`, `NitroImage`, `NitroPressable`, `NitroGradient`, `NitroPath`, `NitroDraw`, `NitroIsland`
-- Binary DisplayList writer: `NitroDrawWriter`, `buildNitroDrawOps`, `parseDrawColor`, `NITRO_DRAW_MAGIC`, `DRAW_OP_*`, `DRAW_MODE_*`
+- `NitroListTemplate` namespace (`View`, `Text`, `Image`, `Pressable`, `Gradient`, `Path`, `Draw`, `Island` — also attached directly on `NitroList` as `NitroList.View`..`NitroList.Island`)
+- Named components: `NitroListView`, `NitroListText`, `NitroListImage`, `NitroListPressable`, `NitroListGradient`, `NitroListPath`, `NitroListDraw`, `NitroListIsland`
+- Binary DisplayList writer: `NitroListDrawWriter`, `buildNitroListDrawOps`, `parseDrawColor`, `NITRO_LIST_DRAW_MAGIC`, `DRAW_OP_*`, `DRAW_MODE_*`
 
 ### Exported TypeScript types
 
-- `NitroBoxStyle`, `NitroTextStyle`, `NitroImageStyle`, `NitroViewProps`, `NitroPressableProps`, `NitroTextProps`, `NitroImageProps`, `NitroGradientProps`, `NitroPathProps`, `NitroDrawProps`, `NitroIslandProps`, `NitroDrawGradientStop`
+- `NitroListBoxStyle`, `NitroListTextStyle`, `NitroListImageStyle`, `NitroListViewProps`, `NitroListPressableProps`, `NitroListTextProps`, `NitroListImageProps`, `NitroListGradientProps`, `NitroListPathProps`, `NitroListDrawProps`, `NitroListIslandProps`, `NitroListDrawGradientStop`
 
 ## Babel Compiler v2 (`@nhcorrea/react-native-nitro-list/babel`) & CLI
 

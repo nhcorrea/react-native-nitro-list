@@ -38,10 +38,9 @@ export function Feed({ items }: { items: Item[] }) {
 }
 ```
   </TabItem>
-  <TabItem label="Zero-JS /template + Babel v2">
+  <TabItem label="Zero-JS NitroList.* + Babel v2">
 ```tsx
 import { NitroList } from '@nhcorrea/react-native-nitro-list';
-import { Nitro } from '@nhcorrea/react-native-nitro-list/template';
 
 // Compiled at build time by @nhcorrea/react-native-nitro-list/babel into a single-View native canvas cell
 export function Feed({ items, onOpen }: { items: Item[]; onOpen: (id: string) => void }) {
@@ -52,16 +51,16 @@ export function Feed({ items, onOpen }: { items: Item[]; onOpen: (id: string) =>
       keyExtractor={(item) => item.id}
       recycleItems
       renderItem={({ item }) => (
-        <Nitro.Pressable
+        <NitroList.Pressable
           style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 4 }}
           pressOpacity={0.85}
           onPress={() => onOpen(item.id)}
         >
-          <Nitro.Text style={{ fontSize: 15, fontWeight: '600' }}>{item.title}</Nitro.Text>
-          <Nitro.Text numberOfLines={2} style={{ fontSize: 14, color: '#64748b' }}>
+          <NitroList.Text style={{ fontSize: 15, fontWeight: '600' }}>{item.title}</NitroList.Text>
+          <NitroList.Text numberOfLines={2} style={{ fontSize: 14, color: '#64748b' }}>
             {item.subtitle}
-          </Nitro.Text>
-        </Nitro.Pressable>
+          </NitroList.Text>
+        </NitroList.Pressable>
       )}
     />
   );
@@ -117,7 +116,7 @@ const nativeTemplate: NativeTemplateConfig<Item> = {
       <h3 class="nl-editorial-title">Single-View Native Canvas &amp; /template</h3>
     </div>
     <p class="nl-editorial-desc">
-      Android HWUI <code>RenderNode</code> and iOS <code>NLTemplateCanvasCell</code> render full CSS, inline <code>spans[]</code>, gradients, SVG paths, and <code>&lt;Nitro.Draw&gt;</code> at <code>0</code> JS renders and <code>0.0%</code> blank frames.
+      Android HWUI <code>RenderNode</code> and iOS <code>NLTemplateCanvasCell</code> render full CSS, inline <code>spans[]</code>, gradients, SVG paths, and <code>&lt;NitroList.Draw&gt;</code> at <code>0</code> JS renders and <code>0.0%</code> blank frames.
     </p>
     <a class="nl-editorial-link" href="/features/native-templates/">Native Templates →</a>
   </div>
@@ -128,7 +127,7 @@ const nativeTemplate: NativeTemplateConfig<Item> = {
       <h3 class="nl-editorial-title">Hybrid React Islands &amp; Live Patching</h3>
     </div>
     <p class="nl-editorial-desc">
-      Embed live React components inside native cells with <code>&lt;Nitro.Island&gt;</code> lazy hydration, update rows in <code>&lt; 0.1 ms</code> via <code>patchTemplateFields</code>, and compile JSX automatically with <code>/babel</code>.
+      Embed live React components inside native cells with <code>&lt;NitroList.Island&gt;</code> lazy hydration, update rows in <code>&lt; 0.1 ms</code> via <code>patchTemplateFields</code>, and compile JSX automatically with <code>/babel</code>.
     </p>
     <a class="nl-editorial-link" href="/guides/upgrading-from-2x/">What's New in 3.0 →</a>
   </div>

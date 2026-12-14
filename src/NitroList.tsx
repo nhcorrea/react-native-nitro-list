@@ -37,6 +37,7 @@ import {
 } from 'react-native';
 
 import {createNitroListEngine, reportEngineMemory, type NitroListEngine} from './NitroListHost';
+import {NitroListTemplatePrimitives} from './template/primitives';
 import {
   nativeMountedAt,
   observeNativeMounts,
@@ -5279,6 +5280,12 @@ const orchestratorStyles = StyleSheet.create({
   },
 });
 
-export const NitroList = forwardRef(NitroListInner) as <T>(
+export type NitroListComponent = (<T>(
   props: NitroListProps<T> & {ref?: React.Ref<NitroListHandle>},
-) => React.ReactElement | null;
+) => React.ReactElement | null) &
+  typeof NitroListTemplatePrimitives;
+
+export const NitroList: NitroListComponent = Object.assign(
+  forwardRef(NitroListInner),
+  NitroListTemplatePrimitives,
+) as NitroListComponent;

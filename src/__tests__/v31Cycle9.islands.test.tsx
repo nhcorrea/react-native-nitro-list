@@ -23,7 +23,7 @@ interface MediaItem {
   videoUrl: string;
 }
 
-describe('NitroList v3.1 Cycle 9 — Hybrid Canvas + React Islands (<Nitro.Island>)', () => {
+describe('NitroList v3.1 Cycle 9 — Hybrid Canvas + React Islands (<NitroList.Island>)', () => {
   let harness: NitroListHarness<MediaItem> | null = null;
 
   beforeEach(() => {

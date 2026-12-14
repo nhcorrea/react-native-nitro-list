@@ -1,6 +1,7 @@
 import React from 'react';
 import {describe, expect, it} from '@jest/globals';
 import TestRenderer from 'react-test-renderer';
+import {NitroList} from '../index';
 import {
   DRAW_MODE_CLOSE,
   DRAW_MODE_FILL,
@@ -21,10 +22,10 @@ import {
   DRAW_OP_SAVE,
   DRAW_OP_STROKE_COLOR,
   DRAW_OP_TEXT,
-  NITRO_DRAW_MAGIC,
-  Nitro,
-  NitroDrawWriter,
-  buildNitroDrawOps,
+  NITRO_LIST_DRAW_MAGIC,
+  NitroListDrawWriter,
+  NitroListTemplate,
+  buildNitroListDrawOps,
   parseDrawColor,
 } from '../template';
 import {buildBailoutHint} from '../babel/explain';
@@ -34,47 +35,58 @@ function decodeBase64Bytes(b64: string): Uint8Array {
   return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
 }
 
-describe('v3.1 Cycle 10: /template primitives, NitroDrawWriter, and explain hints', () => {
-  it('renders every <Nitro.*> runtime fallback component cleanly without Babel', () => {
+describe('v3.1 Cycle 10: NitroList.* primitives, NitroListDrawWriter, and explain hints', () => {
+  it('exposes NitroList.View..Island directly on NitroList and matches /template exports', () => {
+    expect(NitroList.View).toBe(NitroListTemplate.View);
+    expect(NitroList.Text).toBe(NitroListTemplate.Text);
+    expect(NitroList.Image).toBe(NitroListTemplate.Image);
+    expect(NitroList.Pressable).toBe(NitroListTemplate.Pressable);
+    expect(NitroList.Gradient).toBe(NitroListTemplate.Gradient);
+    expect(NitroList.Path).toBe(NitroListTemplate.Path);
+    expect(NitroList.Draw).toBe(NitroListTemplate.Draw);
+    expect(NitroList.Island).toBe(NitroListTemplate.Island);
+  });
+
+  it('renders every <NitroList.*> runtime fallback component cleanly without Babel', () => {
     let pressed = false;
-    const ops = buildNitroDrawOps((w) => {
+    const ops = buildNitroListDrawOps((w) => {
       w.fill('#1D9BF0').rect(0, 0, 100, 32);
     });
 
     let tree!: TestRenderer.ReactTestRenderer;
     TestRenderer.act(() => {
       tree = TestRenderer.create(
-        <Nitro.View style={{padding: 12, backgroundColor: '#FFFFFF'}}>
-          <Nitro.Pressable
+        <NitroList.View style={{padding: 12, backgroundColor: '#FFFFFF'}}>
+          <NitroList.Pressable
             pressOpacity={0.75}
             pressScale={0.96}
             androidRippleColor="rgba(0,0,0,0.1)"
             onPress={() => {
               pressed = true;
             }}>
-            <Nitro.Gradient colors={['#111827', '#1D9BF0']} style={{height: 8}} />
-            <Nitro.Text numericRoll numberOfLines={2} style={{fontSize: 16, fontWeight: '700'}}>
+            <NitroList.Gradient colors={['#111827', '#1D9BF0']} style={{height: 8}} />
+            <NitroList.Text numericRoll numberOfLines={2} style={{fontSize: 16, fontWeight: '700'}}>
               42,100
-            </Nitro.Text>
-            <Nitro.Image
+            </NitroList.Text>
+            <NitroList.Image
               source={{uri: 'https://example.com/a.jpg'}}
               resizeMode="cover"
               style={{width: 40, height: 40, borderRadius: 20}}
             />
-            <Nitro.Path d="M0 0 L10 10" fill="#1D9BF0" style={{width: 16, height: 16}} />
-            <Nitro.Draw ops={ops} style={{width: 100, height: 32}} />
-            <Nitro.Island
+            <NitroList.Path d="M0 0 L10 10" fill="#1D9BF0" style={{width: 16, height: 16}} />
+            <NitroList.Draw ops={ops} style={{width: 100, height: 32}} />
+            <NitroList.Island
               id="live-badge"
               hydrate="onSettle"
-              fallback={<Nitro.Text>Fallback</Nitro.Text>}>
-              <Nitro.Text>Live Child</Nitro.Text>
-            </Nitro.Island>
-            <Nitro.Island
+              fallback={<NitroList.Text>Fallback</NitroList.Text>}>
+              <NitroList.Text>Live Child</NitroList.Text>
+            </NitroList.Island>
+            <NitroList.Island
               id="fallback-only"
-              fallback={<Nitro.Text>Only Fallback</Nitro.Text>}
+              fallback={<NitroList.Text>Only Fallback</NitroList.Text>}
             />
-          </Nitro.Pressable>
-        </Nitro.View>,
+          </NitroList.Pressable>
+        </NitroList.View>,
       );
     });
 
@@ -100,7 +112,7 @@ describe('v3.1 Cycle 10: /template primitives, NitroDrawWriter, and explain hint
   });
 
   it('encodes all 15 NLD1 binary DisplayList opcodes with exact little-endian layout and supports zero-alloc reset()', () => {
-    const writer = new NitroDrawWriter(64); // tiny initial cap to also verify growth
+    const writer = new NitroListDrawWriter(64); // tiny initial cap to also verify growth
 
     const b64 = writer
       .save()
@@ -125,7 +137,7 @@ describe('v3.1 Cycle 10: /template primitives, NitroDrawWriter, and explain hint
 
     const bytes = decodeBase64Bytes(b64);
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    expect(dv.getUint32(0, true)).toBe(NITRO_DRAW_MAGIC);
+    expect(dv.getUint32(0, true)).toBe(NITRO_LIST_DRAW_MAGIC);
     expect(dv.getUint32(4, true)).toBe(15);
 
     // Walk every opcode in the binary stream to verify exact framing!
@@ -217,9 +229,9 @@ describe('v3.1 Cycle 10: /template primitives, NitroDrawWriter, and explain hint
   });
 
   it('produces actionable developer hints for all bailout reasons', () => {
-    expect(buildBailoutHint('hook-call:useTheme')).toMatch(/Nitro\.Island|pure/i);
-    expect(buildBailoutHint('unsupported-component:Chart')).toMatch(/Nitro\.Island|autoIslands/i);
-    expect(buildBailoutHint('unsupported-style:transform')).toMatch(/Nitro\.Island|transform/i);
+    expect(buildBailoutHint('hook-call:useTheme')).toMatch(/NitroList\.Island|pure/i);
+    expect(buildBailoutHint('unsupported-component:Chart')).toMatch(/NitroList\.Island|autoIslands/i);
+    expect(buildBailoutHint('unsupported-style:transform')).toMatch(/NitroList\.Island|transform/i);
     expect(buildBailoutHint('unsupported-dynamic-style:padding')).toMatch(/conditional|static/i);
     expect(buildBailoutHint('spread-prop')).toMatch(/explicit|spread/i);
     expect(buildBailoutHint('unsupported-on-press-item-capture')).toMatch(/data/i);

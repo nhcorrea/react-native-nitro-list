@@ -95,9 +95,9 @@ There are **no breaking prop or type removals** from `2.x`. Keep these four beha
 
 Once your app is running on `3.0.0`, adopt any of the new v3 capabilities incrementally:
 
-### Write native templates as React JSX (`@nhcorrea/react-native-nitro-list/babel` & `/template`)
+### Write native templates as React JSX (`NitroList.*` & `@nhcorrea/react-native-nitro-list/babel`)
 
-In `2.x`, opting into zero-JS cells required writing manual `templates` JSON objects and `extractFields` mappers. In `3.0`, you can either keep writing standard React Native JSX **or** use the strictly typed `<Nitro.*>` primitives from `@nhcorrea/react-native-nitro-list/template`, and let Babel Compiler v2 compile them into zero-JS native templates automatically at build time.
+In `2.x`, opting into zero-JS cells required writing manual `templates` JSON objects and `extractFields` mappers. In `3.0`, you can either keep writing standard React Native JSX **or** use the strictly typed `<NitroList.*>` compound primitives directly on `NitroList` (single import!), and let Babel Compiler v2 compile them into zero-JS native templates automatically at build time.
 
 ```js
 // babel.config.js
@@ -130,10 +130,9 @@ const nativeTemplate: NativeTemplateConfig<Post> = {
 <NitroList data={posts} renderItem={renderFallback} nativeTemplate={nativeTemplate} recycleItems estimatedItemSize={92} />;
 ```
   </TabItem>
-  <TabItem label="After (3.0 /template + Babel v2)">
+  <TabItem label="After (3.0 NitroList.* + Babel v2)">
 ```tsx
 import { NitroList } from '@nhcorrea/react-native-nitro-list';
-import { Nitro } from '@nhcorrea/react-native-nitro-list/template';
 
 <NitroList
   data={posts}
@@ -141,25 +140,25 @@ import { Nitro } from '@nhcorrea/react-native-nitro-list/template';
   recycleItems
   keyExtractor={(p) => p.id}
   renderItem={({ item }) => (
-    <Nitro.Pressable
+    <NitroList.Pressable
       style={{ padding: 12, gap: 6, backgroundColor: '#ffffff' }}
       pressOpacity={0.85}
       pressScale={0.99}
       onPress={() => openPost(item.id)}
       onLongPress={() => openMenu(item.id)}
     >
-      <Nitro.Text style={{ fontSize: 15, fontWeight: '700' }}>{item.author}</Nitro.Text>
-      <Nitro.Text numberOfLines={3} style={{ fontSize: 14 }}>
+      <NitroList.Text style={{ fontSize: 15, fontWeight: '700' }}>{item.author}</NitroList.Text>
+      <NitroList.Text numberOfLines={3} style={{ fontSize: 14 }}>
         {item.body}
-      </Nitro.Text>
-    </Nitro.Pressable>
+      </NitroList.Text>
+    </NitroList.Pressable>
   )}
 />;
 ```
   </TabItem>
 </Tabs>
 
-Without Babel (Jest, Web, Expo Go), `<Nitro.*>` renders standard React Native primitives automatically. Run the new CLI anytime to see which lists compiled natively and get exact refactor hints for any bailout:
+Without Babel (Jest, Web, Expo Go), `<NitroList.*>` renders standard React Native primitives automatically. Run the new CLI anytime to see which lists compiled natively and get exact refactor hints for any bailout:
 
 ```sh
 npx nitro-list-explain src/
@@ -172,7 +171,7 @@ npx nitro-list-explain src/
 - **Layout:** `justifyContent`, `position: 'absolute'` (`top`/`right`/`bottom`/`left`), `zIndex`, asymmetric margins (`marginLeft`/`marginRight`), `minWidth`/`maxWidth`/`minHeight`/`maxHeight`, `overflow: 'hidden'`
 - **Visuals:** `opacity` / `opacityField`, per-corner radii (`borderTopLeftRadius`…), `borderCurve: 'continuous'`, individual borders (`borderTopWidth`/`borderRightWidth`/`borderBottomWidth`/`borderLeftWidth`), drop shadows (`shadowColor`, `shadowOpacity`, `shadowRadius`, `shadowOffset`, `elevation`), image `tintColor` / `tintColorField`
 - **Typography:** `textAlign`, `fontFamily`, `fontStyle: 'italic'`, `letterSpacing`, `textDecorationLine`, and rich nested inline `spans[]` (compiled automatically from nested `<Text>` with per-span `color`, `fontWeight`, `onPress`, etc.)
-- **Vector primitives:** `type: 'gradient'` (`<Nitro.Gradient>` / `<LinearGradient>`) and `type: 'path'` (`<Nitro.Path>` SVG paths)
+- **Vector primitives:** `type: 'gradient'` (`<NitroList.Gradient>` / `<LinearGradient>`) and `type: 'path'` (`<NitroList.Path>` SVG paths)
 
 ### Live `< 0.1 ms` field patching, press feedback, and `numericRoll`
 
@@ -191,32 +190,32 @@ listRef.current?.patchTemplateFields([
 
 Combine with `numericRoll: true` on a text node for smooth per-digit odometer transitions and `pressOpacity`, `pressScale`, `androidRippleColor`, `onLongPress`, `onPressIn`, and `onPressOut` for zero-latency native press feedback.
 
-### Hybrid Canvas + React Islands (`<Nitro.Island>` / `renderIsland`)
+### Hybrid Canvas + React Islands (`<NitroList.Island>` / `renderIsland`)
 
 In `2.x`, a single unsupported component (video player, Lottie, Reanimated card, map, chart) forced the entire row out of `nativeTemplate`. In `3.0`, mount live React subtrees inside native canvas cutouts with recycled slots, monotonic `generation` counters, and lazy hydration (`'immediate' | 'onSettle' | 'onPress'`):
 
 ```tsx
-<Nitro.View style={{ padding: 12, gap: 8 }}>
-  <Nitro.Text style={{ fontSize: 16, fontWeight: '700' }}>{item.title}</Nitro.Text>
-  <Nitro.Island
+<NitroList.View style={{ padding: 12, gap: 8 }}>
+  <NitroList.Text style={{ fontSize: 16, fontWeight: '700' }}>{item.title}</NitroList.Text>
+  <NitroList.Island
     id="player"
     hydrate="onSettle"
     dragAxes="horizontal"
     style={{ height: 220, borderRadius: 12 }}
-    fallback={<Nitro.Image source={{ uri: item.posterUrl }} style={{ height: 220, borderRadius: 12 }} />}
+    fallback={<NitroList.Image source={{ uri: item.posterUrl }} style={{ height: 220, borderRadius: 12 }} />}
   >
     <VideoPlayer url={item.videoUrl} />
-  </Nitro.Island>
-</Nitro.View>
+  </NitroList.Island>
+</NitroList.View>
 ```
 
 Or enable `autoIslands: true` in the Babel plugin to automatically wrap unknown custom components that have a static `height`.
 
-### Custom binary canvas drawing (`<Nitro.Draw>`) & native registries (`type: 'custom'`)
+### Custom binary canvas drawing (`<NitroList.Draw>`) & native registries (`type: 'custom'`)
 
 For sparklines, waveforms, gauges, or custom native painters at 60/120 fps:
 
-- **`<Nitro.Draw>` + `NitroDrawWriter` (`@nhcorrea/react-native-nitro-list/template`):** Encode 15 compact binary `'NLD1'` vector opcodes (`rect`, `rrect`, `circle`, `oval`, `line`, `polyline`, `arc`, `linearGradient`, `clipRRect`, `save`, `restore`, `text`, `path`, `fill`, `stroke`) executed directly on Android HWUI `Canvas` and iOS `CGContext`.
+- **`<NitroList.Draw>` + `NitroListDrawWriter` (`@nhcorrea/react-native-nitro-list/template`):** Encode 15 compact binary `'NLD1'` vector opcodes (`rect`, `rrect`, `circle`, `oval`, `line`, `polyline`, `arc`, `linearGradient`, `clipRRect`, `save`, `restore`, `text`, `path`, `fill`, `stroke`) executed directly on Android HWUI `Canvas` and iOS `CGContext`.
 - **Native extension registries (`type: 'custom'`):** Register custom Kotlin/Java painters via `NitroTemplateRegistry.register("my-gauge", painter)` on Android and Objective-C/Swift painters via `[NLTemplateRegistry registerPainterForType:@"my-gauge" block:...]` on iOS.
 
 ## Upgrade checklist
@@ -225,4 +224,4 @@ For sparklines, waveforms, gauges, or custom native painters at 60/120 fps:
 - [ ] Run `cd ios && pod install` and rebuild both iOS and Android binaries.
 - [ ] Verify existing JSX lists and `nativeTemplate` screens render identically (confirm E2E tests query row `nativeID`/`testID` rather than internal child view hierarchies on `nativeTemplate` rows).
 - [ ] *(Optional)* Add `@nhcorrea/react-native-nitro-list/babel` to `babel.config.js` and run `npx nitro-list-explain src/` to inspect native template coverage.
-- [ ] *(Optional)* Replace hot state updates (likes, tickers, download progress) with `ref.current.patchTemplateFields(...)` and embed interactive subtrees via `<Nitro.Island>`.
+- [ ] *(Optional)* Replace hot state updates (likes, tickers, download progress) with `ref.current.patchTemplateFields(...)` and embed interactive subtrees via `<NitroList.Island>`.
