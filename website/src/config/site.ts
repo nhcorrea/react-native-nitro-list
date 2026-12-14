@@ -75,6 +75,24 @@ export const GITHUB_URL = 'https://github.com/nhcorrea/react-native-nitro-list';
 export const NPM_URL = `https://www.npmjs.com/package/${PACKAGE_NAME}`;
 export const INSTALL_COMMAND = `npm install ${PACKAGE_NAME} react-native-nitro-modules`;
 
+export const INSTALL_COMMANDS = [
+  {
+    id: 'npm',
+    label: 'npm',
+    command: `npm install ${PACKAGE_NAME} react-native-nitro-modules`,
+  },
+  {
+    id: 'yarn',
+    label: 'yarn',
+    command: `yarn add ${PACKAGE_NAME} react-native-nitro-modules`,
+  },
+  {
+    id: 'bun',
+    label: 'bun',
+    command: `bun add ${PACKAGE_NAME} react-native-nitro-modules`,
+  },
+] as const;
+
 export const DEFAULT_DESCRIPTION =
   'Ultra-fast C++ drop-in FlatList replacement for React Native (iOS & Android, New Architecture) powered by Nitro Modules — UI-thread scroll/recycling host, native image prefetching, and opt-in zero-JS native templates.';
 

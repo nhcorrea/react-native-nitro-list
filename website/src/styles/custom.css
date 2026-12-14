@@ -721,11 +721,12 @@ starlight-toc a[aria-current='true'] {
 
 .nl-install-pill {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.65rem;
+  gap: 0.6rem;
   max-width: 100%;
-  padding: 0.48rem 0.6rem 0.48rem 0.85rem;
+  padding: 0.4rem 0.5rem;
   border-radius: 0.5rem;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(12, 12, 16, 0.82);
@@ -736,10 +737,64 @@ starlight-toc a[aria-current='true'] {
   color: #ededf2;
 }
 
+.nl-pkg-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.14rem;
+  border-radius: 0.35rem;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.nl-pkg-tab {
+  padding: 0.16rem 0.48rem;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: #8c8c9c;
+  font-family: var(--sl-font-mono);
+  font-size: 0.68rem;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  transition:
+    color 0.12s ease,
+    background-color 0.12s ease;
+}
+
+.nl-pkg-tab:hover {
+  color: #e4e4ec;
+}
+
+.nl-pkg-tab[aria-pressed='true'] {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
 .nl-install-code {
+  min-width: 0;
+  flex: 1 1 auto;
+  text-align: left;
   overflow-x: auto;
   white-space: nowrap;
   scrollbar-width: none;
+}
+
+@media (max-width: 44rem) {
+  .nl-install-pill {
+    flex-wrap: wrap;
+    width: 100%;
+    padding: 0.48rem 0.6rem;
+    gap: 0.45rem 0.65rem;
+  }
+
+  .nl-install-code {
+    flex-basis: 100%;
+    order: 3;
+    padding-top: 0.15rem;
+  }
 }
 
 .nl-install-code::-webkit-scrollbar {

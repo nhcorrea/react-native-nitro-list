@@ -130,6 +130,8 @@ if (homeHtml) {
     'nl-landing-cta',
     'nl-brand-wordmark',
     'Get started',
+    'yarn add @nhcorrea/react-native-nitro-list react-native-nitro-modules',
+    'bun add @nhcorrea/react-native-nitro-list react-native-nitro-modules',
   ]) {
     if (!homeHtml.includes(token)) {
       fail(`dist/index.html is missing "${token}"`);
