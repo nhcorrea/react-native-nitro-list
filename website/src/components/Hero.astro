@@ -6,39 +6,46 @@ const { data } = Astro.locals.starlightRoute.entry;
 const { title = data.title, tagline, actions = [] } = data.hero || {};
 ---
 
-<section class="nl-hero">
-  <div class="nl-hero-copy">
+<section class="nl-hero-cinema">
+  <span class="nl-hero-corner tl" aria-hidden="true"></span>
+  <span class="nl-hero-corner tr" aria-hidden="true"></span>
+  <span class="nl-hero-corner bl" aria-hidden="true"></span>
+  <span class="nl-hero-corner br" aria-hidden="true"></span>
+
+  <HeroStage />
+
+  <div class="nl-hero-overlay">
     <h1 id="_top" class="nl-hero-title" data-page-title set:html={title} />
 
     {tagline && <p class="nl-hero-tagline" set:html={tagline} />}
 
-    <div class="nl-install-pill">
-      <code class="nl-install-code">
-        <span class="nl-install-prefix" aria-hidden="true">$</span>
-        {INSTALL_COMMAND}
-      </code>
-      <button type="button" class="nl-copy-btn" data-copy-text={INSTALL_COMMAND}>
-        Copy
-      </button>
+    <div class="nl-hero-cta-row">
+      <div class="nl-install-pill">
+        <code class="nl-install-code">
+          <span class="nl-install-prefix" aria-hidden="true">$</span>
+          {INSTALL_COMMAND}
+        </code>
+        <button type="button" class="nl-copy-btn" data-copy-text={INSTALL_COMMAND}>
+          Copy
+        </button>
+      </div>
+
+      {
+        actions.length > 0 && (
+          <div class="nl-hero-actions">
+            {actions.map(({ link: href, text, variant }) => (
+              <a
+                href={href}
+                class={variant === 'primary' ? 'nl-btn-primary' : 'nl-btn-secondary'}
+              >
+                {text}
+              </a>
+            ))}
+          </div>
+        )
+      }
     </div>
-
-    {
-      actions.length > 0 && (
-        <div class="nl-hero-actions">
-          {actions.map(({ link: href, text, variant }) => (
-            <a
-              href={href}
-              class={variant === 'primary' ? 'nl-btn-primary' : 'nl-btn-secondary'}
-            >
-              {text}
-            </a>
-          ))}
-        </div>
-      )
-    }
   </div>
-
-  <HeroStage />
 </section>
 
 <script>

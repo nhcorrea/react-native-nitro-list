@@ -1,41 +1,47 @@
 ---
-import { HERO_STATIC_ASCII } from '../scripts/heroTelemetryCore';
+import heroCarImg from '../assets/hero-f1-car.png';
 ---
 
 <div
   id="nitro-hero-stage"
   class="nl-hero-stage"
+  data-car-src={heroCarImg.src}
   role="region"
   aria-label="NitroList open-wheel telemetry stream"
 >
-  <div class="nl-stage-top">
+  <canvas data-hero-canvas class="nl-stage-canvas" aria-hidden="true"></canvas>
+
+  <noscript>
+    <div class="nl-stage-noscript">
+      <img
+        src={heroCarImg.src}
+        width={heroCarImg.width}
+        height={heroCarImg.height}
+        alt="NitroList front-facing F1 showcase"
+        class="nl-stage-noscript-img"
+      />
+    </div>
+  </noscript>
+
+  <div class="nl-stage-hud">
     <span class="nl-stage-live">
       <span class="nl-stage-dot" aria-hidden="true"></span>
       NITRO ENGINE
     </span>
-    <span class="nl-stage-metrics">
-      <span data-hero-speed>328 KM/H</span> · <span data-hero-sector>S2</span>
-    </span>
-  </div>
-
-  <div class="nl-stage-canvas-wrap">
-    <canvas data-hero-canvas class="nl-stage-canvas" aria-hidden="true"></canvas>
-    <noscript>
-      <pre class="nl-stage-noscript">{HERO_STATIC_ASCII}</pre>
-    </noscript>
-  </div>
-
-  <div class="nl-stage-bottom">
-    <span>0.0% BLANK · O(LOG N)</span>
-    <button
-      type="button"
-      class="nl-stage-toggle"
-      data-hero-toggle
-      aria-pressed="false"
-      aria-label="Pause telemetry animation"
-    >
-      Pause
-    </button>
+    <div class="nl-stage-hud-right">
+      <span class="nl-stage-metrics">
+        <span data-hero-speed>328 KM/H</span> · <span data-hero-sector>S2</span>
+      </span>
+      <button
+        type="button"
+        class="nl-stage-toggle"
+        data-hero-toggle
+        aria-pressed="false"
+        aria-label="Pause telemetry animation"
+      >
+        Pause
+      </button>
+    </div>
   </div>
 </div>
 

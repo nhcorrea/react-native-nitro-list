@@ -1,4 +1,9 @@
-import { computeTelemetryFrame, type TelemetryTheme } from './heroTelemetryCore';
+import {
+  computeTelemetryState,
+  createCosmosParticles,
+  type TelemetryState,
+} from './heroTelemetryCore';
+import { createHeroWebGLRenderer, type HeroWebGLRenderer } from './heroWebGL';
 
 interface HeroInstanceCleanup {
   destroy: () => void;
@@ -6,12 +11,80 @@ interface HeroInstanceCleanup {
 
 const activeInstances = new WeakMap<HTMLElement, HeroInstanceCleanup>();
 
-function getActiveTheme(): TelemetryTheme {
-  return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
-}
-
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
+}
+
+function createCanvas2DFallback(
+  canvas: HTMLCanvasElement,
+  carImage: HTMLImageElement
+): HeroWebGLRenderer | null {
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) return null;
+
+  const stars = createCosmosParticles(1200);
+  const carAspect = carImage.naturalWidth / Math.max(1, carImage.naturalHeight);
+  let width = 1;
+  let height = 1;
+
+  return {
+    resize: (cssWidth: number, cssHeight: number, dpr: number) => {
+      width = Math.max(240, cssWidth);
+      height = Math.max(220, cssHeight);
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    },
+    render: (timeSec: number, pointerX: number, pointerY: number, state: TelemetryState) => {
+      ctx.fillStyle = '#050508';
+      ctx.fillRect(0, 0, width, height);
+
+      const cx = width * 0.5 + (state.swayX * 0.032 + pointerX * 0.025) * width * 0.5;
+      const cy = height * 0.66;
+
+      // Soft horizon crimson bloom
+      const grad = ctx.createRadialGradient(cx, cy - height * 0.1, 8, cx, cy, width * 0.55);
+      grad.addColorStop(0, 'rgba(225, 29, 46, 0.24)');
+      grad.addColorStop(1, 'rgba(5, 5, 8, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+
+      // Aerodynamic streamlines arching around the car center
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 24; i++) {
+        const normY = (i / 23) * 0.62 + 0.36;
+        const baseY = height * normY;
+        ctx.strokeStyle = `rgba(225, 29, 46, ${(0.12 + 0.18 * (1 - Math.abs(normY - 0.68))).toFixed(3)})`;
+        ctx.beginPath();
+        for (let x = 0; x <= width; x += 24) {
+          const dx = (x - cx) / (width * 0.28);
+          const bump = Math.exp(-dx * dx) * (normY < 0.72 ? -18 : 8);
+          const wave = Math.sin(x * 0.014 - timeSec * (2.5 + 1.5 * state.speedNorm) + i * 0.3) * 4;
+          const y = baseY + bump + wave;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+
+      // Starlight dots
+      for (let i = 0; i < stars.count; i++) {
+        const p4 = i * 4;
+        const sx = (stars.posSize[p4]! * 0.5 + 0.5 - pointerX * 0.02) * width;
+        const sy = (0.5 - stars.posSize[p4 + 1]! * 0.5 + pointerY * 0.02) * height;
+        const twinkle = 0.5 + 0.5 * Math.sin(timeSec * 2 + stars.meta[p4]! * 20);
+        ctx.fillStyle = `rgba(${Math.round(stars.colorAlpha[p4]! * 255)}, ${Math.round(stars.colorAlpha[p4 + 1]! * 255)}, ${Math.round(stars.colorAlpha[p4 + 2]! * 255)}, ${(stars.colorAlpha[p4 + 3]! * twinkle).toFixed(2)})`;
+        ctx.fillRect(sx, sy, 1.5, 1.5);
+      }
+
+      const drawW = Math.min(width * (width < 640 ? 0.86 : 0.54), height * 0.44 * carAspect);
+      const drawH = drawW / carAspect;
+      ctx.drawImage(carImage, cx - drawW * 0.5, cy - drawH * 0.5, drawW, drawH);
+    },
+    destroy: () => {
+      // No GPU resources allocated in 2D fallback.
+    },
+  };
 }
 
 export function initHeroAnimation(): void {
@@ -27,9 +100,10 @@ export function initHeroAnimation(): void {
   const canvas = stage.querySelector<HTMLCanvasElement>('[data-hero-canvas]');
   if (!canvas) return;
 
-  const ctx = canvas.getContext('2d', { alpha: true });
-  if (!ctx) return;
+  const carSrc = stage.dataset.carSrc;
+  if (!carSrc) return;
 
+  const pointerHost = stage.closest('.nl-hero-cinema') ?? stage;
   const speedEl = stage.querySelector<HTMLElement>('[data-hero-speed]');
   const sectorEl = stage.querySelector<HTMLElement>('[data-hero-sector]');
   const toggleBtn = stage.querySelector<HTMLButtonElement>('[data-hero-toggle]');
@@ -39,21 +113,22 @@ export function initHeroAnimation(): void {
   let userPaused = motionQuery.matches;
   let inViewport = true;
   let tabVisible = document.visibilityState !== 'hidden';
+  let destroyed = false;
   let rafId = 0;
   let lastTimestamp = 0;
-  let simTimeSec = 1.4;
+  let simTimeSec = 1.65;
   let lastHudUpdateMs = 0;
   let lastSpeedText = '';
   let lastSectorText = '';
 
-  let targetPointer = 0;
-  let currentPointer = 0;
+  let targetPointerX = 0;
+  let targetPointerY = 0;
+  let currentPointerX = 0;
+  let currentPointerY = 0;
 
   let cssWidth = 0;
   let cssHeight = 0;
-  let cols = 44;
-  let rows = 19;
-  let fontSpec = '500 13px "JetBrains Mono", ui-monospace, monospace';
+  let renderer: HeroWebGLRenderer | null = null;
 
   function updateToggleUi(): void {
     if (!toggleBtn) return;
@@ -65,85 +140,45 @@ export function initHeroAnimation(): void {
     );
   }
 
-  function resizeCanvas(): void {
-    if (!canvas || !ctx) return;
-    const host = canvas.parentElement;
+  function resizeRenderer(): void {
+    const host = canvas?.parentElement;
     if (!host) return;
-
     const rect = host.getBoundingClientRect();
-    const width = Math.max(240, Math.floor(rect.width));
-    const height = Math.max(220, Math.floor(rect.height));
-    if (width === cssWidth && height === cssHeight) return;
+    const nextWidth = Math.max(240, Math.floor(rect.width));
+    const nextHeight = Math.max(220, Math.floor(rect.height));
+    if (nextWidth === cssWidth && nextHeight === cssHeight && renderer) return;
 
-    cssWidth = width;
-    cssHeight = height;
+    cssWidth = nextWidth;
+    cssHeight = nextHeight;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    cols = clamp(Math.floor(width / 10.2), 34, 58);
-    rows = clamp(Math.floor(height / 14.5), 17, 22);
-
-    const cellW = width / cols;
-    const cellH = height / rows;
-    const fontSize = Math.max(10, Math.min(cellW * 1.48, cellH * 0.82));
-    fontSpec = `500 ${fontSize.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
+    if (renderer) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      renderer.resize(cssWidth, cssHeight, dpr);
+    }
   }
 
   function drawFrame(nowMs: number, forceHud = false): void {
-    if (!ctx || cssWidth <= 0 || cssHeight <= 0) return;
+    if (!renderer || cssWidth <= 0 || cssHeight <= 0) return;
 
-    const theme = getActiveTheme();
-    const frame = computeTelemetryFrame(cols, rows, simTimeSec, currentPointer, theme);
-
-    ctx.clearRect(0, 0, cssWidth, cssHeight);
-    ctx.font = fontSpec;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-
-    const cellW = cssWidth / frame.cols;
-    const cellH = cssHeight / frame.rows;
-    let lastColor = '';
-    let lastAlpha = -1;
-
-    for (let r = 0; r < frame.rows; r++) {
-      const y = (r + 0.5) * cellH;
-      const rowOffset = r * frame.cols;
-      for (let c = 0; c < frame.cols; c++) {
-        const cell = frame.cells[rowOffset + c]!;
-        if (cell.alpha <= 0 || cell.char === ' ') continue;
-
-        if (cell.color !== lastColor) {
-          ctx.fillStyle = cell.color;
-          lastColor = cell.color;
-        }
-        if (Math.abs(cell.alpha - lastAlpha) > 0.015) {
-          ctx.globalAlpha = cell.alpha;
-          lastAlpha = cell.alpha;
-        }
-        ctx.fillText(cell.char, (c + 0.5) * cellW, y);
-      }
-    }
-    ctx.globalAlpha = 1;
+    const state = computeTelemetryState(simTimeSec);
+    renderer.render(simTimeSec, currentPointerX, currentPointerY, state);
 
     if (forceHud || nowMs - lastHudUpdateMs >= 120) {
       lastHudUpdateMs = nowMs;
-      const nextSpeed = `${frame.speedKmh} KM/H`;
+      const nextSpeed = `${state.speedKmh} KM/H`;
       if (speedEl && nextSpeed !== lastSpeedText) {
         speedEl.textContent = nextSpeed;
         lastSpeedText = nextSpeed;
       }
-      if (sectorEl && frame.sector !== lastSectorText) {
-        sectorEl.textContent = frame.sector;
-        lastSectorText = frame.sector;
+      if (sectorEl && state.sector !== lastSectorText) {
+        sectorEl.textContent = state.sector;
+        lastSectorText = state.sector;
       }
     }
   }
 
   function shouldRun(): boolean {
-    return !userPaused && inViewport && tabVisible;
+    return !destroyed && renderer !== null && !userPaused && inViewport && tabVisible;
   }
 
   function syncLoop(): void {
@@ -165,7 +200,9 @@ export function initHeroAnimation(): void {
     if (lastTimestamp > 0) {
       const dt = Math.min((timestampMs - lastTimestamp) / 1000, 0.05);
       simTimeSec += dt;
-      currentPointer += (targetPointer - currentPointer) * Math.min(1, dt * 7);
+      const blend = Math.min(1, dt * 7);
+      currentPointerX += (targetPointerX - currentPointerX) * blend;
+      currentPointerY += (targetPointerY - currentPointerY) * blend;
     }
     lastTimestamp = timestampMs;
 
@@ -175,24 +212,25 @@ export function initHeroAnimation(): void {
     }
   }
 
-  function onPointerMove(event: PointerEvent): void {
-    const rect = stage!.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    targetPointer = clamp(((event.clientX - rect.left) / rect.width) * 2 - 1, -1, 1);
+  function onPointerMove(event: Event): void {
+    if (!(event instanceof PointerEvent)) return;
+    const rect = pointerHost.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    targetPointerX = clamp(((event.clientX - rect.left) / rect.width) * 2 - 1, -1, 1);
+    targetPointerY = clamp(((event.clientY - rect.top) / rect.height) * 2 - 1, -1, 1);
   }
 
   function onPointerLeave(): void {
-    targetPointer = 0;
+    targetPointerX = 0;
+    targetPointerY = 0;
   }
 
   function onToggleClick(): void {
     userPaused = !userPaused;
     updateToggleUi();
+    syncLoop();
     if (userPaused) {
-      syncLoop();
       drawFrame(performance.now(), true);
-    } else {
-      syncLoop();
     }
   }
 
@@ -209,7 +247,7 @@ export function initHeroAnimation(): void {
   }
 
   const resizeObserver = new ResizeObserver(() => {
-    resizeCanvas();
+    resizeRenderer();
     drawFrame(performance.now(), true);
   });
   if (canvas.parentElement) {
@@ -227,36 +265,46 @@ export function initHeroAnimation(): void {
   );
   intersectionObserver.observe(stage);
 
-  const themeObserver = new MutationObserver(() => {
-    drawFrame(performance.now(), true);
-  });
-  themeObserver.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ['data-theme'],
-  });
-
-  stage.addEventListener('pointermove', onPointerMove, { passive: true });
-  stage.addEventListener('pointerleave', onPointerLeave, { passive: true });
+  pointerHost.addEventListener('pointermove', onPointerMove, { passive: true });
+  pointerHost.addEventListener('pointerleave', onPointerLeave, { passive: true });
   toggleBtn?.addEventListener('click', onToggleClick);
   document.addEventListener('visibilitychange', onVisibilityChange);
   motionQuery.addEventListener('change', onMotionChange);
 
   updateToggleUi();
-  resizeCanvas();
-  drawFrame(performance.now(), true);
-  syncLoop();
+
+  const carImage = new Image();
+  carImage.decoding = 'async';
+  const startWithImage = () => {
+    if (destroyed || !canvas) return;
+    renderer = createHeroWebGLRenderer(canvas, carImage) ?? createCanvas2DFallback(canvas, carImage);
+    cssWidth = 0;
+    cssHeight = 0;
+    resizeRenderer();
+    drawFrame(performance.now(), true);
+    syncLoop();
+  };
+
+  carImage.addEventListener('load', startWithImage, { once: true });
+  carImage.src = carSrc;
+  if (carImage.complete && carImage.naturalWidth > 0) {
+    carImage.removeEventListener('load', startWithImage);
+    startWithImage();
+  }
 
   activeInstances.set(stage, {
     destroy: () => {
+      destroyed = true;
       if (rafId !== 0) window.cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
-      themeObserver.disconnect();
-      stage.removeEventListener('pointermove', onPointerMove);
-      stage.removeEventListener('pointerleave', onPointerLeave);
+      pointerHost.removeEventListener('pointermove', onPointerMove);
+      pointerHost.removeEventListener('pointerleave', onPointerLeave);
       toggleBtn?.removeEventListener('click', onToggleClick);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       motionQuery.removeEventListener('change', onMotionChange);
+      renderer?.destroy();
+      renderer = null;
     },
   });
 }

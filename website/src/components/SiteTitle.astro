@@ -1,0 +1,41 @@
+---
+import logoDark from '../assets/logo-dark.svg';
+import logoLight from '../assets/logo-light.svg';
+import wordmarkDark from '../assets/wordmark-dark.png';
+import wordmarkLight from '../assets/wordmark-light.png';
+
+const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
+---
+
+<a href={siteTitleHref} class="site-title sl-flex" aria-label={siteTitle}>
+  <img
+    class="nl-brand-mark light:sl-hidden print:hidden"
+    src={logoDark.src}
+    width={logoDark.width}
+    height={logoDark.height}
+    alt=""
+    aria-hidden="true"
+  />
+  <img
+    class="nl-brand-mark dark:sl-hidden print:block"
+    src={logoLight.src}
+    width={logoLight.width}
+    height={logoLight.height}
+    alt=""
+    aria-hidden="true"
+  />
+  <img
+    class="nl-brand-wordmark light:sl-hidden print:hidden"
+    src={wordmarkDark.src}
+    width={wordmarkDark.width}
+    height={wordmarkDark.height}
+    alt={siteTitle}
+  />
+  <img
+    class="nl-brand-wordmark dark:sl-hidden print:block"
+    src={wordmarkLight.src}
+    width={wordmarkLight.width}
+    height={wordmarkLight.height}
+    alt={siteTitle}
+  />
+</a>

@@ -119,8 +119,10 @@ if (homeHtml) {
     '/og-image.png',
     'application/ld+json',
     'SoftwareSourceCode',
+    'nl-hero-cinema',
     'nitro-hero-stage',
     'data-hero-canvas',
+    'data-car-src',
     'data-hero-toggle',
     'data-hero-speed',
     'data-hero-sector',
@@ -129,6 +131,7 @@ if (homeHtml) {
     'nl-editorial-grid',
     'nl-landing-header',
     'nl-landing-cta',
+    'nl-brand-wordmark',
     'Get started',
   ]) {
     if (!homeHtml.includes(token)) {
@@ -167,8 +170,8 @@ if (existsSync(astroDir)) {
     } else if (entry.endsWith('.js') && entry.includes('HeroStage')) {
       heroScriptBundle = entry;
       heroScriptBytes = statSync(fullPath).size;
-      if (heroScriptBytes > 15360) {
-        fail(`dist/_astro/${entry} is too large (${heroScriptBytes} B > 15360 B)`);
+      if (heroScriptBytes > 45000) {
+        fail(`dist/_astro/${entry} is too large (${heroScriptBytes} B > 45000 B)`);
       }
     }
   }
@@ -255,6 +258,7 @@ for (const slug of docSlugs) {
       'nl-sidebar-top',
       'nl-sidebar-footer',
       'nl-theme-toggle',
+      'nl-brand-wordmark',
       'data-nl-open-search',
     ]) {
       if (!html.includes(token)) {

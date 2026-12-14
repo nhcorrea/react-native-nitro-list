@@ -1,389 +1,342 @@
 export type TelemetryTheme = 'dark' | 'light';
 
-export interface TelemetryCell {
-  char: string;
-  color: string;
-  alpha: number;
-}
-
-export interface TelemetryFrame {
-  cols: number;
-  rows: number;
-  cells: TelemetryCell[];
+export interface TelemetryState {
   speedKmh: number;
   sector: 'S1' | 'S2' | 'S3';
   isBraking: boolean;
+  speedNorm: number;
+  brakeIntensity: number;
+  swayX: number;
 }
 
-interface ThemePalette {
-  flowDim: string;
-  flowMid: string;
-  flowBright: string;
-  redShadow: string;
-  redPrimary: string;
-  redBright: string;
-  redCoral: string;
-  whitePrimary: string;
-  tireFill: string;
-  tireRim: string;
-  suspension: string;
-  cockpitFrame: string;
-  helmet: string;
+export interface ParticleBufferSet {
+  count: number;
+  posSize: Float32Array;
+  colorAlpha: Float32Array;
+  meta: Float32Array;
 }
-
-const DARK_PALETTE: ThemePalette = {
-  flowDim: '#3f3f46',
-  flowMid: '#52525b',
-  flowBright: '#71717a',
-  redShadow: '#94191a',
-  redPrimary: '#e11d2e',
-  redBright: '#ff3b47',
-  redCoral: '#f47a70',
-  whitePrimary: '#ffffff',
-  tireFill: '#a1a1aa',
-  tireRim: '#71717a',
-  suspension: '#71717a',
-  cockpitFrame: '#52525b',
-  helmet: '#facc15',
-};
-
-const LIGHT_PALETTE: ThemePalette = {
-  flowDim: '#a1a1aa',
-  flowMid: '#71717a',
-  flowBright: '#52525b',
-  redShadow: '#880a1e',
-  redPrimary: '#c8102e',
-  redBright: '#e11d2e',
-  redCoral: '#e05a52',
-  whitePrimary: '#18181b',
-  tireFill: '#18181b',
-  tireRim: '#3f3f46',
-  suspension: '#52525b',
-  cockpitFrame: '#27272a',
-  helmet: '#ca8a04',
-};
-
-// 25x11 front-facing open-wheel monoposto echoing the brand mark geometry
-const SPRITE_ROWS = [
-  '       [===/^\\===]       ',
-  '       |==/ o \\==|       ',
-  '     /===/#####\\===\\     ',
-  ' .--. /-|##%#%##|-\\ .--. ',
-  ' |##|-/-|##%#%##|-\\-|##| ',
-  ' |##|-\\=|\\#%#%#/|=/-|##| ',
-  ' |##|    \\##%##/    |##| ',
-  ' ./====\\  \\#%#/  /====\\. ',
-  '|=+====\\   \\#/   /====+=|',
-  '/========\\  V  /========\\',
-  '\\_______/===+===\\_______/',
-] as const;
-
-export const HERO_STATIC_ASCII = SPRITE_ROWS.join('\n');
-
-const SPRITE_W = 25;
-const SPRITE_H = 11;
-const CENTER_COL = 12;
 
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
 }
 
-function hash2d(x: number, y: number): number {
-  const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+function hash2d(x: number, y: number, seed = 0): number {
+  const n = Math.sin(x * 127.1 + y * 311.7 + seed * 74.7) * 43758.5453123;
   return n - Math.floor(n);
 }
 
-function getTelemetryState(timeSec: number): {
-  speedKmh: number;
-  sector: 'S1' | 'S2' | 'S3';
-  isBraking: boolean;
-  airflowPhase: number;
-} {
-  // Seamless 9-second qualifying-lap speed profile
-  const cycle = 9.0;
+/** Smooth 10-second qualifying-lap telemetry profile driving speed, braking glow, and apex sway. */
+export function computeTelemetryState(timeSec: number): TelemetryState {
+  const cycle = 10.0;
   const phase = ((timeSec % cycle) + cycle) % cycle;
   const norm = phase / cycle;
 
   let speedKmh: number;
   let isBraking = false;
-  if (norm < 0.36) {
-    const p = norm / 0.36;
-    speedKmh = 312 + 24 * Math.sin(p * Math.PI * 0.5);
-  } else if (norm < 0.54) {
-    const p = (norm - 0.36) / 0.18;
+  let brakeIntensity = 0;
+
+  if (norm < 0.38) {
+    const p = norm / 0.38;
+    speedKmh = 310 + 28 * Math.sin(p * Math.PI * 0.5);
+  } else if (norm < 0.56) {
+    const p = (norm - 0.38) / 0.18;
     const ease = 0.5 - 0.5 * Math.cos(p * Math.PI);
-    speedKmh = 336 - 108 * ease;
-    isBraking = p > 0.12 && p < 0.88;
-  } else if (norm < 0.68) {
-    const p = (norm - 0.54) / 0.14;
-    speedKmh = 228 + 36 * p * p;
+    speedKmh = 338 - 112 * ease;
+    isBraking = p > 0.08 && p < 0.92;
+    brakeIntensity = isBraking ? Math.sin(((p - 0.08) / 0.84) * Math.PI) : 0;
+  } else if (norm < 0.72) {
+    const p = (norm - 0.56) / 0.16;
+    speedKmh = 226 + 38 * p * p;
   } else {
-    const p = (norm - 0.68) / 0.32;
-    speedKmh = 264 + 48 * Math.sin(p * Math.PI * 0.5);
+    const p = (norm - 0.72) / 0.28;
+    speedKmh = 264 + 46 * Math.sin(p * Math.PI * 0.5);
   }
 
   const sector: 'S1' | 'S2' | 'S3' = norm < 0.34 ? 'S1' : norm < 0.68 ? 'S2' : 'S3';
-  // Smooth continuous phase integral proxy so tunnel flow expands monotonically
-  const airflowPhase = timeSec * 7.2;
+  const speedNorm = clamp((speedKmh - 220) / 120, 0.15, 1);
+  const swayX = Math.sin(norm * Math.PI * 2) * 0.8 + Math.sin(norm * Math.PI * 4 + 0.7) * 0.2;
 
   return {
     speedKmh: Math.round(speedKmh),
     sector,
     isBraking,
-    airflowPhase,
+    speedNorm,
+    brakeIntensity: clamp(brakeIntensity, 0, 1),
+    swayX,
   };
 }
 
-function colorizeSpriteCell(
-  ch: string,
-  sx: number,
-  sy: number,
-  isBraking: boolean,
-  brakePulse: number,
-  p: ThemePalette
-): TelemetryCell {
-  // 1. Rear wing & cockpit arch (rows 0-1)
-  if (sy <= 1) {
-    if (sy === 1 && sx === CENTER_COL && ch === 'o') {
-      return { char: ch, color: p.helmet, alpha: 1 };
-    }
-    if (ch === '[' || ch === ']' || ch === '|') {
-      return { char: ch, color: p.cockpitFrame, alpha: 0.92 };
-    }
-    if (ch === '/' || ch === '\\' || ch === '^') {
-      return { char: ch, color: p.redPrimary, alpha: 0.96 };
-    }
-    return { char: ch, color: p.redPrimary, alpha: 0.92 };
+function estimateCarDepthZ(u: number, v: number, isWhiteBlade: boolean): number {
+  const dxCenter = Math.abs(u - 0.5);
+
+  // Rear wing and upper airbox arch sit furthest back
+  if (v < 0.27 && dxCenter < 0.24) {
+    return -0.34 + 0.14 * (v / 0.27);
   }
 
-  // 2. Front slick tires (rows 3-6, outer columns 1..4 & 20..23)
-  if (sy >= 3 && sy <= 6 && (sx <= 4 || sx >= SPRITE_W - 5)) {
-    if (ch === '.' || ch === '-' || ch === '|') {
-      return { char: ch, color: p.tireRim, alpha: 0.9 };
-    }
-    return { char: ch, color: p.tireFill, alpha: 0.92 };
+  // Central pointed V-nose cone projects strongly toward the camera
+  if (dxCenter < 0.145 && v >= 0.23 && v <= 0.91) {
+    const vProgress = clamp((v - 0.23) / (0.91 - 0.23), 0, 1);
+    const wedge = 1.0 - clamp(dxCenter / 0.145, 0, 1);
+    const baseNose = 0.06 + 0.4 * Math.sin(vProgress * Math.PI * 0.85) * (0.45 + 0.55 * wedge);
+    return isWhiteBlade ? Math.max(baseNose, 0.18 + 0.26 * vProgress) : baseNose;
   }
 
-  // 3. Suspension wishbones & brake-duct heat glow (rows 3-6, cols 5..8 & 16..19)
-  if (sy >= 3 && sy <= 6 && ((sx >= 5 && sx <= 8) || (sx >= 16 && sx <= 19))) {
-    // Inner brake disc heat highlight during heavy apex braking
-    if (isBraking && (sy === 4 || sy === 5) && (sx === 5 || sx === 19)) {
-      return {
-        char: '*',
-        color: p.redBright,
-        alpha: 0.65 + 0.35 * brakePulse,
-      };
-    }
-    if (ch === '=' && sy === 3) {
-      return { char: ch, color: sx < CENTER_COL ? p.redShadow : p.redPrimary, alpha: 0.9 };
-    }
-    if (ch === '/' || ch === '\\' || ch === '-' || ch === '=') {
-      return { char: ch, color: p.suspension, alpha: 0.84 };
-    }
-    if (ch === '|') {
-      return { char: ch, color: p.cockpitFrame, alpha: 0.9 };
-    }
+  // Twin-element front wing sweeps forward near the center splitter
+  if (v > 0.66) {
+    const centerBias = 1.0 - clamp(dxCenter / 0.5, 0, 1);
+    return 0.16 + 0.22 * centerBias;
   }
 
-  // 4. Central faceted V-nose cone (left shadow, red ridge, single unbroken white specular blade, coral bevel)
-  if (sy >= 2 && sy <= 9 && sx >= 9 && sx <= 15) {
-    const isNoseCore =
-      (sy === 2 && sx >= 9 && sx <= 15) ||
-      (sy >= 3 && sy <= 5 && sx >= 9 && sx <= 15) ||
-      (sy === 6 && sx >= 9 && sx <= 15) ||
-      (sy === 7 && sx >= 10 && sx <= 14) ||
-      (sy === 8 && sx >= 11 && sx <= 13) ||
-      (sy === 9 && sx === 12);
-
-    if (isNoseCore) {
-      // Single bold white specular blade tapering toward nose tip (matches brand mark)
-      const isWhiteBlade =
-        (sy >= 2 && sy <= 4 && sx === 13) ||
-        (sy >= 5 && sy <= 6 && (sx === 12 || sx === 13)) ||
-        (sy >= 7 && sy <= 8 && sx === 12);
-      if (isWhiteBlade) {
-        return { char: ch, color: p.whitePrimary, alpha: 0.98 };
-      }
-      // Coral bevel facet immediately right of white blade
-      const isCoralFacet =
-        (sy >= 2 && sy <= 5 && sx === 14) ||
-        (sy >= 6 && sy <= 7 && sx === 13);
-      if (isCoralFacet) {
-        return { char: ch, color: p.redCoral, alpha: 0.94 };
-      }
-      // Left dark shadow bevel
-      if (sx <= 10 || (sx === 11 && sy >= 4 && sy <= 7)) {
-        return { char: ch, color: p.redShadow, alpha: 0.96 };
-      }
-      // Nose tip V
-      if (sy === 9 && sx === 12) {
-        return { char: ch, color: p.redBright, alpha: 1 };
-      }
-      return { char: ch, color: p.redPrimary, alpha: 0.96 };
-    }
+  // Front slick tires curve outward near the leading tread
+  if ((u < 0.23 || u > 0.77) && v >= 0.29 && v <= 0.72) {
+    const tireMidU = u < 0.5 ? 0.14 : 0.86;
+    const crown = 1.0 - clamp(Math.abs(u - tireMidU) / 0.09, 0, 1);
+    return 0.05 + 0.14 * crown;
   }
 
-  // 5. Twin-element front wing & lower V-splitter (rows 7-10)
-  if (sy >= 7 && sy <= 10) {
-    if (sy === 10) {
-      if (ch === '+') return { char: ch, color: p.redPrimary, alpha: 0.95 };
-      if (ch === '=') return { char: ch, color: p.redShadow, alpha: 0.9 };
-      return { char: ch, color: p.cockpitFrame, alpha: 0.9 };
-    }
-    if (ch === '|' || ch === '.') {
-      return { char: ch, color: p.tireRim, alpha: 0.92 };
-    }
-    if (ch === '+') {
-      return { char: ch, color: p.redBright, alpha: 0.98 };
-    }
-    return { char: ch, color: p.redPrimary, alpha: 0.95 };
-  }
-
-  // Shoulder curves on row 2
-  if (sy === 2) {
-    return {
-      char: ch,
-      color: sx < CENTER_COL ? p.redShadow : p.redPrimary,
-      alpha: 0.94,
-    };
-  }
-
-  return { char: ch, color: p.redPrimary, alpha: 0.9 };
+  // Sidepods, air intakes, and suspension arms
+  return -0.06 + 0.12 * clamp(1.0 - dxCenter * 1.4, 0, 1);
 }
 
-export function computeTelemetryFrame(
-  colsInput: number,
-  rowsInput: number,
-  timeSec: number,
-  pointerNorm = 0,
-  theme: TelemetryTheme = 'dark'
-): TelemetryFrame {
-  const cols = Math.max(32, Math.floor(colsInput));
-  const rows = Math.max(16, Math.floor(rowsInput));
-  const p = theme === 'light' ? LIGHT_PALETTE : DARK_PALETTE;
-  const safePointer = clamp(Number.isFinite(pointerNorm) ? pointerNorm : 0, -1, 1);
+/** Samples opaque silhouette pixels and Sobel contours from the F1 artwork into 3D particle buffers. */
+export function extractCarParticles(imageData: ImageData): ParticleBufferSet {
+  const { width, height, data } = imageData;
+  const lum = new Float32Array(width * height);
 
-  const { speedKmh, sector, isBraking, airflowPhase } = getTelemetryState(timeSec);
-  const brakePulse = 0.5 + 0.5 * Math.sin(timeSec * 16.0);
+  for (let i = 0; i < width * height; i++) {
+    const off = i * 4;
+    const alpha = data[off + 3]! / 255;
+    const luma = (data[off]! * 0.299 + data[off + 1]! * 0.587 + data[off + 2]! * 0.114) / 255;
+    lum[i] = luma * alpha + 0.18 * alpha;
+  }
 
-  // Subtle horizontal camera lean from pointer + gentle track breathing
-  const subtleTrackLean = 1.2 * Math.sin((timeSec * Math.PI * 2) / 9.0);
-  const offsetX = clamp(Math.round(subtleTrackLean + safePointer * 2.5), -4, 4);
+  // Pre-allocate upper bound then trim to exact emitted particle count
+  const maxParticles = Math.min(11500, width * height);
+  const posSize = new Float32Array(maxParticles * 4);
+  const colorAlpha = new Float32Array(maxParticles * 4);
+  const meta = new Float32Array(maxParticles * 4);
 
-  const carLeft = clamp(
-    Math.round((cols - SPRITE_W) * 0.5) + offsetX,
-    2,
-    Math.max(2, cols - SPRITE_W - 2)
-  );
-  const carTop = clamp(Math.round((rows - SPRITE_H) * 0.5), 1, Math.max(1, rows - SPRITE_H - 1));
-  const carBottom = carTop + SPRITE_H - 1;
+  let count = 0;
 
-  // Radial wind-tunnel stagnation point anchored at the nosecone tip
-  const originX = carLeft + CENTER_COL;
-  const originY = carTop + 5.5;
-  const speedNorm = clamp((speedKmh - 210) / 140, 0.2, 1);
+  for (let y = 1; y < height - 1 && count < maxParticles; y++) {
+    for (let x = 1; x < width - 1 && count < maxParticles; x++) {
+      const idx = y * width + x;
+      const off = idx * 4;
+      const a = data[off + 3]!;
+      if (a < 50) continue;
 
-  const cells: TelemetryCell[] = new Array(cols * rows);
+      const r = data[off]! / 255;
+      const g = data[off + 1]! / 255;
+      const b = data[off + 2]! / 255;
+      const rawLuma = r * 0.299 + g * 0.587 + b * 0.114;
 
-  for (let row = 0; row < rows; row++) {
-    for (let col = 0; col < cols; col++) {
-      const idx = row * cols + col;
+      // 3x3 Sobel edge detection combining luminance and silhouette alpha
+      const tl = lum[(y - 1) * width + (x - 1)]!;
+      const t = lum[(y - 1) * width + x]!;
+      const tr = lum[(y - 1) * width + (x + 1)]!;
+      const l = lum[y * width + (x - 1)]!;
+      const ri = lum[y * width + (x + 1)]!;
+      const bl = lum[(y + 1) * width + (x - 1)]!;
+      const bo = lum[(y + 1) * width + x]!;
+      const br = lum[(y + 1) * width + (x + 1)]!;
 
-      // 1. Front-facing F1 monoposto sprite
-      if (row >= carTop && row <= carBottom && col >= carLeft && col < carLeft + SPRITE_W) {
-        const sx = col - carLeft;
-        const sy = row - carTop;
-        const ch = SPRITE_ROWS[sy]![sx]!;
-        if (ch !== ' ') {
-          cells[idx] = colorizeSpriteCell(ch, sx, sy, isBraking, brakePulse, p);
-          continue;
-        }
+      const gx = -tl - 2 * l - bl + tr + 2 * ri + br;
+      const gy = -tl - 2 * t - tr + bl + 2 * bo + br;
+      const edgeMag = clamp(Math.hypot(gx, gy) / 1.35, 0, 1);
+
+      const u = (x + 0.5) / width;
+      const v = (y + 0.5) / height;
+      const nx = u * 2 - 1;
+      const ny = 1 - v * 2;
+
+      const isWhiteBlade = r > 0.78 && g > 0.78 && b > 0.78 && Math.abs(nx) < 0.22;
+      const isRedBody = r - Math.max(g, b) > 0.14;
+      const isDarkCarbon = rawLuma < 0.24 && !isRedBody;
+      const isEdge = edgeMag > 0.24;
+
+      const rand = hash2d(x, y, 1);
+      const rand2 = hash2d(x, y, 2);
+
+      // Keep crisp contours and white nose blade dense, thin interior carbon/red pixels
+      let keepProb = 0.24;
+      if (isWhiteBlade) keepProb = 0.85;
+      else if (isEdge) keepProb = 0.92;
+      else if (isRedBody) keepProb = 0.44;
+      else if (isDarkCarbon) keepProb = 0.18;
+
+      if (rand > keepProb) continue;
+
+      const z = estimateCarDepthZ(u, v, isWhiteBlade);
+      const jitterX = (rand - 0.5) * (2.0 / width);
+      const jitterY = (rand2 - 0.5) * (2.0 / height);
+
+      let kind = 0;
+      let size = 1.9 + rand2 * 1.4;
+      let cr = r;
+      let cg = g;
+      let cb = b;
+      let calpha = 0.78;
+
+      if (isWhiteBlade) {
+        kind = 1;
+        size = 2.2 + rand2 * 2.0;
+        cr = 1.0;
+        cg = 0.96;
+        cb = 0.97;
+        calpha = 0.92;
+      } else if (isEdge && (Math.abs(nx) > 0.58 || ny < -0.32 || v < 0.26) && hash2d(x, y, 3) < 0.16) {
+        // Detached wingtip & tire shoulder vortex trail sparks
+        kind = 2;
+        size = 2.0 + rand2 * 1.8;
+        cr = isDarkCarbon ? 0.92 : 1.0;
+        cg = isDarkCarbon ? 0.72 : 0.34;
+        cb = isDarkCarbon ? 0.78 : 0.3;
+        calpha = 0.88;
+      } else if (isEdge && isDarkCarbon) {
+        // Crisp chrome-silver silhouette outline along carbon tires and endplates
+        size = 2.1 + rand2 * 1.5;
+        cr = 0.84;
+        cg = 0.87;
+        cb = 0.95;
+        calpha = 0.74;
+      } else if (isEdge && isRedBody) {
+        size = 2.2 + rand2 * 1.7;
+        cr = 1.0;
+        cg = 0.24;
+        cb = 0.26;
+        calpha = 0.9;
+      } else if (isRedBody) {
+        const coralMix = clamp(b * 0.3 + g * 0.7, 0, 0.55);
+        cr = 0.94 + 0.06 * coralMix;
+        cg = 0.09 + 0.34 * coralMix;
+        cb = 0.16 + 0.2 * coralMix;
+        calpha = 0.55 + 0.25 * rand;
+      } else {
+        // Dark carbon subtle gunmetal twinkle
+        size = 1.5 + rand2 * 1.1;
+        cr = 0.36;
+        cg = 0.38;
+        cb = 0.45;
+        calpha = 0.38 + 0.18 * rand;
       }
 
-      // 2. Radial CFD wind-tunnel streamlines flowing outward from nosecone
-      const dx = (col - originX) * 0.62 - safePointer * 1.4;
-      const dy = row - originY;
-      const radialDist = Math.sqrt(dx * dx + dy * dy);
-      const angle = Math.atan2(dy, dx);
+      const p4 = count * 4;
+      posSize[p4] = nx + jitterX;
+      posSize[p4 + 1] = ny + jitterY;
+      posSize[p4 + 2] = z;
+      posSize[p4 + 3] = size;
 
-      // Quantized angular ray lanes + radially outward traveling pulse
-      const rayBand = Math.abs(Math.sin(angle * 7.0 + safePointer * 0.35));
-      const wave = 0.5 + 0.5 * Math.sin(radialDist * 0.92 - airflowPhase * (0.75 + 0.45 * speedNorm));
-      const jitter = hash2d(col, row + Math.floor(airflowPhase * 0.6));
-      const energy = wave * (0.55 + 0.45 * rayBand) * speedNorm;
+      colorAlpha[p4] = cr;
+      colorAlpha[p4 + 1] = cg;
+      colorAlpha[p4 + 2] = cb;
+      colorAlpha[p4 + 3] = calpha;
 
-      // Ground-effect & aero pressure deflection around front wingtips (kept quiet so wing reads cleanly)
-      const nearWing =
-        row >= carTop + 6 &&
-        row <= carBottom + 1 &&
-        Math.abs(col - originX) >= 13 &&
-        Math.abs(col - originX) <= 17;
+      meta[p4] = hash2d(x, y, 4);
+      meta[p4 + 1] = 0.45 + 0.55 * hash2d(x, y, 5);
+      meta[p4 + 2] = kind;
+      meta[p4 + 3] = Math.atan2(ny, nx);
 
-      if (nearWing && wave > 0.58) {
-        const sideChar = col < originX ? (row < originY + 3 ? '/' : '-') : row < originY + 3 ? '\\' : '-';
-        const isTipAccent = Math.abs(col - originX) === 13 && wave > 0.86;
-        cells[idx] = {
-          char: wave > 0.78 ? sideChar : ':',
-          color: isTipAccent ? p.redPrimary : p.flowBright,
-          alpha: clamp(0.2 + 0.34 * wave, 0.16, 0.56),
-        };
-        continue;
-      }
-
-      // Outer radial speed streaks
-      if (radialDist > 6.5 && rayBand > 0.86 && wave > 0.62) {
-        let streamChar = '·';
-        if (Math.abs(dx) > Math.abs(dy) * 1.3) {
-          streamChar = wave > 0.82 ? '-' : ':';
-        } else if (dx * dy > 0) {
-          streamChar = '\\';
-        } else if (dx * dy < 0) {
-          streamChar = '/';
-        } else {
-          streamChar = '|';
-        }
-
-        const isRedStreak = isBraking ? radialDist < 12 && wave > 0.8 : wave > 0.88 && jitter > 0.55;
-        cells[idx] = {
-          char: streamChar,
-          color: isRedStreak ? p.redPrimary : wave > 0.76 ? p.flowBright : p.flowMid,
-          alpha: clamp(0.18 + 0.38 * energy, 0.14, isRedStreak ? 0.62 : 0.48),
-        };
-        continue;
-      }
-
-      if (energy > 0.46 && jitter > 0.32) {
-        cells[idx] = {
-          char: energy > 0.62 ? ':' : '·',
-          color: p.flowDim,
-          alpha: clamp(0.14 + 0.22 * energy, 0.1, 0.34),
-        };
-        continue;
-      }
-
-      if ((col + row) % 5 === 0 && jitter > 0.7) {
-        cells[idx] = {
-          char: '.',
-          color: p.flowDim,
-          alpha: 0.14,
-        };
-        continue;
-      }
-
-      cells[idx] = {
-        char: ' ',
-        color: p.flowDim,
-        alpha: 0,
-      };
+      count++;
     }
   }
 
   return {
-    cols,
-    rows,
-    cells,
-    speedKmh,
-    sector,
-    isBraking,
+    count,
+    posSize: posSize.subarray(0, count * 4),
+    colorAlpha: colorAlpha.subarray(0, count * 4),
+    meta: meta.subarray(0, count * 4),
+  };
+}
+
+/** Generates ~4,800 Astra-style curved-horizon starlight and perspective slipstream particles. */
+export function createCosmosParticles(count = 4800): ParticleBufferSet {
+  const safeCount = Math.max(500, Math.floor(count));
+  const posSize = new Float32Array(safeCount * 4);
+  const colorAlpha = new Float32Array(safeCount * 4);
+  const meta = new Float32Array(safeCount * 4);
+
+  for (let i = 0; i < safeCount; i++) {
+    const r1 = hash2d(i, 11, 7);
+    const r2 = hash2d(i, 23, 13);
+    const r3 = hash2d(i, 37, 19);
+    const r4 = hash2d(i, 53, 29);
+    const r5 = hash2d(i, 71, 31);
+
+    const isSlipstream = i >= Math.floor(safeCount * 0.72);
+    let x: number;
+    let y: number;
+    let z: number;
+    let size: number;
+    let alpha: number;
+    let kind: number;
+
+    if (!isSlipstream) {
+      // Kind 3: Astra curved galaxy horizon canopy + sparse high field stars
+      kind = 3;
+      x = (r1 * 2 - 1) * 1.18;
+      const domeArc = -0.18 - 0.36 * x * x;
+      const inDenseBelt = r2 < 0.74;
+      if (inDenseBelt) {
+        const gauss = ((r3 + r4) * 0.5 - 0.5) * 0.62;
+        y = domeArc + gauss;
+      } else {
+        y = -0.85 + r3 * 1.82;
+      }
+      z = (r5 - 0.5) * 0.9;
+      size = inDenseBelt ? 1.3 + r5 * 2.4 : 1.1 + r5 * 2.0;
+      alpha = inDenseBelt ? 0.32 + 0.52 * r3 : 0.16 + 0.4 * r4;
+    } else {
+      // Kind 4: Forward perspective slipstream particles rushing from behind the car
+      kind = 4;
+      const angle = (r1 * 2 - 1) * Math.PI;
+      const ringRadius = 0.24 + r2 * 0.95;
+      x = Math.cos(angle) * ringRadius * 1.25;
+      y = -0.32 + Math.sin(angle) * ringRadius * 0.55;
+      z = r3;
+      size = 1.4 + r4 * 2.2;
+      alpha = 0.4 + 0.5 * r5;
+    }
+
+    // Palette split: ~55% starlight white/pale silver, ~30% crimson/scarlet, ~15% warm amber-coral
+    let cr: number;
+    let cg: number;
+    let cb: number;
+    if (r4 < 0.55) {
+      cr = 0.95;
+      cg = 0.97;
+      cb = 1.0;
+    } else if (r4 < 0.85) {
+      cr = 1.0;
+      cg = 0.2 + 0.14 * r5;
+      cb = 0.26 + 0.12 * r3;
+    } else {
+      cr = 1.0;
+      cg = 0.68 + 0.14 * r5;
+      cb = 0.52 + 0.14 * r2;
+    }
+
+    const p4 = i * 4;
+    posSize[p4] = x;
+    posSize[p4 + 1] = y;
+    posSize[p4 + 2] = z;
+    posSize[p4 + 3] = size;
+
+    colorAlpha[p4] = cr;
+    colorAlpha[p4 + 1] = cg;
+    colorAlpha[p4 + 2] = cb;
+    colorAlpha[p4 + 3] = alpha;
+
+    meta[p4] = r3;
+    meta[p4 + 1] = 0.4 + 0.6 * r5;
+    meta[p4 + 2] = kind;
+    meta[p4 + 3] = Math.atan2(y + 0.32, x);
+  }
+
+  return {
+    count: safeCount,
+    posSize,
+    colorAlpha,
+    meta,
   };
 }
