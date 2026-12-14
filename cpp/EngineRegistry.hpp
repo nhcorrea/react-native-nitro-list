@@ -191,7 +191,6 @@ struct EngineCoreState {
 
     const bool nativeSync = std::isfinite(jsLatencyMs) && jsLatencyMs < 0.0;
     const bool jsSlow = !nativeSync && std::isfinite(jsLatencyMs) && jsLatencyMs > 22.0;
-    const double slowRefillScale = jsLatencyMs > 40.0 ? 1.85 : 1.55;
 
     const bool allowHysteresis = !nativeSync || numColumns <= 1;
     const bool directionalJsx = !nativeSync && (jsSlow || std::abs(velocityDpS) > 200.0);
@@ -206,7 +205,7 @@ struct EngineCoreState {
         triggerMargin = drawDistance * 0.25;
       } else if (jsSlow) {
         const double leadSec = std::min(0.160, (jsLatencyMs + 28.0) / 1000.0);
-        const double maxMargin = drawDistance * slowRefillScale * 0.92;
+        const double maxMargin = drawDistance * 1.70;
         triggerMargin = std::min(maxMargin, std::max(drawDistance * 0.85, std::abs(velocityDpS) * leadSec));
       } else {
         const double frameStep = std::min(drawDistance * 0.90, std::abs(velocityDpS) * 0.028);
@@ -236,9 +235,9 @@ struct EngineCoreState {
         // Shift the 2*drawDistance overscan window in the scroll direction so passed trailing
         // rows are recycled into incoming leading rows WITHOUT inflating the slot pool (eliminates
         // mid-fling Fabric CREATE storms that trigger SurfaceFlinger 2-buffer stuffing!).
-        const double behindBuf = jsSlow ? drawDistance * 0.25 : drawDistance * 0.35;
-        const double aheadBuf =
-            jsSlow ? drawDistance * (slowRefillScale * 1.25) : drawDistance * 1.65;
+        // Keep behindBuf + aheadBuf == 2.00 * drawDistance even under jsSlow stalls!
+        const double behindBuf = jsSlow ? drawDistance * 0.15 : drawDistance * 0.35;
+        const double aheadBuf = jsSlow ? drawDistance * 1.85 : drawDistance * 1.65;
         const double topBuf = scrollDir >= 0 ? behindBuf : aheadBuf;
         const double botBuf = scrollDir >= 0 ? aheadBuf : behindBuf;
         range = core.getEngagedRangeDirectional(scrollOffset, vp, topBuf, botBuf);
