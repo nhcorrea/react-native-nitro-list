@@ -93,12 +93,18 @@ if (!existsSync(distDir)) {
 
 // 1. Verify root build outputs
 const homeHtml = readNonEmptyText('index.html');
+const notFoundHtml = readNonEmptyText('404.html');
 const sitemapXml = readNonEmptyText('sitemap-index.xml');
+const sitemapUrlsXml = readNonEmptyText('sitemap-0.xml');
 const robotsTxt = readNonEmptyText('robots.txt');
 const llmsTxt = readNonEmptyText('llms.txt');
 const llmsFullTxt = readNonEmptyText('llms-full.txt');
 const llmsSmallTxt = readNonEmptyText('llms-small.txt');
+readNonEmptyText('site.webmanifest');
 verifyPng('og-image.png');
+verifyPng('favicon-48x48.png');
+verifyPng('favicon-96x96.png');
+verifyPng('apple-touch-icon.png');
 
 if (robotsTxt) {
   for (const token of ['Allow: /', 'Sitemap:', 'llms.txt']) {
@@ -112,19 +118,43 @@ if (sitemapXml && !sitemapXml.includes('sitemap-0.xml')) {
   fail('dist/sitemap-index.xml does not reference sitemap-0.xml');
 }
 
+if (sitemapUrlsXml) {
+  if (!sitemapUrlsXml.includes('<lastmod>')) {
+    fail('dist/sitemap-0.xml is missing <lastmod> timestamps');
+  }
+  if (sitemapUrlsXml.includes('/404')) {
+    fail('dist/sitemap-0.xml should exclude 404 route');
+  }
+}
+
+if (notFoundHtml) {
+  if (!notFoundHtml.includes('noindex, nofollow')) {
+    fail('dist/404.html is missing "noindex, nofollow" robots directive');
+  }
+  for (const unwanted404 of ['/og/404.png', '/404.md', 'TechArticle', 'rel="canonical"']) {
+    if (notFoundHtml.includes(unwanted404)) {
+      fail(`dist/404.html should not include "${unwanted404}"`);
+    }
+  }
+}
+
 if (homeHtml) {
   for (const token of [
+    '<title>NitroList — C++-powered lists for React Native</title>',
     'rel="canonical"',
+    'property="og:type" content="website"',
     'property="og:image"',
     '/og-image.png',
     'application/ld+json',
     'SoftwareSourceCode',
+    'SoftwareApplication',
+    '"sameAs"',
     'nl-hero-cinema',
     'nitro-hero-stage',
     'data-hero-canvas',
     'data-car-src',
     '<noscript>',
-    'C++ lists for React Native.',
+    'C++-powered lists for React Native.',
     'nl-editorial-grid',
     'nl-landing-header',
     'nl-landing-cta',
@@ -138,6 +168,7 @@ if (homeHtml) {
     }
   }
   for (const unwanted of [
+    '| NitroList</title>',
     'Only requires',
     'iOS &amp; Android Fabric',
     '#eab308',
@@ -266,6 +297,14 @@ for (const slug of docSlugs) {
       if (!html.includes(token)) {
         fail(`dist/${htmlRel} is missing "${token}"`);
       }
+    }
+    const descMatch = html.match(/<meta name="description" content="([^"]*)"/);
+    if (!descMatch) {
+      fail(`dist/${htmlRel} is missing <meta name="description">`);
+    } else if (descMatch[1].length > 160) {
+      fail(
+        `dist/${htmlRel} <meta name="description"> is ${descMatch[1].length} chars (> 160)`
+      );
     }
     const siteSearchCount = countOccurrences(html, '<site-search');
     if (siteSearchCount !== 1) {

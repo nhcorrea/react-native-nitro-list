@@ -1,5 +1,4 @@
 ---
-import Default from '@astrojs/starlight/components/Head.astro';
 import {
   AUTHOR_NAME,
   DEFAULT_DESCRIPTION,
@@ -7,6 +6,7 @@ import {
   DOC_SECTIONS,
   GITHUB_URL,
   LICENSE_NAME,
+  NPM_URL,
   PACKAGE_NAME,
   PACKAGE_VERSION,
   SITE_TITLE,
@@ -14,22 +14,53 @@ import {
   findSectionForSlug,
 } from '../config/site';
 
-const { entry, id } = Astro.locals.starlightRoute;
+const { entry, head, id } = Astro.locals.starlightRoute;
 const cleanId = id === 'index' ? '' : id.replace(/^\/+|\/+$/g, '');
 const isHome = cleanId === '';
+const is404 = cleanId === '404' || cleanId.endsWith('/404') || entry.id === '404';
 
 const pageTitle = entry.data.title || SITE_TITLE;
+const homeFullTitle = pageTitle.startsWith(SITE_TITLE) ? pageTitle : `${SITE_TITLE} — ${pageTitle}`;
 const pageDescription = entry.data.description || DEFAULT_DESCRIPTION;
 const canonicalUrl = isHome ? `${SITE_URL}/` : `${SITE_URL}/${cleanId}/`;
 const ogImageUrl = isHome ? `${SITE_URL}/og-image.png` : `${SITE_URL}/og/${cleanId}.png`;
 const ogImageAlt = `${pageTitle} — ${SITE_TITLE} (${PACKAGE_NAME})`;
-const markdownUrl = isHome ? null : `${SITE_URL}/${cleanId}.md`;
+const markdownUrl = isHome || is404 ? null : `${SITE_URL}/${cleanId}.md`;
+const buildDate = new Date().toISOString().slice(0, 10);
+
+const headEntries = head
+  .filter((item) => {
+    if (!is404) return true;
+    if (item.tag === 'link' && item.attrs?.rel === 'canonical') return false;
+    if (
+      item.tag === 'meta' &&
+      (item.attrs?.property === 'og:url' ||
+        item.attrs?.property === 'og:type' ||
+        item.attrs?.property === 'og:title')
+    ) {
+      return false;
+    }
+    return true;
+  })
+  .map((item) => {
+    if (!isHome) return item;
+    if (item.tag === 'title') {
+      return { ...item, content: homeFullTitle };
+    }
+    if (item.tag === 'meta' && item.attrs?.property === 'og:type') {
+      return { ...item, attrs: { ...item.attrs, content: 'website' } };
+    }
+    if (item.tag === 'meta' && item.attrs?.property === 'og:title') {
+      return { ...item, attrs: { ...item.attrs, content: homeFullTitle } };
+    }
+    return item;
+  });
 
 const mergedKeywords = Array.from(
   new Set([...(entry.data.keywords ?? []), ...DEFAULT_KEYWORDS])
 ).join(', ');
 
-const matchedSection = !isHome ? findSectionForSlug(cleanId) : undefined;
+const matchedSection = !isHome && !is404 ? findSectionForSlug(cleanId) : undefined;
 const sectionLabel = entry.data.section ?? matchedSection?.label;
 
 const homeGraph = {
@@ -39,12 +70,13 @@ const homeGraph = {
       '@type': 'WebSite',
       '@id': `${SITE_URL}/#website`,
       name: SITE_TITLE,
+      alternateName: PACKAGE_NAME,
       url: `${SITE_URL}/`,
       description: DEFAULT_DESCRIPTION,
       inLanguage: 'en',
     },
     {
-      '@type': 'SoftwareSourceCode',
+      '@type': ['SoftwareSourceCode', 'SoftwareApplication'],
       '@id': `${SITE_URL}/#software`,
       name: PACKAGE_NAME,
       alternateName: 'react-native-nitro-list',
@@ -52,9 +84,19 @@ const homeGraph = {
       description: DEFAULT_DESCRIPTION,
       url: `${SITE_URL}/`,
       codeRepository: GITHUB_URL,
+      sameAs: [GITHUB_URL, NPM_URL],
       license: `https://opensource.org/licenses/${LICENSE_NAME}`,
+      applicationCategory: 'DeveloperApplication',
+      operatingSystem: 'iOS, Android',
       programmingLanguage: ['TypeScript', 'C++', 'Swift', 'Kotlin'],
       runtimePlatform: 'React Native (iOS and Android, New Architecture / Fabric)',
+      softwareRequirements:
+        'React Native New Architecture (Fabric), react-native-nitro-modules >= 0.37.2',
+      offers: {
+        '@type': 'Offer',
+        price: '0',
+        priceCurrency: 'USD',
+      },
       author: {
         '@type': 'Person',
         name: AUTHOR_NAME,
@@ -90,7 +132,7 @@ if (sectionLabel && matchedSection) {
     name: pageTitle,
     item: canonicalUrl,
   });
-} else if (!isHome) {
+} else if (!isHome && !is404) {
   breadcrumbItems.push({
     '@type': 'ListItem',
     position: 2,
@@ -103,12 +145,21 @@ const docGraphItems: Record<string, unknown>[] = [
   {
     '@type': 'TechArticle',
     '@id': `${canonicalUrl}#article`,
+    mainEntityOfPage: {
+      '@type': 'WebPage',
+      '@id': canonicalUrl,
+    },
     headline: pageTitle,
     description: pageDescription,
     url: canonicalUrl,
     image: ogImageUrl,
+    dateModified: buildDate,
     inLanguage: 'en',
     author: {
+      '@type': 'Person',
+      name: AUTHOR_NAME,
+    },
+    publisher: {
       '@type': 'Person',
       name: AUTHOR_NAME,
     },
@@ -145,42 +196,51 @@ if (entry.data.faq && entry.data.faq.length > 0) {
   });
 }
 
-const docGraph = {
-  '@context': 'https://schema.org',
-  '@graph': docGraphItems,
-};
-
-const jsonLd = isHome ? homeGraph : docGraph;
+const jsonLd = isHome ? homeGraph : { '@context': 'https://schema.org', '@graph': docGraphItems };
 void DOC_SECTIONS;
 ---
 
-<Default><slot /></Default>
+{headEntries.map(({ tag: Tag, attrs, content }) => <Tag {...attrs} set:html={content} />)}
 
-<meta name="keywords" content={mergedKeywords} />
-<meta name="author" content={AUTHOR_NAME} />
+<link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+<link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+<link rel="manifest" href="/site.webmanifest" />
 <meta name="theme-color" content="#09090b" />
 
-<meta property="og:image" content={ogImageUrl} />
-<meta property="og:image:width" content="1200" />
-<meta property="og:image:height" content="630" />
-<meta property="og:image:alt" content={ogImageAlt} />
-
-<meta name="twitter:title" content={`${pageTitle} | ${SITE_TITLE}`} />
-<meta name="twitter:description" content={pageDescription} />
-<meta name="twitter:image" content={ogImageUrl} />
-<meta name="twitter:image:alt" content={ogImageAlt} />
-
-<link rel="alternate" type="text/plain" title="LLMs.txt Index" href="/llms.txt" />
-<link rel="alternate" type="text/plain" title="LLMs Full Documentation" href="/llms-full.txt" />
 {
-  markdownUrl && (
-    <link
-      rel="alternate"
-      type="text/markdown"
-      title={`${pageTitle} (Markdown)`}
-      href={markdownUrl}
-    />
+  is404 ? (
+    <meta name="robots" content="noindex, nofollow" />
+  ) : (
+    <>
+      <meta name="keywords" content={mergedKeywords} />
+      <meta name="author" content={AUTHOR_NAME} />
+
+      <meta property="og:image" content={ogImageUrl} />
+      <meta property="og:image:width" content="1200" />
+      <meta property="og:image:height" content="630" />
+      <meta property="og:image:alt" content={ogImageAlt} />
+
+      <meta
+        name="twitter:title"
+        content={isHome ? homeFullTitle : `${pageTitle} | ${SITE_TITLE}`}
+      />
+      <meta name="twitter:description" content={pageDescription} />
+      <meta name="twitter:image" content={ogImageUrl} />
+      <meta name="twitter:image:alt" content={ogImageAlt} />
+
+      <link rel="alternate" type="text/plain" title="LLMs.txt Index" href="/llms.txt" />
+      <link rel="alternate" type="text/plain" title="LLMs Full Documentation" href="/llms-full.txt" />
+      {markdownUrl && (
+        <link
+          rel="alternate"
+          type="text/markdown"
+          title={`${pageTitle} (Markdown)`}
+          href={markdownUrl}
+        />
+      )}
+
+      <script is:inline type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
+    </>
   )
 }
-
-<script is:inline type="application/ld+json" set:html={JSON.stringify(jsonLd)} />

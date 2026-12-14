@@ -1,9 +1,9 @@
 ---
-title: NitroList — C++ lists for React Native
+title: C++-powered lists for React Native
 description: Drop-in FlatList replacement for React Native with shared C++ layout, UI-thread recycling, and opt-in zero-JS native templates.
 template: splash
 hero:
-  title: C++ lists for React Native.
+  title: C++-powered lists for React Native.
   tagline: Drop-in FlatList replacement with UI-thread recycling and opt-in zero-JS native templates.
   actions:
     - text: Get Started
@@ -16,7 +16,7 @@ hero:
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-## Drop-in JSX or zero-JS native views
+## Drop-in React Native FlatList replacement
 
 <Tabs>
   <TabItem label="JSX Drop-in">
@@ -115,7 +115,7 @@ const nativeTemplate: NativeTemplateConfig<Item> = {
   </div>
 </div>
 
-## Paired benchmark snapshot
+## NitroList vs FlashList & LegendList benchmarks
 
 Measured across 5 alternating repetitions on Android 13 (`arm64-v8a` release APK) with Linux `simpleperf` and Android `FrameTimeline`:
 

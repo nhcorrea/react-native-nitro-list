@@ -7,6 +7,11 @@ keywords:
   - nitrolist vs flashlist vs legendlist
   - simpleperf android benchmark
   - 100k items flatlist replacement
+faq:
+  - question: How were the NitroList benchmarks measured?
+    answer: Each scenario was run across 5 alternating paired repetitions on a low-end Android 13 arm64-v8a release APK using Linux simpleperf hardware instruction counters and Android FrameTimeline.
+  - question: When should I use default JSX mode versus opt-in nativeTemplate?
+    answer: Default JSX renderItem works for any React component tree with substantially lower JS instructions than FlatList or FlashList; opt-in nativeTemplate renders directly on Android Views and iOS UIKit with zero JS calls during scroll and holds 0.0% blank frames even during 100 ms JS thread freezes.
 ---
 
 import { Aside } from '@astrojs/starlight/components';

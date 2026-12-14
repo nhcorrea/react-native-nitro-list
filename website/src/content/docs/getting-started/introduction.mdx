@@ -1,12 +1,17 @@
 ---
 title: Introduction
-description: Learn how NitroList uses a shared C++ LayoutCore, SlotPool recycling, a UI-thread native scroll host, and opt-in zero-JS templates to replace FlatList on React Native New Architecture.
+description: Shared C++ LayoutCore, UI-thread native host, and opt-in zero-JS templates to replace FlatList on React Native New Architecture.
 section: Getting Started
 keywords:
   - nitro list architecture
   - c++ layout engine react native
   - react native virtualization
   - flashlist vs legendlist vs nitrolist
+faq:
+  - question: How does NitroList compare to FlatList, FlashList, and LegendList?
+    answer: NitroList moves prefix-sum layout indexing and slot pooling into shared C++ connected via Nitro Modules, pairs it with a built-in UI-thread native scroll host, and offers opt-in zero-JS nativeTemplate views on Android and iOS.
+  - question: Which parts of NitroList run in C++ versus native UIKit/Android Views or JSX?
+    answer: LayoutCore prefix sums, sparse indexing, and SlotPool recycling run in shared C++; scroll tracking, pre-draw positioning, sticky headers, and image prefetching run in Kotlin and Objective-C++/UIKit on the UI thread; React components run in standard JSX unless opt-in nativeTemplate is enabled.
 ---
 
 import { Aside } from '@astrojs/starlight/components';

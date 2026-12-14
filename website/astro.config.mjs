@@ -1,4 +1,5 @@
 import { defineConfig } from 'astro/config';
+import sitemap from '@astrojs/sitemap';
 import starlight from '@astrojs/starlight';
 import {
   DEFAULT_DESCRIPTION,
@@ -61,6 +62,10 @@ export default defineConfig({
           slug: item.slug,
         })),
       })),
+    }),
+    sitemap({
+      lastmod: new Date(),
+      filter: (page) => !page.endsWith('/404/') && !page.endsWith('/404'),
     }),
   ],
 });
