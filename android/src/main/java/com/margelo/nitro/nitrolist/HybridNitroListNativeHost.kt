@@ -375,7 +375,20 @@ private object NativeHostManager {
     var jsxDeferredTotalDp = 0.0
     var jsxDeferredVersion = -1
     var idleSettleScheduled = false
+    var pendingSyncNow = false
+    var idleRefillScheduled = false
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val idleRefillRunnable: Runnable = Runnable {
+      idleRefillScheduled = false
+      if (detached || inMomentum || abs(lastVelocityDpS) >= 30.0) return@Runnable
+      val sv = resolveScrollView() ?: return@Runnable
+      if (!NativeHostBridge.nativeIsPrewarmActive(engineId)) {
+        handleScrollChange(sv, sv.scrollX, sv.scrollY)
+      }
+      if (!inPreDraw) {
+        runPreDraw(fromLayout = false)
+      }
+    }
     private val idleSettleRunnable: Runnable = Runnable {
       idleSettleScheduled = false
       if (detached) return@Runnable
@@ -437,7 +450,7 @@ private object NativeHostManager {
     // Reusable zero-allocation UI-thread scratch buffers
     val scrollHeader = DoubleArray(10)
     var deltasBuf = IntArray(INITIAL_SLOT_CAP * 4)
-    val sizeHeader = DoubleArray(6)
+    val sizeHeader = DoubleArray(7)
     var sizeIdsBuf = IntArray(INITIAL_SLOT_CAP)
     var sizeValsBuf = DoubleArray(INITIAL_SLOT_CAP)
     var sizeGensBuf = IntArray(INITIAL_SLOT_CAP)
@@ -733,6 +746,11 @@ private object NativeHostManager {
           if (hasPendingMountWork) drainPendingRegistrations()
           if (templateEngine.isActive && !templateLoadNotified && v.width > 0 && v.height > 0 && !inPreDraw) {
             handleScrollChange(v, v.scrollX, v.scrollY)
+          } else if (pendingSyncNow && v.width > 0 && v.height > 0 && !inPreDraw) {
+            pendingSyncNow = false
+            if (!NativeHostBridge.nativeIsPrewarmActive(engineId)) {
+              handleScrollChange(v, v.scrollX, v.scrollY)
+            }
           }
           if ((preDrawDirty || pendingAwaitingGenCount > 0) && !inPreDraw) {
             runPreDraw(fromLayout = true)
@@ -760,7 +778,9 @@ private object NativeHostManager {
       )
       cachedSlotCount = existingSlots
       transformsDirty = false
-      if (existingSlots <= 0) {
+      val needsSync = existingSlots <= 0 || pendingSyncNow
+      pendingSyncNow = false
+      if (needsSync && !NativeHostBridge.nativeIsPrewarmActive(engineId)) {
         handleScrollChange(sv, sv.scrollX, sv.scrollY)
       }
       runPreDraw(fromLayout = true)
@@ -805,6 +825,11 @@ private object NativeHostManager {
         mainHandler.removeCallbacks(idleSettleRunnable)
         idleSettleScheduled = false
       }
+      if (idleRefillScheduled) {
+        mainHandler.removeCallbacks(idleRefillRunnable)
+        idleRefillScheduled = false
+      }
+      pendingSyncNow = false
       jsxDeferredContentSize = false
       jsxReportedContainerDp = 0.0
       for (i in 0..maxSlotIndex) {
@@ -1404,6 +1429,11 @@ private object NativeHostManager {
             val mvcpDeltaDp = sizeHeader[1]
             val totalSizeDp = sizeHeader[2]
             val layoutVersion = sizeHeader[3].toInt()
+            val needsIdleRefill = sizeHeader[6] != 0.0
+            if (needsIdleRefill && !inMomentum && abs(lastVelocityDpS) < 30.0 && !idleRefillScheduled && !detached) {
+              idleRefillScheduled = true
+              mainHandler.post(idleRefillRunnable)
+            }
             if (mvcpEnabled && abs(mvcpDeltaDp) > 0.1) {
               val deltaPx = mvcpDeltaDp * density
               // Route through mvcpMomentumShiftPx + foldMomentumMvcpShift even when idle so if
@@ -1747,7 +1777,12 @@ private object NativeHostManager {
       session.transformsDirty = true
       session.jsxReportedContainerDp = 0.0
       session.jsxDeferredContentSize = false
-      val sv = session.resolveScrollView() ?: return@runOnUiThread
+      val sv = session.resolveScrollView()
+      if (sv == null) {
+        session.pendingSyncNow = true
+        return@runOnUiThread
+      }
+      session.pendingSyncNow = false
       if (!NativeHostBridge.nativeIsPrewarmActive(session.engineId)) {
         session.handleScrollChange(sv, sv.scrollX, sv.scrollY)
       }

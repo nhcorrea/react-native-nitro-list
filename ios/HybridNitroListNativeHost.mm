@@ -297,6 +297,8 @@ struct IosSlotRecord {
   BOOL _jsxDeferredContentSize;
   double _jsxDeferredTotalPt;
   int32_t _jsxDeferredVersion;
+  BOOL _pendingSyncNow;
+  BOOL _idleRefillScheduled;
   std::vector<double> _offsetsBuf;
   std::vector<int32_t> _metaBuf;
   CFRunLoopObserverRef _beforeWaitingObserver;
@@ -543,7 +545,9 @@ struct IosSlotRecord {
         totalSize, stickyIndex, stickyTrans);
     prewarmBlocking = state->isJsPrewarmActiveAtOffset(curPt);
   }
-  if ((existingSlots <= 0 || _templateEngine.isActive || std::abs(curPt) > 1.0) && !prewarmBlocking) {
+  const BOOL replayPendingSync = _pendingSyncNow;
+  _pendingSyncNow = NO;
+  if ((existingSlots <= 0 || replayPendingSync || _templateEngine.isActive || std::abs(curPt) > 1.0) && !prewarmBlocking) {
     [self handleScrollOffset:sv.contentOffset force:YES];
   }
   [self ensureBeforeWaitingObserver];
@@ -634,12 +638,15 @@ struct IosSlotRecord {
     [self ensureAttachedOnMain];
   }
   if (UIScrollView* sv = _scrollView) {
+    _pendingSyncNow = NO;
     auto state = EngineRegistry::instance().find(_engineId);
     const double curPt = _horizontal ? sv.contentOffset.x : sv.contentOffset.y;
     const bool prewarmActive = (state != nullptr && state->isJsPrewarmActiveAtOffset(curPt));
     if (!prewarmActive) {
       [self handleScrollOffset:sv.contentOffset force:YES];
     }
+  } else {
+    _pendingSyncNow = YES;
   }
   [self applyPreDraw];
   [self updateDisplayLinkState];
@@ -1220,6 +1227,24 @@ struct IosSlotRecord {
           static_cast<int32_t>(sizeIds.size()), _mvcpEnabled);
       if (szRes.changed) {
         layoutChanged = YES;
+        if (szRes.needsIdleRefill && !_inMomentum && std::abs(_lastVelocity) < 30.0 &&
+            !_idleRefillScheduled && !_detached && sv != nil && !sv.isDragging && !sv.isDecelerating) {
+          _idleRefillScheduled = YES;
+          __weak NLHostSessionObjC* weakSelf = self;
+          dispatch_async(dispatch_get_main_queue(), ^{
+            NLHostSessionObjC* strongSelf = weakSelf;
+            if (strongSelf == nil) return;
+            strongSelf->_idleRefillScheduled = NO;
+            if (strongSelf.detached || strongSelf->_inMomentum || std::abs(strongSelf->_lastVelocity) >= 30.0) return;
+            UIScrollView* curSv = strongSelf.scrollView;
+            if (curSv != nil && !curSv.isDragging && !curSv.isDecelerating) {
+              [strongSelf handleScrollOffset:curSv.contentOffset force:YES];
+              if (!strongSelf->_inPreDraw) {
+                [strongSelf applyPreDraw];
+              }
+            }
+          });
+        }
         if (_mvcpEnabled && std::abs(szRes.mvcpDeltaDp) > 0.1) {
           if (_inMomentum) {
             _mvcpMomentumShift += szRes.mvcpDeltaDp;

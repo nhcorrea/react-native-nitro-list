@@ -3888,13 +3888,13 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   const initialBudgetPendingRef = useRef(false);
   const reconcileInitialSlotsSync = useStableCallback(
     stableCallbacks,
-    (engine: NitroListEngine | null) => {
+    (engine: NitroListEngine | null, force = false) => {
       if (
         !nativeHostEligible ||
         nativeTemplateActiveRef.current ||
         engine == null ||
         itemCount <= 0 ||
-        (slotStore.getSlotCount() > 0 && !initialBudgetPendingRef.current)
+        (!force && slotStore.getSlotCount() > 0 && !initialBudgetPendingRef.current)
       ) {
         return;
       }
@@ -4478,6 +4478,9 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
           }
         }
       } else if (drawDistanceChanged) {
+        if (!nativeTemplateActiveRef.current && effectiveDrawDistance > 0) {
+          reconcileInitialSlotsSyncRef.current(engine, true);
+        }
         syncNativeHostNow(hostId);
       }
     }

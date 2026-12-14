@@ -117,15 +117,17 @@ Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeApplySlotSizes(
       ids.data(), sizes.data(), gensPtr, n, applyMvcp == JNI_TRUE);
 
   if (outHeader != nullptr && env->GetArrayLength(outHeader) >= 6) {
-    jdouble header[6] = {
+    const jsize len = env->GetArrayLength(outHeader);
+    jdouble header[7] = {
         res.changed ? 1.0 : 0.0,
         static_cast<jdouble>(res.mvcpDeltaDp),
         static_cast<jdouble>(res.totalSizeDp),
         static_cast<jdouble>(res.layoutVersion),
         static_cast<jdouble>(res.stickyIndex),
         static_cast<jdouble>(res.stickyTranslateYDp),
+        res.needsIdleRefill ? 1.0 : 0.0,
     };
-    env->SetDoubleArrayRegion(outHeader, 0, 6, header);
+    env->SetDoubleArrayRegion(outHeader, 0, len >= 7 ? 7 : 6, header);
   }
 
   return res.changed ? JNI_TRUE : JNI_FALSE;
