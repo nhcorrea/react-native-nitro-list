@@ -4385,7 +4385,9 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
           nativeCarriedInPlaceRef.current = null;
           lastInPlaceFixedUpdateRef.current = false;
           slotStore.bumpItemsInRange(carried.first, carried.last, carried.previous, items);
-          syncNativeHostNow(hostId);
+          if (Platform.OS !== 'android') {
+            syncNativeHostNow(hostId);
+          }
         } else {
           lastInPlaceFixedUpdateRef.current = false;
           nativeCarriedInPlaceRef.current = null;
