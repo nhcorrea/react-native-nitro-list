@@ -4,6 +4,7 @@ import starlight from '@astrojs/starlight';
 import {
   DEFAULT_DESCRIPTION,
   DOC_SECTIONS,
+  GITHUB_URL,
   NPM_URL,
   SITE_TITLE,
   SITE_URL,
@@ -29,7 +30,13 @@ export default defineConfig({
         alt: 'NitroList',
         replacesTitle: false,
       },
-      social: [{ icon: 'npm', label: 'npm', href: NPM_URL }],
+      social: [
+        { icon: 'github', label: 'GitHub', href: GITHUB_URL },
+        { icon: 'npm', label: 'npm', href: NPM_URL },
+      ],
+      editLink: {
+        baseUrl: `${GITHUB_URL}/edit/main/website/`,
+      },
       lastUpdated: false,
       customCss: [
         '@fontsource/space-grotesk/500.css',

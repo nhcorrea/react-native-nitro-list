@@ -48,7 +48,11 @@ The site is static. The included `vercel.json` defines the build, trailing slash
 3. At the DNS provider for `nhcorrea.com`, set a CNAME for `nitrolist` to the exact target shown by Vercel for this project. Keep the root and `www` records unchanged.
 4. After DNS and TLS verification, open [the docs](https://nitrolist.nhcorrea.com/), [the sitemap](https://nitrolist.nhcorrea.com/sitemap-index.xml) and [the migration guide](https://nitrolist.nhcorrea.com/guides/upgrading-from-2x/).
 
-The GitHub release workflow publishes the npm package separately from the site. For DNS details see [Vercel's domain guide](https://vercel.com/docs/domains/working-with-domains/add-a-domain).
+Pushes limited to `website/`, the Website workflow, and Markdown or MDX files skip the npm release workflow. Use `docs(website)` for site commits. Vercel deploys the site from `main` independently of npm.
+
+The header and documentation sidebar link to GitHub and npm. The build fetches the GitHub star count once. The browser refreshes the count on page load and caches it for ten minutes per session. If GitHub is unavailable, the link stays visible and any build-time count is preserved.
+
+For DNS details see [Vercel's domain guide](https://vercel.com/docs/domains/working-with-domains/add-a-domain).
 
 ### Traffic and indexing
 

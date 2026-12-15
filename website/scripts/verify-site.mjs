@@ -99,6 +99,21 @@ const robotsTxt = readNonEmptyText('robots.txt');
 const llmsTxt = readNonEmptyText('llms.txt');
 const llmsFullTxt = readNonEmptyText('llms-full.txt');
 const llmsSmallTxt = readNonEmptyText('llms-small.txt');
+const repository = 'nhcorrea/react-native-nitro-list';
+const githubUrl = `https://github.com/${repository}`;
+const githubTokens = [
+  `href="${githubUrl}"`,
+  `data-gh-repo="${repository}"`,
+  'data-gh-stars-count',
+  `"codeRepository":"${githubUrl}"`,
+];
+for (const [file, text] of Object.entries({
+  'llms.txt': llmsTxt,
+  'llms-full.txt': llmsFullTxt,
+  'llms-small.txt': llmsSmallTxt,
+})) {
+  if (!text?.includes(githubUrl)) fail(`dist/${file} is missing the repository link`);
+}
 readNonEmptyText('site.webmanifest');
 verifyPng('og-image.png');
 const banner = join(distDir, 'images/nitrolist-banner.jpg');
@@ -163,6 +178,8 @@ if (homeHtml) {
     'nl-landing-cta',
     'nl-brand-wordmark',
     'Get started',
+    ...githubTokens,
+    'nl-landing-github',
     'href="https://www.npmjs.com/package/@nhcorrea/react-native-nitro-list"',
     'nl-landing-npm',
     'yarn add @nhcorrea/react-native-nitro-list react-native-nitro-modules',
@@ -228,9 +245,6 @@ function scanForForbiddenTerms(dir) {
       scanForForbiddenTerms(fullPath);
     } else if (/\.(astro|ts|tsx|js|mjs|mdx|md|html|css|svg|txt)$/.test(entry)) {
       const lower = readFileSync(fullPath, 'utf8').toLowerCase();
-      if (dir.startsWith(distDir) && lower.includes('github.com/nhcorrea/react-native-nitro-list')) {
-        fail(`Unexpected repository URL in ${relative(distDir, fullPath)}`);
-      }
       if (entry.endsWith('.html') && countOccurrences(lower, '<vercel-analytics') !== 1) {
         fail(`Expected one analytics component in ${relative(distDir, fullPath)}`);
       }
@@ -301,6 +315,8 @@ for (const slug of docSlugs) {
       'nl-theme-toggle',
       'nl-brand-wordmark',
       'data-nl-open-search',
+      ...githubTokens,
+      'nl-sidebar-github',
       'href="https://www.npmjs.com/package/@nhcorrea/react-native-nitro-list"',
     ]) {
       if (!html.includes(token)) {
