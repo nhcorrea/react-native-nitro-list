@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -76,6 +77,16 @@ struct EngineCoreState {
   double stickyOffsetDp = 0.0;
   double stickySizeDp = 0.0;
 
+  // The active header owns [start, end) until the layout or sticky config changes.
+  // Keep the geometry only. The push-off translation changes with every scroll.
+  struct StickyInterval {
+    int32_t version = -1;
+    int32_t count = 0;
+    int32_t index = -1;
+    double start = -std::numeric_limits<double>::infinity();
+    double end = std::numeric_limits<double>::infinity();
+  } stickyInterval;
+
   // Native MVCP anchor tracking
   bool mvcpEnabled = false;
   bool mvcpDataEnabled = true;
@@ -103,40 +114,43 @@ struct EngineCoreState {
     return itemTypes[static_cast<size_t>(index)];
   }
 
-  StickyState computeStickyLocked(double engineOffsetDp) {
+  StickyState computeStickyLocked(double engineOffsetDp, int32_t layoutVersion = -1) {
     if (stickyIndices.empty() || itemCount <= 0) {
       return StickyState{-1, stickyOffsetDp};
     }
     const double trigger = engineOffsetDp + stickyOffsetDp;
-    // Find rightmost sticky index whose offset <= trigger.
-    int32_t lo = 0;
-    int32_t hi = static_cast<int32_t>(stickyIndices.size());
-    while (lo < hi) {
-      const int32_t mid = lo + (hi - lo) / 2;
-      const int32_t idx = stickyIndices[static_cast<size_t>(mid)];
-      const double off = (idx >= 0 && idx < itemCount) ? core.getOffset(idx) : 1e30;
-      if (off <= trigger) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
-      }
-    }
-    const int32_t pos = lo - 1;
-    if (pos < 0) {
-      return StickyState{-1, stickyOffsetDp};
-    }
-    const int32_t activeIdx = stickyIndices[static_cast<size_t>(pos)];
-    double translate = stickyOffsetDp;
-    if (pos + 1 < static_cast<int32_t>(stickyIndices.size())) {
-      const int32_t nextIdx = stickyIndices[static_cast<size_t>(pos + 1)];
-      if (nextIdx >= 0 && nextIdx < itemCount) {
-        const double nextOff = core.getOffset(nextIdx);
-        const double headerH = stickySizeDp > 0.0 ? stickySizeDp : core.getSize(activeIdx);
-        const double pushTop = nextOff - engineOffsetDp - headerH;
-        if (pushTop < stickyOffsetDp) {
-          translate = pushTop;
+    const int32_t version = layoutVersion >= 0 ? layoutVersion : core.getLayoutVersion();
+    if (stickyInterval.version != version || stickyInterval.count != itemCount ||
+        trigger < stickyInterval.start || trigger >= stickyInterval.end) {
+      StickyInterval interval;
+      interval.version = version;
+      interval.count = itemCount;
+      // The upper-bound search also yields both offsets, including equal-offset rows.
+      int32_t lo = 0;
+      int32_t hi = static_cast<int32_t>(stickyIndices.size());
+      while (lo < hi) {
+        const int32_t mid = lo + (hi - lo) / 2;
+        const int32_t idx = stickyIndices[static_cast<size_t>(mid)];
+        const double off = (idx >= 0 && idx < itemCount)
+                               ? core.getOffset(idx)
+                               : std::numeric_limits<double>::infinity();
+        if (off <= trigger) {
+          interval.index = idx;
+          interval.start = off;
+          lo = mid + 1;
+        } else {
+          interval.end = off;
+          hi = mid;
         }
       }
+      stickyInterval = interval;
+    }
+
+    const int32_t activeIdx = stickyInterval.index;
+    double translate = stickyOffsetDp;
+    if (activeIdx >= 0 && std::isfinite(stickyInterval.end)) {
+      const double headerH = stickySizeDp > 0.0 ? stickySizeDp : core.getSize(activeIdx);
+      translate = std::min(translate, stickyInterval.end - engineOffsetDp - headerH);
     }
     return StickyState{activeIdx, translate};
   }
@@ -159,7 +173,8 @@ struct EngineCoreState {
                                     int32_t budgetSlots,
                                     bool captureAnchor,
                                     std::vector<SlotDelta>& outDeltas,
-                                    double jsLatencyMs = 0.0) {
+                                    double jsLatencyMs = 0.0,
+                                    bool balancedOverscan = false) {
     std::lock_guard<std::mutex> guard(stateMutex);
     outDeltas.clear();
     NativeScrollResult res;
@@ -230,8 +245,14 @@ struct EngineCoreState {
     }
 
     if (!reusedCommitted) {
+      const bool stickyReserve = numColumns == 1 && !stickyIndices.empty() &&
+                                 !nativeSync && !jsSlow && budgetSlots == 0;
       LayoutCore::EngagedRange range;
-      if (directionalJsx && drawDistance > 0.0) {
+      if ((balancedOverscan || stickyReserve) && numColumns <= 1 && directionalJsx && !jsSlow) {
+        // A directional window drops trailing rows at every deceleration.
+        // Keep a symmetric runway for sticky JSX on both hosts.
+        range = core.getEngagedRange(scrollOffset, vp, drawDistance * 1.25);
+      } else if (directionalJsx && drawDistance > 0.0) {
         // Shift the 2*drawDistance overscan window in the scroll direction so passed trailing
         // rows are recycled into incoming leading rows WITHOUT inflating the slot pool (eliminates
         // mid-fling Fabric CREATE storms that trigger SurfaceFlinger 2-buffer stuffing!).
@@ -248,9 +269,9 @@ struct EngineCoreState {
       rangeEnd = range.end;
       layoutVersion = range.version;
 
-      // Compute focus item index (center of viewport) for budget prioritization.
+      // Only a paced refill uses the viewport center to prioritize pending slots.
       int32_t focusIndex = rangeStart;
-      if (rangeEnd >= rangeStart && vp > 0.0) {
+      if (budgetSlots > 0 && rangeEnd >= rangeStart && vp > 0.0) {
         const auto centerRange = core.getEngagedRange(scrollOffset + vp * 0.5, 1.0, 0.0);
         if (centerRange.start >= 0 && centerRange.start < itemCount) {
           focusIndex = centerRange.start;
@@ -260,7 +281,8 @@ struct EngineCoreState {
       deltaCount = slotPool.reconcile(
           itemCount, rangeStart, rangeEnd, nullptr, 0,
           [this](int32_t i) { return itemTypeAtLocked(i); },
-          budgetSlots, focusIndex, outDeltas);
+          budgetSlots, focusIndex, outDeltas,
+          stickyReserve ? scrollDir : 0);
 
       if (!slotPool.hasMorePending() && budgetSlots == 0) {
         committedStart = rangeStart;
@@ -271,7 +293,7 @@ struct EngineCoreState {
       }
     }
 
-    const StickyState sticky = computeStickyLocked(scrollOffset);
+    const StickyState sticky = computeStickyLocked(scrollOffset, layoutVersion);
     if (captureAnchor && mvcpEnabled) {
       captureMvcpAnchorLocked(scrollOffset);
     }
@@ -358,7 +380,9 @@ struct EngineCoreState {
     res.layoutVersion = core.getLayoutVersion();
     const double vp = mainViewportLocked();
     const bool idle = std::abs(lastScrollVelocityDpS) < 30.0;
-    if (idle && res.changed && itemCount > 0 && vp > 0.0 &&
+    // While JS is measuring a jump destination, the current native offset
+    // still describes the departure. Refilling there evicts the landing rows.
+    if (idle && !jsPrewarmActive && res.changed && itemCount > 0 && vp > 0.0 &&
         committedEnd >= committedStart && committedStart >= 0 && committedEnd < itemCount) {
       const double visTop = std::max(0.0, scrollOffset);
       const double visBottom = scrollOffset + vp;
@@ -376,7 +400,7 @@ struct EngineCoreState {
         res.needsIdleRefill = true;
       }
     }
-    const StickyState sticky = computeStickyLocked(scrollOffset);
+    const StickyState sticky = computeStickyLocked(scrollOffset, res.layoutVersion);
     res.stickyIndex = sticky.index;
     res.stickyTranslateYDp = sticky.translateDp;
     return res;

@@ -693,7 +693,12 @@ struct IosSlotRecord {
   _blankHoldStartTime = 0.0;
   [self foldMomentumMvcpShift];
   if (auto state = EngineRegistry::instance().find(_engineId)) {
-    state->onNativeMomentumEnd(_horizontal ? sv.contentOffset.x : sv.contentOffset.y);
+    const double offset = _horizontal ? sv.contentOffset.x : sv.contentOffset.y;
+    // Cancelling a deceleration can deliver didEndDecelerating at the old
+    // offset just before UIKit applies a non-animated scroll command.
+    if (std::abs(offset - _lastHandledOffset) <= 2.0 &&
+        state->isJsPrewarmActiveAtOffset(offset)) return;
+    state->onNativeMomentumEnd(offset);
   }
   [self handleScrollOffset:sv.contentOffset force:YES];
   if (!_inPreDraw) {
@@ -763,7 +768,18 @@ struct IosSlotRecord {
   UIScrollView* sv = _scrollView;
   const BOOL nowMomentum = sv != nil && sv.isDecelerating;
   const double vpPt = sv != nil ? (_horizontal ? sv.bounds.size.width : sv.bounds.size.height) : 0.0;
-  if (!_suppressVelocity) {
+  if (!force && !sv.isDragging &&
+      ((nowMomentum && std::abs(_lastVelocity) < 200.0) ||
+       std::abs(offsetPt - _lastHandledOffset) <= 2.0) &&
+      state->isJsPrewarmActiveAtOffset(offsetPt)) return;
+  // A layout sync can repeat the current offset between two scroll events.
+  // Treating it as movement collapses the directional window, then inflates
+  // the next velocity by dividing by only a fraction of the frame interval.
+  // The same callbacks also occur during programmatic scrolling, when
+  // neither isDragging nor isDecelerating is set.
+  const BOOL repeatDuringScroll =
+      _lastScrollTime >= 0.0 && stepPt < 0.05 && now - _lastScrollTime < 0.050;
+  if (!_suppressVelocity && !repeatDuringScroll) {
     if (!nowMomentum && vpPt > 0.0 && stepPt > vpPt * 1.5) {
       _lastVelocity = 0.0;
     } else if (_lastScrollTime >= 0.0) {
@@ -840,7 +856,8 @@ struct IosSlotRecord {
       _templateEngine.isActive ? -1.0 : std::max(_jsLatencyMs, inflightJsMs);
   std::vector<SlotDelta> deltas;
   const auto res =
-      state->onNativeScroll(effectiveOffsetPt, _lastVelocity, budget, !_inMomentum, deltas, jsLatency);
+      state->onNativeScroll(effectiveOffsetPt, _lastVelocity, budget, !_inMomentum,
+                            deltas, jsLatency, /* balancedOverscan */ true);
 
   [self ensureBufferCapacity:static_cast<size_t>(std::max(0, res.slotCount)) + 16];
   if (res.deltaCount > 0 || res.changed) {
@@ -1092,7 +1109,10 @@ struct IosSlotRecord {
         _lastVelocity = 0.0;
         [self foldMomentumMvcpShift];
         if (auto st = EngineRegistry::instance().find(_engineId)) {
-          st->onNativeMomentumEnd(_horizontal ? sv.contentOffset.x : sv.contentOffset.y);
+          const double offset = _horizontal ? sv.contentOffset.x : sv.contentOffset.y;
+          if (!st->isJsPrewarmActiveAtOffset(offset)) {
+            st->onNativeMomentumEnd(offset);
+          }
         }
         if (_jsxDeferredContentSize && _onContentSize) {
           _jsxDeferredContentSize = NO;
@@ -1238,10 +1258,8 @@ struct IosSlotRecord {
             if (strongSelf.detached || strongSelf->_inMomentum || std::abs(strongSelf->_lastVelocity) >= 30.0) return;
             UIScrollView* curSv = strongSelf.scrollView;
             if (curSv != nil && !curSv.isDragging && !curSv.isDecelerating) {
-              [strongSelf handleScrollOffset:curSv.contentOffset force:YES];
-              if (!strongSelf->_inPreDraw) {
-                [strongSelf applyPreDraw];
-              }
+              // A jump may have started since this idle refill was queued.
+              [strongSelf markDirtyAndSyncNow];
             }
           });
         }

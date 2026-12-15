@@ -21,7 +21,7 @@ constexpr int32_t kAlignStart = 1;
 constexpr int32_t kAlignCenter = 2;
 constexpr int32_t kAlignEnd = 3;
 constexpr uint32_t kPatchMagic = 0x54504C4Eu; // 'NLPT' little-endian
-constexpr size_t kMaxChunks = 32;
+constexpr size_t kMaxChunks = 256;
 
 inline uint16_t readUInt16LE(const uint8_t* ptr, size_t offset) {
   uint16_t val = 0;
@@ -586,7 +586,12 @@ public:
       int32_t farDist = -1;
       for (int32_t k = 0; k < static_cast<int32_t>(chunks_.size()); ++k) {
         if (chunks_[static_cast<size_t>(k)].get() == chunk.get()) continue;
-        const int32_t dist = std::abs(chunks_[static_cast<size_t>(k)]->startIndex - startIndex);
+        const auto& cand = chunks_[static_cast<size_t>(k)];
+        const int32_t candEnd = cand->startIndex + cand->count;
+        // Prefer keeping chunks whose item range is near the newly inserted slice
+        const int32_t dist = (candEnd <= startIndex)
+                                 ? (startIndex - candEnd)
+                                 : (cand->startIndex >= endIndex ? (cand->startIndex - endIndex) : 0);
         if (dist > farDist) {
           farDist = dist;
           farIdx = k;
@@ -2233,8 +2238,10 @@ struct ItemFieldPatchRecord {
       cell->root.transform = CGAffineTransformIdentity;
       if (cell->canvasCell != nil) {
         measured = [cell->canvasCell measureAndLayoutForWidth:slotWidth];
-        cell->canvasCell.frame = CGRectMake(slotLeft, 0.0, measured.width, measured.height);
-        [cell->canvasCell setNeedsDisplay];
+        const CGRect nextFrame = CGRectMake(slotLeft, 0.0, measured.width, measured.height);
+        if (!CGRectEqualToRect(cell->canvasCell.frame, nextFrame)) {
+          cell->canvasCell.frame = nextFrame;
+        }
       } else if (cell->legacyRoot != nil) {
         measured = [cell->legacyRoot nlMeasureForMaxWidth:slotWidth exactWidth:YES];
         [cell->legacyRoot nlLayoutInRect:CGRectMake(slotLeft, 0.0, measured.width, measured.height)];

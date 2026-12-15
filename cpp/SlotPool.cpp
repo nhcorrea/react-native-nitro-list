@@ -267,7 +267,8 @@ int32_t SlotPool::pickBestFreeSlot(const std::vector<int32_t>& freeSlots,
                                    uint16_t wantType,
                                    int32_t rangeLow,
                                    int32_t rangeHigh,
-                                   bool& outAffinityReused) {
+                                   bool& outAffinityReused,
+                                   int32_t keepBehind) {
   outAffinityReused = false;
   if (freeSlots.empty()) return -1;
 
@@ -292,6 +293,14 @@ int32_t SlotPool::pickBestFreeSlot(const std::vector<int32_t>& freeSlots,
     const int32_t slotId = freeSlots[pos];
     const auto& slot = slots_[slotId];
     const int32_t dist = distanceToRange(slot.lastItemIndex, rangeLow, rangeHigh);
+    // Do not evict a recent committed row to satisfy a different request.
+    // An exact match was already returned by the first pass.
+    if (keepBehind != 0 && !slot.invalidated && slot.generation > 0 &&
+        slot.committedGen == slot.generation &&
+        ((keepBehind > 0 && slot.lastItemIndex <= rangeHigh && dist <= keepBehind) ||
+         (keepBehind < 0 && slot.lastItemIndex >= rangeLow && dist <= -keepBehind))) {
+      continue;
+    }
     if (slot.itemType == wantType && dist > bestSameTypeDist) {
       bestSameTypeDist = dist;
       bestSameTypePos = pos;
@@ -313,7 +322,8 @@ int32_t SlotPool::reconcile(int32_t itemCount,
                             const std::function<uint16_t(int32_t)>& typeOf,
                             int32_t budgetSlots,
                             int32_t focusIndex,
-                            std::vector<SlotDelta>& outDeltas) {
+                            std::vector<SlotDelta>& outDeltas,
+                            int32_t scrollDirection) {
   outDeltas.clear();
   scratchDesired_.clear();
   scratchPending_.clear();
@@ -395,13 +405,16 @@ int32_t SlotPool::reconcile(int32_t itemCount,
     hasMorePending_ = true;
   }
 
+  // Keep only the trailing edge. Never pre-render a row to populate the reserve.
+  const int32_t keepBehind = scrollDirection *
+      std::min(maxParked_ / 2, static_cast<int32_t>(scratchDesired_.size()) / 2);
   // Assign pending items to free slots (affinity -> same type farthest -> any farthest -> create).
   for (int32_t k = 0; k < assignLimit; ++k) {
     const int32_t idx = scratchPending_[k];
     const uint16_t wantType = typeOf ? typeOf(idx) : 0;
     bool affinityReused = false;
     const int32_t freePos =
-        pickBestFreeSlot(scratchFree_, idx, wantType, rangeLow, rangeHigh, affinityReused);
+        pickBestFreeSlot(scratchFree_, idx, wantType, rangeLow, rangeHigh, affinityReused, keepBehind);
 
     int32_t slotId = -1;
     uint8_t flags = SlotDelta::kFlagActive;

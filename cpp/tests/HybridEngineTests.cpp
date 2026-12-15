@@ -172,6 +172,75 @@ static void testNonFiniteIndicesDoNotAliasItemZero() {
   assert(std::memcmp(before->data(), after->data(), before->size()) == 0);
 }
 
+static void testStickyScrollReversal() {
+  auto scroll = [](bool sticky, bool balancedOverscan) {
+    HybridNitroListEngine engine;
+    auto state = EngineRegistry::instance().find(static_cast<int64_t>(engine.getEngineId()));
+    auto empty = std::make_shared<ArrayBuffer>(0);
+    engine.updateData(doubles({1, 200, 100, 200, 0, 1, 0, 1, 1, -1, -1, 0, 0, 0, 0, 0, 0}),
+                      empty, empty, empty, empty);
+    engine.setViewport(400, 500);
+    engine.configureSlots(12, 0, 0);
+    if (sticky) {
+      auto indices = std::make_shared<ArrayBuffer>(sizeof(int32_t));
+      int32_t first = 0;
+      std::memcpy(indices->data(), &first, sizeof(first));
+      engine.setStickyConfig(indices, 0, 50);
+    }
+
+    std::vector<SlotDelta> deltas;
+    auto step = [&](double offset, double velocity) {
+      const auto window = state->onNativeScroll(offset, velocity, 0, false, deltas, 8.0, balancedOverscan);
+      assert(!window.hasMorePending);
+      assert(window.rangeStart * 100 <= offset && (window.rangeEnd + 1) * 100 >= offset + 500);
+      int changes = 0;
+      for (const auto& d : deltas) {
+        if (d.flags & SlotDelta::kFlagItemChanged) ++changes;
+        if (d.flags & SlotDelta::kFlagActive) state->markSlotCommitted(d.slotId, d.generation);
+      }
+      return changes;
+    };
+    step(1000, 1200);
+    step(1400, 1200);  // Cross the refill threshold for both overscan modes.
+    const int onReturn = step(1000, -1200);
+    engine.dispose();
+    return onReturn;
+  };
+  // Android normally uses directional overscan. Both hosts should reuse
+  // committed sticky rows without reserving extra slots for ordinary lists.
+  for (bool balanced : {false, true}) {
+    assert(scroll(false, balanced) > 0);
+    assert(scroll(true, balanced) == 0);
+  }
+}
+
+static void testCommittedReserveInvalidation() {
+  SlotPool pool;
+  pool.configure(4);
+  std::vector<SlotDelta> deltas;
+  auto step = [&](int first, int direction) {
+    pool.reconcile(200, first, first + 7, nullptr, 0, {}, 0, first, deltas, direction);
+    assert(pool.slotCount() <= 10);  // Eight visible slots and half the parking budget.
+    for (const auto& d : deltas) {
+      if (d.flags & SlotDelta::kFlagActive) pool.markSlotCommitted(d.slotId, d.generation);
+    }
+  };
+  step(0, 1);
+  step(2, 1);
+  pool.invalidateRange(0, 1);
+  step(0, -1);
+  bool refreshed = false;
+  bool reused = false;
+  for (const auto& d : deltas) {
+    if (d.itemIndex == 0) refreshed = (d.flags & SlotDelta::kFlagItemChanged) != 0;
+    if (d.itemIndex == 1) reused = d.flags == SlotDelta::kFlagActive;
+  }
+  assert(refreshed && reused);
+
+  for (int first = 1; first < 100; ++first) step(first, 1);
+  for (int first = 98; first >= 0; --first) step(first, -1);
+}
+
 static void testSlotPoolAndEngineRegistryNativeFlow() {
   HybridNitroListEngine engine;
   const int64_t id = static_cast<int64_t>(engine.getEngineId());
@@ -715,6 +784,8 @@ int main() {
   testNonFiniteScrollAndViewportAreIgnored();
   testDataConfigClampsNegativeEstimateAndDraw();
   testNonFiniteIndicesDoNotAliasItemZero();
+  testStickyScrollReversal();
+  testCommittedReserveInvalidation();
   testSlotPoolAndEngineRegistryNativeFlow();
   testLevel3GridReadTemplateSlotsAndNativeSync();
   testSlotPoolInPlaceUpdateFlag();

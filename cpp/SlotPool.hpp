@@ -66,7 +66,8 @@ public:
                     const std::function<uint16_t(int32_t)>& typeOf,
                     int32_t budgetSlots,
                     int32_t focusIndex,
-                    std::vector<SlotDelta>& outDeltas);
+                    std::vector<SlotDelta>& outDeltas,
+                    int32_t scrollDirection = 0);
 
   int32_t slotCount() const { return static_cast<int32_t>(slots_.size()); }
   const std::vector<SlotRecord>& slots() const { return slots_; }
@@ -81,7 +82,8 @@ private:
                            uint16_t wantType,
                            int32_t rangeLow,
                            int32_t rangeHigh,
-                           bool& outAffinityReused);
+                           bool& outAffinityReused,
+                           int32_t keepBehind);
 
   std::vector<SlotRecord> slots_;
   std::unordered_map<int32_t, int32_t> activeByIndex_;

@@ -678,13 +678,18 @@ void HybridNitroListEngine::setStickyConfig(const std::shared_ptr<ArrayBuffer>& 
   int32_t count = 0;
   const int32_t* raw = intsOf(indices, count);
   std::lock_guard<std::mutex> guard(state_->stateMutex);
-  state_->stickyIndices.clear();
+  state_->stickyInterval = {};
+  auto& sorted = state_->stickyIndices;
+  sorted.clear();
   if (raw != nullptr && count > 0) {
-    state_->stickyIndices.assign(raw, raw + count);
-    std::sort(state_->stickyIndices.begin(), state_->stickyIndices.end());
-    state_->stickyIndices.erase(
-        std::unique(state_->stickyIndices.begin(), state_->stickyIndices.end()),
-        state_->stickyIndices.end());
+    sorted.assign(raw, raw + count);
+    std::sort(sorted.begin(), sorted.end());
+    // Only a trailing out-of-range index can stand for an infinite upper bound.
+    // Keep positive indices that may become valid when new items arrive.
+    if (sorted.front() < 0) {
+      sorted.erase(sorted.begin(), std::lower_bound(sorted.begin(), sorted.end(), 0));
+    }
+    sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
   }
   if (std::isfinite(stickyOffset)) state_->stickyOffsetDp = stickyOffset;
   if (std::isfinite(stickySize)) state_->stickySizeDp = std::max(0.0, stickySize);

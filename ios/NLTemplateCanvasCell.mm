@@ -850,6 +850,10 @@ struct CompiledVisualNode {
   int32_t textAlign = 0;
   int32_t textDecoration = 0;
   int32_t maxLines = 0;
+  bool hasSpanBgOrStrike = false;
+  bool useCoreTextDirect = true;
+  NSDictionary<NSAttributedStringKey, id>* cachedBaseTextAttrs = nil;
+  NSParagraphStyle* cachedParagraphStyle = nil;
   std::vector<SpanSpec> spans;
 
   // Image
@@ -895,11 +899,213 @@ struct CompiledVisualNode {
 struct CompiledCanvasTemplate {
   TemplateLayoutTree layoutTree;
   std::vector<CompiledVisualNode> visuals;
+  std::vector<int32_t> parentNodeIndices; // -1 for root
+  std::vector<int32_t> parentLayerIndices; // nearest ancestor that owns a CALayer (-1 => cell.layer)
+  std::vector<int32_t> enclosingSolidBgIdx; // nearest ancestor painted box with bg (-1 => none)
+  std::vector<uint8_t> nodeNeedsLayer; // 1 if node gets its own CALayer in GPU layer tree mode
+  std::vector<int32_t> drawOrderFlat; // pre-sorted DFS draw order of all nodes
   std::vector<int32_t> pressNodeIndices; // reverse visual draw order (top-most first)
   std::vector<int32_t> imageNodeIndices;
   std::vector<int32_t> islandNodeIndices;
+  bool useGpuLayerTree = false;
+  bool hasAnyShadow = false;
+  CGFloat maxShadowMargin = 0.0;
   CGFloat screenScale = 2.0;
 };
+
+struct CachedTextLine {
+  CTLineRef line = nullptr;
+  CGFloat baselineYFromTop = 0.0;
+  CGFloat width = 0.0;
+
+  CachedTextLine() = default;
+  CachedTextLine(CTLineRef l, CGFloat by, CGFloat w) : line(l), baselineYFromTop(by), width(w) {}
+  CachedTextLine(CachedTextLine&& o) noexcept
+      : line(o.line), baselineYFromTop(o.baselineYFromTop), width(o.width) {
+    o.line = nullptr;
+  }
+  CachedTextLine& operator=(CachedTextLine&& o) noexcept {
+    if (this != &o) {
+      if (line != nullptr) CFRelease(line);
+      line = o.line;
+      baselineYFromTop = o.baselineYFromTop;
+      width = o.width;
+      o.line = nullptr;
+    }
+    return *this;
+  }
+  CachedTextLine(const CachedTextLine&) = delete;
+  CachedTextLine& operator=(const CachedTextLine&) = delete;
+  ~CachedTextLine() {
+    if (line != nullptr) CFRelease(line);
+  }
+};
+
+struct CachedTextLayout {
+  uint32_t textGen = 0;
+  float availW = -1.0f;
+  bool exactW = false;
+  float measuredW = 0.0f;
+  float measuredH = 0.0f;
+  bool valid = false;
+  std::vector<CachedTextLine> lines;
+
+  void reset() {
+    textGen = 0;
+    availW = -1.0f;
+    exactW = false;
+    measuredW = 0.0f;
+    measuredH = 0.0f;
+    valid = false;
+    lines.clear();
+  }
+};
+
+static NSDictionary<NSString*, id<CAAction>>* disabledLayerActions() {
+  static NSDictionary<NSString*, id<CAAction>>* actions = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    id nullAction = NSNull.null;
+    actions = @{
+      @"bounds": nullAction,
+      @"position": nullAction,
+      @"frame": nullAction,
+      @"hidden": nullAction,
+      @"opacity": nullAction,
+      @"backgroundColor": nullAction,
+      @"borderColor": nullAction,
+      @"borderWidth": nullAction,
+      @"cornerRadius": nullAction,
+      @"contents": nullAction,
+      @"transform": nullAction,
+      @"sublayers": nullAction,
+      @"onOrderIn": nullAction,
+      @"onOrderOut": nullAction,
+    };
+  });
+  return actions;
+}
+
+static void buildCoreTextLayout(NSAttributedString* attr,
+                                const CompiledVisualNode& vn,
+                                float availW,
+                                bool exactW,
+                                uint32_t textGen,
+                                CachedTextLayout& out) {
+  out.lines.clear();
+  out.textGen = textGen;
+  out.availW = availW;
+  out.exactW = exactW;
+  out.valid = true;
+
+  const NSUInteger strLen = attr.length;
+  if (strLen == 0) {
+    out.measuredW = exactW ? std::max(0.0f, availW) : 0.0f;
+    out.measuredH = 0.0f;
+    return;
+  }
+
+  const CGFloat safeW = std::max<CGFloat>(1.0, availW);
+  CTTypesetterRef ts = CTTypesetterCreateWithAttributedString((__bridge CFAttributedStringRef)attr);
+  if (ts == nullptr) {
+    out.measuredW = exactW ? std::max(0.0f, availW) : 0.0f;
+    out.measuredH = 0.0f;
+    return;
+  }
+
+  const int32_t maxLines = vn.maxLines;
+  CFIndex offset = 0;
+  const CFIndex totalLen = static_cast<CFIndex>(strLen);
+  CGFloat maxLineW = 0.0;
+  CGFloat cursorY = 0.0;
+  int32_t lineNum = 0;
+
+  while (offset < totalLen) {
+    const BOOL isLastAllowed = (maxLines > 0 && lineNum == maxLines - 1);
+    CFIndex count = CTTypesetterSuggestLineBreak(ts, offset, safeW);
+    if (count <= 0) count = 1;
+    if (offset + count > totalLen) count = totalLen - offset;
+
+    CTLineRef line = nullptr;
+    if (isLastAllowed && (offset + count) < totalLen) {
+      CTLineRef fullTail = CTTypesetterCreateLine(ts, CFRangeMake(offset, totalLen - offset));
+      if (fullTail != nullptr) {
+        NSDictionary* ellAttrs = vn.cachedBaseTextAttrs ?: @{
+          NSFontAttributeName: vn.font ?: [UIFont systemFontOfSize:14.0],
+          NSForegroundColorAttributeName: vn.textColor ?: UIColor.blackColor,
+        };
+        NSAttributedString* ellStr = [[NSAttributedString alloc] initWithString:@"…" attributes:ellAttrs];
+        CTLineRef ellToken = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)ellStr);
+        CTLineRef truncated = ellToken != nullptr
+                                  ? CTLineCreateTruncatedLine(fullTail, safeW, kCTLineTruncationEnd, ellToken)
+                                  : nullptr;
+        if (ellToken != nullptr) CFRelease(ellToken);
+        if (truncated != nullptr) {
+          CFRelease(fullTail);
+          line = truncated;
+        } else {
+          line = fullTail;
+        }
+      }
+      offset = totalLen;
+    } else {
+      line = CTTypesetterCreateLine(ts, CFRangeMake(offset, count));
+      offset += count;
+    }
+
+    if (line == nullptr) break;
+    CGFloat ascent = 0.0, descent = 0.0, leading = 0.0;
+    const double rawW = CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
+    const double trailW = CTLineGetTrailingWhitespaceWidth(line);
+    const CGFloat visualW = static_cast<CGFloat>(std::max(0.0, rawW - trailW));
+    if (visualW > maxLineW) maxLineW = visualW;
+
+    CGFloat lineH;
+    CGFloat baselineY;
+    if (vn.lineHeight > 0.0) {
+      lineH = vn.lineHeight;
+      baselineY = cursorY + (lineH + ascent - descent) * 0.5;
+    } else {
+      lineH = std::max<CGFloat>(1.0, std::ceil(ascent + descent + leading));
+      baselineY = cursorY + ascent;
+    }
+    out.lines.emplace_back(line, baselineY, visualW);
+    cursorY += lineH;
+    lineNum++;
+  }
+
+  CFRelease(ts);
+
+  const float mw = static_cast<float>(std::min<CGFloat>(safeW, std::ceil(maxLineW)));
+  float mh = static_cast<float>(std::ceil(cursorY));
+  if (vn.lineHeight > 0.0 && mh < vn.lineHeight) {
+    mh = static_cast<float>(vn.lineHeight);
+  }
+  out.measuredW = exactW ? std::max(0.0f, availW) : mw;
+  out.measuredH = mh;
+}
+
+static void drawCachedTextLayoutInContext(CGContextRef ctx,
+                                          CGRect rect,
+                                          const CachedTextLayout& layout,
+                                          int32_t textAlign) {
+  if (layout.lines.empty()) return;
+  const CGFloat flush = (textAlign == 1) ? 0.5 : (textAlign == 2 ? 1.0 : 0.0);
+  CGContextSaveGState(ctx);
+  CGContextTranslateCTM(ctx, rect.origin.x, rect.origin.y + rect.size.height);
+  CGContextScaleCTM(ctx, 1.0, -1.0);
+  CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
+  for (const auto& tl : layout.lines) {
+    if (tl.line == nullptr) continue;
+    const CGFloat penX = (flush > 0.0)
+                             ? static_cast<CGFloat>(CTLineGetPenOffsetForFlush(tl.line, flush, rect.size.width))
+                             : 0.0;
+    const CGFloat cgY = rect.size.height - tl.baselineYFromTop;
+    CGContextSetTextPosition(ctx, penX, cgY);
+    CTLineDraw(tl.line, ctx);
+  }
+  CGContextRestoreGState(ctx);
+}
 
 int32_t quantizeImageBucketPx(CGFloat widthPt, CGFloat screenScale) {
   const int32_t reqPx = static_cast<int32_t>(std::ceil(std::max<CGFloat>(0.0, widthPt) * std::max<CGFloat>(1.0, screenScale)));
@@ -1061,9 +1267,43 @@ std::shared_ptr<CompiledCanvasTemplate> compileCanvasTemplateFromDict(
           sp.fontWeight = optInt(sDict, @"fw", -1);
           sp.italic = optInt(sDict, @"it", 0) != 0;
           sp.textDecoration = optInt(sDict, @"td", 0);
+          if (sp.bgColor != nil || sp.textDecoration >= 2) {
+            vn.hasSpanBgOrStrike = true;
+          }
           vn.spans.push_back(sp);
         }
       }
+      vn.useCoreTextDirect = (vn.textDecoration < 2 && vn.textAlign != 3 && !vn.hasSpanBgOrStrike);
+
+      // Pre-build reusable paragraph style + base text attributes ONCE at template compile time
+      NSMutableParagraphStyle* ps = [[NSMutableParagraphStyle alloc] init];
+      if (vn.textAlign == 1) ps.alignment = NSTextAlignmentCenter;
+      else if (vn.textAlign == 2) ps.alignment = NSTextAlignmentRight;
+      else if (vn.textAlign == 3) ps.alignment = NSTextAlignmentJustified;
+      else ps.alignment = NSTextAlignmentNatural;
+      if (vn.lineHeight > 0.0) {
+        ps.minimumLineHeight = vn.lineHeight;
+        ps.maximumLineHeight = vn.lineHeight;
+      }
+      if (vn.maxLines > 0) {
+        ps.lineBreakMode = NSLineBreakByTruncatingTail;
+      }
+      vn.cachedParagraphStyle = [ps copy];
+
+      NSMutableDictionary<NSAttributedStringKey, id>* baseAttrs = [NSMutableDictionary dictionaryWithCapacity:6];
+      baseAttrs[NSFontAttributeName] = vn.font ?: [UIFont systemFontOfSize:14.0];
+      baseAttrs[NSForegroundColorAttributeName] = vn.textColor ?: UIColor.blackColor;
+      baseAttrs[NSParagraphStyleAttributeName] = vn.cachedParagraphStyle;
+      if (!std::isnan(vn.letterSpacing)) {
+        baseAttrs[NSKernAttributeName] = @(vn.letterSpacing);
+      }
+      if (vn.textDecoration == 1 || vn.textDecoration == 3) {
+        baseAttrs[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
+      }
+      if (vn.textDecoration == 2 || vn.textDecoration == 3) {
+        baseAttrs[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
+      }
+      vn.cachedBaseTextAttrs = [baseAttrs copy];
     } else if (kind == TemplateLayoutNode::kKindImage) {
       vn.staticUri = optStr(dict, @"uri");
       vn.uriField = optInt(dict, @"uriF", -1);
@@ -1167,6 +1407,72 @@ std::shared_ptr<CompiledCanvasTemplate> compileCanvasTemplateFromDict(
 
   flatten(rootDict);
 
+  // Determine whether this template qualifies for the zero-backing-store GPU CALayer fast-path
+  // (pure column/row/text/image without gradients, paths, custom draw ops, shadows, per-corner radii,
+  // per-side borders, tinted images, or NSStringDrawing-only text effects).
+  const size_t nodeCount = out->visuals.size();
+  out->parentNodeIndices.assign(nodeCount, -1);
+  out->parentLayerIndices.assign(nodeCount, -1);
+  out->enclosingSolidBgIdx.assign(nodeCount, -1);
+  out->nodeNeedsLayer.assign(nodeCount, 0);
+
+  bool gpuEligible = (nodeCount > 0);
+  for (size_t i = 0; i < nodeCount; ++i) {
+    const auto& v = out->visuals[i];
+    if (v.shadowRadius > 0.0 && v.shadowOpacity > 0.0 && v.shadowColor != nil) {
+      out->hasAnyShadow = true;
+      const CGFloat margin = v.shadowRadius * 2.5 + std::max(std::abs(v.shadowOffsetX), std::abs(v.shadowOffsetY));
+      if (margin > out->maxShadowMargin) out->maxShadowMargin = margin;
+    }
+    if (v.kind != TemplateLayoutNode::kKindColumn &&
+        v.kind != TemplateLayoutNode::kKindRow &&
+        v.kind != TemplateLayoutNode::kKindText &&
+        v.kind != TemplateLayoutNode::kKindImage) {
+      gpuEligible = false;
+    }
+    if (v.hasPerCornerRadius ||
+        v.borderTopW > 0.0 || v.borderRightW > 0.0 || v.borderBottomW > 0.0 || v.borderLeftW > 0.0 ||
+        (v.shadowRadius > 0.0 && v.shadowOpacity > 0.0) ||
+        v.tintColor != nil || v.tintColorField >= 0 ||
+        (v.kind == TemplateLayoutNode::kKindText && !v.useCoreTextDirect)) {
+      gpuEligible = false;
+    }
+  }
+  out->useGpuLayerTree = gpuEligible;
+
+  // Compute parent/layer hierarchy and pre-sorted DFS draw order once at compile time
+  std::function<void(int32_t, int32_t, int32_t, int32_t)> buildHierarchy =
+      [&](int32_t idx, int32_t parentIdx, int32_t parentLayerIdx, int32_t solidBgIdx) {
+        const size_t i = static_cast<size_t>(idx);
+        const auto& v = out->visuals[i];
+        out->parentNodeIndices[i] = parentIdx;
+        out->parentLayerIndices[i] = parentLayerIdx;
+        out->enclosingSolidBgIdx[i] = solidBgIdx;
+        out->drawOrderFlat.push_back(idx);
+
+        bool ownsLayer = false;
+        if (v.kind == TemplateLayoutNode::kKindText || v.kind == TemplateLayoutNode::kKindImage) {
+          ownsLayer = true;
+        } else {
+          ownsLayer = (v.hasBg || v.bgColorField >= 0 || v.borderWidth > 0.0 || v.borderRadius > 0.0 ||
+                       v.overflowHidden || v.visibleField >= 0 || v.opacity < 0.996 || v.opacityField >= 0 ||
+                       v.pressOpacity < 0.996 || v.pressScale != 1.0);
+        }
+        out->nodeNeedsLayer[i] = ownsLayer ? 1 : 0;
+
+        int32_t nextLayerIdx = ownsLayer ? idx : parentLayerIdx;
+        int32_t nextSolidBgIdx = solidBgIdx;
+        if ((v.kind == TemplateLayoutNode::kKindColumn || v.kind == TemplateLayoutNode::kKindRow) &&
+            (v.hasBg || v.bgColorField >= 0) && v.opacity >= 0.996 && v.opacityField < 0 &&
+            v.pressOpacity >= 0.996) {
+          nextSolidBgIdx = idx;
+        }
+        for (int32_t ci : v.drawOrderChildren) {
+          buildHierarchy(ci, idx, nextLayerIdx, nextSolidBgIdx);
+        }
+      };
+  if (nodeCount > 0) buildHierarchy(0, -1, -1, -1);
+
   // Collect press targets in visual draw order, then reverse so top-most zIndex wins
   std::function<void(int32_t)> collectPress = [&](int32_t idx) {
     const auto& v = out->visuals[static_cast<size_t>(idx)];
@@ -1244,7 +1550,57 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
 
 @end
 
-// ---- Single-View NLTemplateCanvasCell Implementation ----
+// ---- Lightweight GPU CoreText Layer & Tight-Bounds Rich Canvas Surface ----
+
+@interface NLTemplateCanvasCell ()
+- (void)drawCachedCoreTextNode:(size_t)idx inContext:(CGContextRef)ctx bounds:(CGRect)bounds;
+- (void)drawNode:(size_t)idx inContext:(CGContextRef)ctx;
+@end
+
+@interface NLCoreTextLayer : CALayer
+@property(nonatomic, weak) NLTemplateCanvasCell* ownerCell;
+@property(nonatomic, assign) size_t nodeIdx;
+@property(nonatomic, strong, nullable) UIColor* fillBgColor;
+@end
+
+@implementation NLCoreTextLayer
+
+- (void)drawInContext:(CGContextRef)ctx {
+  NLTemplateCanvasCell* owner = _ownerCell;
+  if (owner == nil) return;
+  const CGRect b = self.bounds;
+  if (b.size.width <= 0.0 || b.size.height <= 0.0) return;
+  if (self.opaque && _fillBgColor != nil) {
+    CGContextSetFillColorWithColor(ctx, _fillBgColor.CGColor);
+    CGContextFillRect(ctx, b);
+  }
+  [owner drawCachedCoreTextNode:_nodeIdx inContext:ctx bounds:b];
+}
+
+@end
+
+@interface NLTemplateCanvasSurfaceView : UIView
+@property(nonatomic, weak) NLTemplateCanvasCell* ownerCell;
+@property(nonatomic, assign) CGPoint drawOrigin;
+@end
+
+@implementation NLTemplateCanvasSurfaceView
+
+- (void)drawRect:(CGRect)dirtyRect {
+  (void)dirtyRect;
+  NLTemplateCanvasCell* owner = _ownerCell;
+  if (owner == nil) return;
+  CGContextRef ctx = UIGraphicsGetCurrentContext();
+  if (ctx == nullptr) return;
+  if (_drawOrigin.x != 0.0 || _drawOrigin.y != 0.0) {
+    CGContextTranslateCTM(ctx, -_drawOrigin.x, -_drawOrigin.y);
+  }
+  [owner drawNode:0 inContext:ctx];
+}
+
+@end
+
+// ---- Single-View NLTemplateCanvasCell Implementation (Zero Root Backing Store) ----
 
 @implementation NLTemplateCanvasCell {
   std::shared_ptr<CompiledCanvasTemplate> _compiled;
@@ -1255,6 +1611,9 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
   std::vector<int8_t> _nodeAlignSelf;
   std::vector<float> _nodeAspects;
   std::vector<CGFloat> _nodeOpacities;
+  std::vector<uint32_t> _nodeTextGen;
+  std::vector<uint8_t> _nodeTextDirty;
+  std::vector<CachedTextLayout> _nodeTextLayouts;
   NSMutableArray<id>* _nodeBgColors;
   NSMutableArray<id>* _nodeTexts;
   NSMutableArray<id>* _nodeAttrTexts;
@@ -1269,6 +1628,12 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
   NSMutableArray<id>* _nodeDrawData;
   NSMutableArray<id>* _nodeCustomProps;
   std::vector<std::vector<UIColor*>> _nodeGradientColors;
+
+  // Hybrid GPU CALayer tree (when _compiled->useGpuLayerTree) or tight-bounds canvas surface
+  NSMutableArray<id>* _nodeLayers;
+  NLTemplateCanvasSurfaceView* _canvasSurface;
+  BOOL _canvasDirty;
+  BOOL _hasLayout;
 
   // Flat layout output arrays driven directly by C++ TemplateLayoutEngine
   std::vector<float> _measuredW;
@@ -1299,17 +1664,20 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
     _pressedNodeIdx = -1;
     _activePressVisualIdx = -1;
     _longPressTriggered = NO;
+    _canvasDirty = YES;
+    _hasLayout = NO;
 
     self.opaque = NO;
     self.backgroundColor = UIColor.clearColor;
-    self.contentMode = UIViewContentModeRedraw;
-    self.clearsContextBeforeDrawing = YES;
 
     const size_t n = _compiled->visuals.size();
     _nodeVisible.assign(n, 1);
     _nodeAlignSelf.resize(n);
     _nodeAspects.resize(n);
     _nodeOpacities.resize(n);
+    _nodeTextGen.assign(n, 1);
+    _nodeTextDirty.assign(n, 1);
+    _nodeTextLayouts.resize(n);
     _nodeBgColors = [NSMutableArray arrayWithCapacity:n];
     _nodeTexts = [NSMutableArray arrayWithCapacity:n];
     _nodeAttrTexts = [NSMutableArray arrayWithCapacity:n];
@@ -1354,6 +1722,80 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
       _nodeGradientColors[i] = vn.gradientColors;
     }
 
+    if (_compiled->useGpuLayerTree) {
+      _nodeLayers = [NSMutableArray arrayWithCapacity:n];
+      for (size_t i = 0; i < n; ++i) [_nodeLayers addObject:NSNull.null];
+      NSDictionary<NSString*, id<CAAction>>* noActions = disabledLayerActions();
+      for (int32_t idx : _compiled->drawOrderFlat) {
+        const size_t i = static_cast<size_t>(idx);
+        if (!_compiled->nodeNeedsLayer[i]) continue;
+        const auto& vn = _compiled->visuals[i];
+        CALayer* layer = nil;
+        if (vn.kind == TemplateLayoutNode::kKindText) {
+          NLCoreTextLayer* tl = [NLCoreTextLayer layer];
+          tl.ownerCell = self;
+          tl.nodeIdx = i;
+          tl.contentsScale = _compiled->screenScale;
+          // Allow a compact grayscale backing store for monochrome text while
+          // retaining full color for emoji, spans and colored backgrounds.
+          tl.contentsFormat = kCAContentsFormatAutomatic;
+          tl.needsDisplayOnBoundsChange = NO;
+          tl.opaque = NO;
+          tl.actions = noActions;
+          layer = tl;
+        } else if (vn.kind == TemplateLayoutNode::kKindImage) {
+          CALayer* il = [CALayer layer];
+          il.actions = noActions;
+          il.masksToBounds = YES;
+          if (vn.borderRadius > 0.0) {
+            il.cornerRadius = vn.borderRadius;
+            if (vn.continuousCurve) il.cornerCurve = kCACornerCurveContinuous;
+          }
+          if (vn.borderWidth > 0.0 && vn.borderColor != nil && vn.borderColor != UIColor.clearColor) {
+            il.borderWidth = vn.borderWidth;
+            il.borderColor = vn.borderColor.CGColor;
+          }
+          if (vn.resizeMode == 1) il.contentsGravity = kCAGravityResizeAspect;
+          else if (vn.resizeMode == 2) il.contentsGravity = kCAGravityResize;
+          else il.contentsGravity = kCAGravityResizeAspectFill;
+          if (vn.bgColor != nil && vn.bgColor != UIColor.clearColor) {
+            il.backgroundColor = vn.bgColor.CGColor;
+          }
+          layer = il;
+        } else {
+          CALayer* bl = [CALayer layer];
+          bl.actions = noActions;
+          if (vn.hasBg && vn.bgColor != nil && vn.bgColor != UIColor.clearColor) {
+            bl.backgroundColor = vn.bgColor.CGColor;
+          }
+          if (vn.borderRadius > 0.0) {
+            bl.cornerRadius = vn.borderRadius;
+            if (vn.continuousCurve) bl.cornerCurve = kCACornerCurveContinuous;
+          }
+          if (vn.borderWidth > 0.0 && vn.borderColor != nil && vn.borderColor != UIColor.clearColor) {
+            bl.borderWidth = vn.borderWidth;
+            bl.borderColor = vn.borderColor.CGColor;
+          }
+          bl.masksToBounds = (vn.borderRadius > 0.0 || vn.overflowHidden);
+          layer = bl;
+        }
+        _nodeLayers[i] = layer;
+        const int32_t parentLayerIdx = _compiled->parentLayerIndices[i];
+        CALayer* parentLayer = (parentLayerIdx >= 0 && _nodeLayers[static_cast<size_t>(parentLayerIdx)] != NSNull.null)
+                                   ? (CALayer*)_nodeLayers[static_cast<size_t>(parentLayerIdx)]
+                                   : self.layer;
+        [parentLayer addSublayer:layer];
+      }
+    } else {
+      _canvasSurface = [[NLTemplateCanvasSurfaceView alloc] initWithFrame:CGRectZero];
+      _canvasSurface.ownerCell = self;
+      _canvasSurface.opaque = NO;
+      _canvasSurface.backgroundColor = UIColor.clearColor;
+      _canvasSurface.clearsContextBeforeDrawing = YES;
+      _canvasSurface.userInteractionEnabled = NO;
+      [self addSubview:_canvasSurface];
+    }
+
     if (!_compiled->pressNodeIndices.empty()) {
       self.userInteractionEnabled = YES;
       NLTemplatePressObserver* obs = [[NLTemplatePressObserver alloc] initWithOwner:self];
@@ -1363,35 +1805,41 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
   return self;
 }
 
+- (void)setHidden:(BOOL)hidden {
+  const BOOL changed = self.hidden != hidden;
+  [super setHidden:hidden];
+  if (!changed || _nodeLayers == nil) return;
+
+  // A parked cell keeps its shaped lines for fast reversal. Drop only the
+  // screen-scale text surfaces, which otherwise outlive the visible window.
+  // An exact slot match may become visible again without a new bind/layout.
+  for (id node in _nodeLayers) {
+    if (![node isKindOfClass:[NLCoreTextLayer class]]) continue;
+    NLCoreTextLayer* text = (NLCoreTextLayer*)node;
+    if (hidden) {
+      text.contents = nil;
+    } else {
+      [text setNeedsDisplay];
+    }
+  }
+}
+
 - (NSAttributedString*)buildAttributedTextForNode:(size_t)idx
                                         fieldView:(const ChunkFieldView*)fv
                                      patchOverlay:(const ItemFieldPatch*)patch {
   const auto& vn = _compiled->visuals[idx];
-  NSMutableParagraphStyle* ps = [[NSMutableParagraphStyle alloc] init];
-  if (vn.textAlign == 1) ps.alignment = NSTextAlignmentCenter;
-  else if (vn.textAlign == 2) ps.alignment = NSTextAlignmentRight;
-  else if (vn.textAlign == 3) ps.alignment = NSTextAlignmentJustified;
-  else ps.alignment = NSTextAlignmentNatural;
-  if (vn.lineHeight > 0.0) {
-    ps.minimumLineHeight = vn.lineHeight;
-    ps.maximumLineHeight = vn.lineHeight;
-  }
-  if (vn.maxLines > 0) {
-    ps.lineBreakMode = NSLineBreakByTruncatingTail;
+  if (vn.spans.empty() && vn.textColorField < 0 && vn.cachedBaseTextAttrs != nil) {
+    NSString* txt = _nodeTexts[idx];
+    return [[NSAttributedString alloc] initWithString:(txt ?: @"") attributes:vn.cachedBaseTextAttrs];
   }
 
-  NSMutableDictionary<NSAttributedStringKey, id>* baseAttrs = [NSMutableDictionary dictionaryWithCapacity:6];
+  NSMutableDictionary<NSAttributedStringKey, id>* baseAttrs =
+      vn.cachedBaseTextAttrs != nil ? [vn.cachedBaseTextAttrs mutableCopy]
+                                    : [NSMutableDictionary dictionaryWithCapacity:6];
   baseAttrs[NSFontAttributeName] = vn.font ?: [UIFont systemFontOfSize:14.0];
   baseAttrs[NSForegroundColorAttributeName] = _nodeTextColors[idx];
-  baseAttrs[NSParagraphStyleAttributeName] = ps;
-  if (!std::isnan(vn.letterSpacing)) {
-    baseAttrs[NSKernAttributeName] = @(vn.letterSpacing);
-  }
-  if (vn.textDecoration == 1 || vn.textDecoration == 3) {
-    baseAttrs[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
-  }
-  if (vn.textDecoration == 2 || vn.textDecoration == 3) {
-    baseAttrs[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
+  if (vn.cachedParagraphStyle != nil) {
+    baseAttrs[NSParagraphStyleAttributeName] = vn.cachedParagraphStyle;
   }
 
   if (!vn.spans.empty()) {
@@ -1509,6 +1957,7 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
     }
 
     if (vn.kind == TemplateLayoutNode::kKindText) {
+      bool textChanged = (_nodeAttrTexts[i] == NSNull.null);
       if (vn.textColorField >= 0) {
         NSString* rawC = nil;
         if (patchOverlay != nullptr) {
@@ -1516,12 +1965,22 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
           if (it != patchOverlay->strOverrides.end()) rawC = it->second;
         }
         if (rawC == nil) rawC = fieldView.getString(vn.textColorField);
-        _nodeTextColors[i] = rawC != nil ? parseColor(rawC) : (vn.textColor ?: UIColor.blackColor);
+        UIColor* nextCol = rawC != nil ? parseColor(rawC) : (vn.textColor ?: UIColor.blackColor);
+        if (_nodeTextColors[i] != nextCol && ![_nodeTextColors[i] isEqual:nextCol]) {
+          _nodeTextColors[i] = nextCol;
+          textChanged = true;
+        }
       }
       if (!vn.spans.empty()) {
         NSAttributedString* attr = [self buildAttributedTextForNode:i fieldView:&fieldView patchOverlay:patchOverlay];
-        _nodeAttrTexts[i] = attr;
-        _nodeTexts[i] = attr.string ?: @"";
+        if (![_nodeAttrTexts[i] isEqual:attr]) {
+          _nodeAttrTexts[i] = attr;
+          _nodeTexts[i] = attr.string ?: @"";
+          _nodeTextGen[i]++;
+          _nodeTextDirty[i] = 1;
+          _nodeTextLayouts[i].reset();
+          _canvasDirty = YES;
+        }
       } else {
         if (vn.textField >= 0) {
           NSString* rawT = nil;
@@ -1530,9 +1989,19 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
             if (it != patchOverlay->strOverrides.end()) rawT = it->second;
           }
           if (rawT == nil) rawT = fieldView.getString(vn.textField);
-          _nodeTexts[i] = rawT ?: @"";
+          NSString* safeT = rawT ?: @"";
+          if (![_nodeTexts[i] isEqualToString:safeT]) {
+            _nodeTexts[i] = safeT;
+            textChanged = true;
+          }
         }
-        _nodeAttrTexts[i] = [self buildAttributedTextForNode:i fieldView:&fieldView patchOverlay:patchOverlay];
+        if (textChanged) {
+          _nodeAttrTexts[i] = [self buildAttributedTextForNode:i fieldView:&fieldView patchOverlay:patchOverlay];
+          _nodeTextGen[i]++;
+          _nodeTextDirty[i] = 1;
+          _nodeTextLayouts[i].reset();
+          _canvasDirty = YES;
+        }
       }
     } else if (vn.kind == TemplateLayoutNode::kKindImage) {
       if (vn.tintColorField >= 0) {
@@ -1574,7 +2043,18 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
               if (strong == nil || strong->_bindToken != token) return;
               if (img != nil) {
                 strong->_nodeImages[nodeIdx] = img;
-                [strong setNeedsDisplay];
+                if (strong->_compiled->useGpuLayerTree) {
+                  id lObj = strong->_nodeLayers[nodeIdx];
+                  if ([lObj isKindOfClass:[CALayer class]]) {
+                    [CATransaction begin];
+                    [CATransaction setDisableActions:YES];
+                    ((CALayer*)lObj).contents = (__bridge id)img.CGImage;
+                    [CATransaction commit];
+                  }
+                } else {
+                  strong->_canvasDirty = YES;
+                  [strong->_canvasSurface setNeedsDisplay];
+                }
               }
             });
           }
@@ -1657,7 +2137,9 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
     }
   }
 
-  [self setNeedsDisplay];
+  if (!_compiled->useGpuLayerTree) {
+    _canvasDirty = YES;
+  }
 }
 
 - (BOOL)applyFieldPatch:(const ItemFieldPatch&)patch
@@ -1697,8 +2179,11 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
       if (vn.textField >= 0) {
         auto it = patch.strOverrides.find(vn.textField);
         if (it != patch.strOverrides.end()) {
-          _nodeTexts[i] = it->second ?: @"";
-          textModified = true;
+          NSString* nextStr = it->second ?: @"";
+          if (![_nodeTexts[i] isEqualToString:nextStr]) {
+            _nodeTexts[i] = nextStr;
+            textModified = true;
+          }
         }
       }
       if (vn.textColorField >= 0) {
@@ -1709,7 +2194,15 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
         }
       }
       if (textModified) {
-        _nodeAttrTexts[i] = [self buildAttributedTextForNode:i fieldView:nullptr patchOverlay:&patch];
+        NSAttributedString* nextAttr = [self buildAttributedTextForNode:i fieldView:nullptr patchOverlay:&patch];
+        _nodeAttrTexts[i] = nextAttr;
+        _nodeTextGen[i]++;
+        _nodeTextDirty[i] = 1;
+        _nodeTextLayouts[i].reset();
+        if (preserveLayout && vn.useCoreTextDirect && _hasLayout) {
+          const float existingW = std::max(1.0f, _right[i] - _left[i]);
+          buildCoreTextLayout(nextAttr, vn, existingW, true, _nodeTextGen[i], _nodeTextLayouts[i]);
+        }
         changed = YES;
       }
     } else if (vn.kind == TemplateLayoutNode::kKindImage) {
@@ -1738,7 +2231,18 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
               NLTemplateCanvasCell* strong = weakSelf;
               if (strong == nil || strong->_bindToken != token || img == nil) return;
               strong->_nodeImages[nodeIdx] = img;
-              [strong setNeedsDisplay];
+              if (strong->_compiled->useGpuLayerTree) {
+                id lObj = strong->_nodeLayers[nodeIdx];
+                if ([lObj isKindOfClass:[CALayer class]]) {
+                  [CATransaction begin];
+                  [CATransaction setDisableActions:YES];
+                  ((CALayer*)lObj).contents = (__bridge id)img.CGImage;
+                  [CATransaction commit];
+                }
+              } else {
+                strong->_canvasDirty = YES;
+                [strong->_canvasSurface setNeedsDisplay];
+              }
             });
           }
           changed = YES;
@@ -1784,7 +2288,10 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
   }
 
   if (changed) {
-    [self setNeedsDisplay];
+    _canvasDirty = YES;
+    if (_hasLayout) {
+      [self syncVisualLayersAndDisplay];
+    }
   }
   return changed && !preserveLayout;
 }
@@ -1801,10 +2308,29 @@ static void measureLeafTextCallback(int32_t nodeIdx,
   id attrObj = cell->_nodeAttrTexts[idx];
   NSAttributedString* attr = [attrObj isKindOfClass:[NSAttributedString class]] ? (NSAttributedString*)attrObj : nil;
   if (attr == nil || attr.length == 0) {
+    cell->_nodeTextLayouts[idx].reset();
     *outW = exactW ? std::max(0.0f, availW) : 0.0f;
     *outH = 0.0f;
     return;
   }
+
+  auto& cached = cell->_nodeTextLayouts[idx];
+  const uint32_t curGen = cell->_nodeTextGen[idx];
+  if (cached.valid && cached.textGen == curGen &&
+      std::abs(cached.availW - availW) <= 0.25f && cached.exactW == exactW) {
+    *outW = cached.measuredW;
+    *outH = cached.measuredH;
+    return;
+  }
+
+  if (vn.useCoreTextDirect) {
+    buildCoreTextLayout(attr, vn, availW, exactW, curGen, cached);
+    cell->_nodeTextDirty[idx] = 1;
+    *outW = cached.measuredW;
+    *outH = cached.measuredH;
+    return;
+  }
+
   const CGFloat safeW = std::max<CGFloat>(1.0, availW);
   const CGFloat maxH = (vn.maxLines > 0 && vn.lineHeight > 0.0)
                            ? vn.lineHeight * static_cast<CGFloat>(vn.maxLines)
@@ -1818,8 +2344,169 @@ static void measureLeafTextCallback(int32_t nodeIdx,
   if (vn.lineHeight > 0.0 && mh < vn.lineHeight) {
     mh = static_cast<float>(vn.lineHeight);
   }
-  *outW = exactW ? std::max(0.0f, availW) : mw;
-  *outH = mh;
+  cached.lines.clear();
+  cached.textGen = curGen;
+  cached.availW = availW;
+  cached.exactW = exactW;
+  cached.measuredW = exactW ? std::max(0.0f, availW) : mw;
+  cached.measuredH = mh;
+  cached.valid = true;
+  cell->_nodeTextDirty[idx] = 1;
+  *outW = cached.measuredW;
+  *outH = cached.measuredH;
+}
+
+- (void)drawCachedCoreTextNode:(size_t)idx inContext:(CGContextRef)ctx bounds:(CGRect)bounds {
+  if (_compiled == nullptr || idx >= _compiled->visuals.size()) return;
+  const auto& vn = _compiled->visuals[idx];
+  const auto& cached = _nodeTextLayouts[idx];
+  if (cached.valid && !cached.lines.empty()) {
+    drawCachedTextLayoutInContext(ctx, bounds, cached, vn.textAlign);
+  }
+}
+
+- (void)syncVisualLayersAndDisplay {
+  if (_compiled == nullptr || _compiled->visuals.empty()) return;
+
+  if (_compiled->useGpuLayerTree) {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (int32_t idx : _compiled->drawOrderFlat) {
+      const size_t i = static_cast<size_t>(idx);
+      if (!_compiled->nodeNeedsLayer[i]) continue;
+      id lObj = _nodeLayers[i];
+      if (![lObj isKindOfClass:[CALayer class]]) continue;
+      CALayer* layer = (CALayer*)lObj;
+
+      const CGFloat l = _left[i], t = _top[i], r = _right[i], b = _bottom[i];
+      const CGFloat w = r - l, h = b - t;
+      const auto& vn = _compiled->visuals[i];
+      const BOOL isPressed = (idx == _activePressVisualIdx);
+      const CGFloat effOpacity = (isPressed && vn.pressOpacity < 1.0)
+                                     ? (_nodeOpacities[i] * vn.pressOpacity)
+                                     : _nodeOpacities[i];
+      BOOL shouldHide = (!_nodeVisible[i] || w <= 0.0 || h <= 0.0 || effOpacity <= 0.004);
+      if (!shouldHide && vn.kind == TemplateLayoutNode::kKindText) {
+        const auto& cached = _nodeTextLayouts[i];
+        if (!cached.valid || cached.lines.empty()) {
+          shouldHide = YES;
+        }
+      }
+      if (layer.hidden != shouldHide) layer.hidden = shouldHide;
+      if (shouldHide) continue;
+
+      const int32_t pIdx = _compiled->parentLayerIndices[i];
+      const CGFloat pLeft = pIdx >= 0 ? _left[static_cast<size_t>(pIdx)] : 0.0;
+      const CGFloat pTop = pIdx >= 0 ? _top[static_cast<size_t>(pIdx)] : 0.0;
+      const CGFloat relX = l - pLeft;
+      const CGFloat relY = t - pTop;
+      const CGRect nextBounds = CGRectMake(0.0, 0.0, w, h);
+      const CGPoint nextPos = CGPointMake(relX + w * 0.5, relY + h * 0.5);
+      const BOOL sizeChanged = !CGSizeEqualToSize(layer.bounds.size, nextBounds.size);
+      if (sizeChanged) layer.bounds = nextBounds;
+      if (!CGPointEqualToPoint(layer.position, nextPos)) layer.position = nextPos;
+
+      const float opF = static_cast<float>(effOpacity);
+      if (std::abs(layer.opacity - opF) > 0.001f) layer.opacity = opF;
+
+      const CATransform3D nextTransform =
+          (isPressed && vn.pressScale != 1.0)
+              ? CATransform3DMakeScale(vn.pressScale, vn.pressScale, 1.0)
+              : CATransform3DIdentity;
+      if (!CATransform3DEqualToTransform(layer.transform, nextTransform)) {
+        layer.transform = nextTransform;
+      }
+
+      if (vn.kind == TemplateLayoutNode::kKindText) {
+        NLCoreTextLayer* tl = (NLCoreTextLayer*)layer;
+        UIColor* solidBg = nil;
+        const int32_t bgIdx = _compiled->enclosingSolidBgIdx[i];
+        if (bgIdx >= 0) {
+          UIColor* candidateBg = _nodeBgColors[static_cast<size_t>(bgIdx)];
+          if (candidateBg != nil && candidateBg != UIColor.clearColor &&
+              CGColorGetAlpha(candidateBg.CGColor) >= 0.999) {
+            solidBg = candidateBg;
+          }
+        }
+        const BOOL nextOpaque = (solidBg != nil);
+        const BOOL bgChanged = (tl.opaque != nextOpaque) ||
+                               (nextOpaque && tl.fillBgColor != solidBg && ![tl.fillBgColor isEqual:solidBg]);
+        if (bgChanged) {
+          tl.opaque = nextOpaque;
+          tl.fillBgColor = solidBg;
+          tl.backgroundColor = nextOpaque ? solidBg.CGColor : nullptr;
+        }
+        if (_nodeTextDirty[i] || sizeChanged || bgChanged) {
+          _nodeTextDirty[i] = 0;
+          [tl setNeedsDisplay];
+        }
+      } else if (vn.kind == TemplateLayoutNode::kKindImage) {
+        id imgObj = _nodeImages[i];
+        UIImage* img = [imgObj isKindOfClass:[UIImage class]] ? (UIImage*)imgObj : nil;
+        id nextContents = (img != nil && img.CGImage != nullptr) ? (__bridge id)img.CGImage : nil;
+        if (layer.contents != nextContents) {
+          layer.contents = nextContents;
+        }
+      } else {
+        UIColor* bg = _nodeBgColors[i];
+        CGColorRef nextBg = (bg != nil && bg != UIColor.clearColor && (vn.hasBg || vn.bgColorField >= 0))
+                                ? bg.CGColor
+                                : nullptr;
+        if (layer.backgroundColor != nextBg) {
+          layer.backgroundColor = nextBg;
+        }
+      }
+    }
+    [CATransaction commit];
+    return;
+  }
+
+  // Rich canvas surface: size tightly to the union of painted visible nodes (never rasterize empty margins!)
+  if (_canvasSurface == nil) return;
+  CGFloat minX = CGFLOAT_MAX, minY = CGFLOAT_MAX, maxX = -CGFLOAT_MAX, maxY = -CGFLOAT_MAX;
+  const size_t n = _compiled->visuals.size();
+  for (size_t i = 0; i < n; ++i) {
+    if (!_nodeVisible[i]) continue;
+    const auto& vn = _compiled->visuals[i];
+    if (vn.kind == TemplateLayoutNode::kKindColumn || vn.kind == TemplateLayoutNode::kKindRow) {
+      UIColor* bg = _nodeBgColors[i];
+      const BOOL hasPaint = (bg != nil && bg != UIColor.clearColor && (vn.hasBg || vn.bgColorField >= 0)) ||
+                            vn.borderWidth > 0.0 || vn.borderTopW > 0.0 || vn.borderRightW > 0.0 ||
+                            vn.borderBottomW > 0.0 || vn.borderLeftW > 0.0 ||
+                            (vn.shadowRadius > 0.0 && vn.shadowOpacity > 0.0);
+      if (!hasPaint) continue;
+    }
+    const CGFloat l = _left[i], t = _top[i], r = _right[i], b = _bottom[i];
+    if (r <= l || b <= t) continue;
+    if (l < minX) minX = l;
+    if (t < minY) minY = t;
+    if (r > maxX) maxX = r;
+    if (b > maxY) maxY = b;
+  }
+  if (minX >= maxX || minY >= maxY) {
+    _canvasSurface.hidden = YES;
+    _canvasDirty = NO;
+    return;
+  }
+  if (_compiled->hasAnyShadow && _compiled->maxShadowMargin > 0.0) {
+    const CGFloat m = std::ceil(_compiled->maxShadowMargin);
+    minX = std::max<CGFloat>(0.0, minX - m);
+    minY = std::max<CGFloat>(0.0, minY - m);
+    maxX = std::min<CGFloat>(_nlMeasuredSize.width, maxX + m);
+    maxY = std::min<CGFloat>(_nlMeasuredSize.height, maxY + m);
+  }
+  const CGRect tightRect = CGRectMake(minX, minY, std::max<CGFloat>(1.0, maxX - minX),
+                                      std::max<CGFloat>(1.0, maxY - minY));
+  const BOOL rectChanged = !CGRectEqualToRect(_canvasSurface.frame, tightRect) || _canvasSurface.hidden;
+  if (_canvasSurface.hidden) _canvasSurface.hidden = NO;
+  if (rectChanged) {
+    _canvasSurface.frame = tightRect;
+    _canvasSurface.drawOrigin = tightRect.origin;
+  }
+  if (_canvasDirty || rectChanged) {
+    _canvasDirty = NO;
+    [_canvasSurface setNeedsDisplay];
+  }
 }
 
 - (CGSize)measureAndLayoutForWidth:(CGFloat)slotWidthPt {
@@ -1842,6 +2529,8 @@ static void measureLeafTextCallback(int32_t nodeIdx,
       _right.data(),
       _bottom.data());
   _nlMeasuredSize = CGSizeMake(res.rootWidth, res.rootHeight);
+  _hasLayout = YES;
+  [self syncVisualLayersAndDisplay];
   // Emit native island layout rects (\x01il:) whenever this cell contains active islands
   if (!_compiled->islandNodeIndices.empty() && _onPress && _currentItemIndex >= 0) {
     std::string payload;
@@ -2048,13 +2737,18 @@ static CGPathRef createRoundedRectPath(CGRect rect, const CompiledVisualNode& vn
       CGContextRestoreGState(ctx);
     }
   } else if (vn.kind == TemplateLayoutNode::kKindText) {
-    id attrObj = _nodeAttrTexts[idx];
-    if ([attrObj isKindOfClass:[NSAttributedString class]]) {
-      NSAttributedString* attr = (NSAttributedString*)attrObj;
-      if (attr.length > 0) {
-        [attr drawWithRect:rect
-                   options:(NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine)
-                   context:nil];
+    const auto& cached = _nodeTextLayouts[idx];
+    if (vn.useCoreTextDirect && cached.valid && !cached.lines.empty()) {
+      drawCachedTextLayoutInContext(ctx, rect, cached, vn.textAlign);
+    } else {
+      id attrObj = _nodeAttrTexts[idx];
+      if ([attrObj isKindOfClass:[NSAttributedString class]]) {
+        NSAttributedString* attr = (NSAttributedString*)attrObj;
+        if (attr.length > 0) {
+          [attr drawWithRect:rect
+                     options:(NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine)
+                     context:nil];
+        }
       }
     }
   } else if (vn.kind == TemplateLayoutNode::kKindImage) {
@@ -2174,13 +2868,9 @@ static CGPathRef createRoundedRectPath(CGRect rect, const CompiledVisualNode& vn
   }
 }
 
-- (void)drawRect:(CGRect)dirtyRect {
-  (void)dirtyRect;
-  if (_compiled == nullptr || _compiled->visuals.empty()) return;
-  CGContextRef ctx = UIGraphicsGetCurrentContext();
-  if (ctx == nullptr) return;
-  [self drawNode:0 inContext:ctx];
-}
+// Note: NLTemplateCanvasCell intentionally does NOT override -drawRect: so the root cell UIView
+// allocates ZERO CABackingStore bytes; all painting happens via GPU CALayers or the tight-bounds
+// _canvasSurface child view.
 
 // ---- Non-Blocking Touch Feedback & Long Press ----
 
@@ -2194,7 +2884,8 @@ static CGPathRef createRoundedRectPath(CGRect rect, const CompiledVisualNode& vn
 - (void)clearActivePressVisual {
   if (_activePressVisualIdx >= 0) {
     _activePressVisualIdx = -1;
-    [self setNeedsDisplay];
+    _canvasDirty = YES;
+    if (_hasLayout) [self syncVisualLayersAndDisplay];
   }
 }
 
@@ -2209,7 +2900,8 @@ static CGPathRef createRoundedRectPath(CGRect rect, const CompiledVisualNode& vn
       const auto& vn = _compiled->visuals[i];
       if (vn.pressOpacity < 1.0 || vn.pressScale != 1.0) {
         _activePressVisualIdx = ni;
-        [self setNeedsDisplay];
+        _canvasDirty = YES;
+        if (_hasLayout) [self syncVisualLayersAndDisplay];
       }
       if (!vn.pressAction.empty() && _onPress && _currentItemIndex >= 0) {
         _onPress(static_cast<double>(_currentItemIndex), "\x01pi:" + vn.pressAction);
