@@ -40,7 +40,7 @@ function readRootPackageJson(): RootPackageJson {
 
   return {
     name: '@nhcorrea/react-native-nitro-list',
-    version: '3.0.0',
+    version: '3.0.1',
     description:
       'Ultra-fast C++ drop-in FlatList replacement for React Native powered by Nitro Modules.',
     license: 'MIT',
@@ -67,8 +67,6 @@ export const PACKAGE_VERSION = rootPkg.version;
 export const AUTHOR_NAME = rootPkg.author;
 export const LICENSE_NAME = rootPkg.license;
 
-export const GITHUB_REPO = 'nhcorrea/react-native-nitro-list';
-export const GITHUB_URL = `https://github.com/${GITHUB_REPO}`;
 export const NPM_URL = `https://www.npmjs.com/package/${PACKAGE_NAME}`;
 export const INSTALL_COMMAND = `npm install ${PACKAGE_NAME} react-native-nitro-modules`;
 

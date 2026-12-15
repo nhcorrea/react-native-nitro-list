@@ -1,5 +1,6 @@
 ---
-import GitHubStars from './GitHubStars.astro';
+import Analytics from '@vercel/analytics/astro';
+import NpmLink from './NpmLink.astro';
 import SiteTitle from './SiteTitle.astro';
 import VersionDropdown from './VersionDropdown.astro';
 
@@ -42,7 +43,7 @@ const { hasSidebar } = Astro.locals.starlightRoute;
         <VersionDropdown />
       </div>
       <div class="nl-landing-actions print:hidden">
-        <GitHubStars variant="header" />
+        <NpmLink variant="header" />
         <a href="/getting-started/introduction/" class="nl-landing-cta">
           Get started
         </a>
@@ -50,6 +51,8 @@ const { hasSidebar } = Astro.locals.starlightRoute;
     </div>
   )
 }
+
+<Analytics />
 
 <script>
   function bindMobileSearchTriggers() {

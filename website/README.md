@@ -4,7 +4,7 @@ Static documentation and landing site for `@nhcorrea/react-native-nitro-list`, b
 
 ## Features
 
-- Zero-JS documentation pages with built-in Pagefind search (`Cmd+K`)
+- Static documentation pages with built-in Pagefind search (`Cmd+K`)
 - Canonical URLs, XML sitemap (`sitemap-index.xml`), `robots.txt`, and structured JSON-LD (`WebSite`, `SoftwareSourceCode`, `TechArticle`, `BreadcrumbList`, `FAQPage`)
 - Build-time `1200×630` Open Graph PNG cards generated per page via `satori` + `@resvg/resvg-js`
 - Machine-readable AI endpoints: `/llms.txt`, `/llms-full.txt`, `/llms-small.txt`, and `<slug>.md` for every documentation page
@@ -32,7 +32,7 @@ Import `nhcorrea/react-native-nitro-list` from GitHub as a single Astro project.
 
 | Setting | Value |
 | --- | --- |
-| Project name | `nitrolist` |
+| Project name | `website` |
 | Framework preset | Astro |
 | Node.js | 22.x |
 | Install command | `npm ci` |
@@ -49,3 +49,11 @@ The site is static. The included `vercel.json` defines the build, trailing slash
 4. After DNS and TLS verification, open [the docs](https://nitrolist.nhcorrea.com/), [the sitemap](https://nitrolist.nhcorrea.com/sitemap-index.xml) and [the migration guide](https://nitrolist.nhcorrea.com/guides/upgrading-from-2x/).
 
 The GitHub release workflow publishes the npm package separately from the site. For DNS details see [Vercel's domain guide](https://vercel.com/docs/domains/working-with-domains/add-a-domain).
+
+### Traffic and indexing
+
+Enable Web Analytics in the Vercel project. The shared header loads the Astro integration on every page.
+
+Add `https://nitrolist.nhcorrea.com/` as a URL-prefix property in [Google Search Console](https://search.google.com/search-console/). If Google requires HTML tag verification, set `GOOGLE_SITE_VERIFICATION` to the tag's `content` value in the Vercel production environment, redeploy, and verify the property. Submit `sitemap-index.xml` in **Sitemaps**.
+
+Before publishing a README change, check that the [banner](https://nitrolist.nhcorrea.com/images/nitrolist-banner.jpg) loads without authentication.

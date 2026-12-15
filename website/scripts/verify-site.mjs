@@ -101,6 +101,10 @@ const llmsFullTxt = readNonEmptyText('llms-full.txt');
 const llmsSmallTxt = readNonEmptyText('llms-small.txt');
 readNonEmptyText('site.webmanifest');
 verifyPng('og-image.png');
+const banner = join(distDir, 'images/nitrolist-banner.jpg');
+if (!existsSync(banner) || !readFileSync(banner).subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) {
+  fail('Missing or invalid README banner');
+}
 verifyPng('favicon-48x48.png');
 verifyPng('favicon-96x96.png');
 verifyPng('apple-touch-icon.png');
@@ -159,8 +163,8 @@ if (homeHtml) {
     'nl-landing-cta',
     'nl-brand-wordmark',
     'Get started',
-    'data-gh-repo="nhcorrea/react-native-nitro-list"',
-    'data-gh-stars',
+    'href="https://www.npmjs.com/package/@nhcorrea/react-native-nitro-list"',
+    'nl-landing-npm',
     'yarn add @nhcorrea/react-native-nitro-list react-native-nitro-modules',
     'bun add @nhcorrea/react-native-nitro-list react-native-nitro-modules',
   ]) {
@@ -222,8 +226,14 @@ function scanForForbiddenTerms(dir) {
     const fullPath = join(dir, entry);
     if (statSync(fullPath).isDirectory()) {
       scanForForbiddenTerms(fullPath);
-    } else if (/\.(astro|ts|tsx|js|mjs|mdx|md|html|css|svg)$/.test(entry)) {
+    } else if (/\.(astro|ts|tsx|js|mjs|mdx|md|html|css|svg|txt)$/.test(entry)) {
       const lower = readFileSync(fullPath, 'utf8').toLowerCase();
+      if (dir.startsWith(distDir) && lower.includes('github.com/nhcorrea/react-native-nitro-list')) {
+        fail(`Unexpected repository URL in ${relative(distDir, fullPath)}`);
+      }
+      if (entry.endsWith('.html') && countOccurrences(lower, '<vercel-analytics') !== 1) {
+        fail(`Expected one analytics component in ${relative(distDir, fullPath)}`);
+      }
       for (const term of ipTerms) {
         if (lower.includes(term)) {
           fail(`Forbidden trademarked term "${term}" found in ${relative(websiteRoot, fullPath)}`);
@@ -291,7 +301,7 @@ for (const slug of docSlugs) {
       'nl-theme-toggle',
       'nl-brand-wordmark',
       'data-nl-open-search',
-      'data-gh-repo="nhcorrea/react-native-nitro-list"',
+      'href="https://www.npmjs.com/package/@nhcorrea/react-native-nitro-list"',
     ]) {
       if (!html.includes(token)) {
         fail(`dist/${htmlRel} is missing "${token}"`);

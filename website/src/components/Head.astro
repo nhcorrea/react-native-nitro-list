@@ -4,7 +4,6 @@ import {
   DEFAULT_DESCRIPTION,
   DEFAULT_KEYWORDS,
   DOC_SECTIONS,
-  GITHUB_URL,
   LICENSE_NAME,
   NPM_URL,
   PACKAGE_NAME,
@@ -18,6 +17,7 @@ import {
 const { entry, head, id } = Astro.locals.starlightRoute;
 const cleanId = id === 'index' ? '' : id.replace(/^\/+|\/+$/g, '');
 const isHome = cleanId === '';
+const googleVerification = process.env.GOOGLE_SITE_VERIFICATION?.trim();
 const is404 = cleanId === '404' || cleanId.endsWith('/404') || entry.id === '404';
 
 const pageTitle = entry.data.title || SITE_TITLE;
@@ -85,8 +85,7 @@ const homeGraph = {
       version: PACKAGE_VERSION,
       description: DEFAULT_DESCRIPTION,
       url: `${SITE_URL}/`,
-      codeRepository: GITHUB_URL,
-      sameAs: [GITHUB_URL, NPM_URL],
+      sameAs: [NPM_URL],
       license: `https://opensource.org/licenses/${LICENSE_NAME}`,
       applicationCategory: 'DeveloperApplication',
       operatingSystem: 'iOS, Android',
@@ -184,7 +183,7 @@ const docGraphItems: Record<string, unknown>[] = [
       '@type': 'SoftwareSourceCode',
       name: PACKAGE_NAME,
       version: PACKAGE_VERSION,
-      codeRepository: GITHUB_URL,
+      url: NPM_URL,
     },
   },
   {
@@ -217,6 +216,7 @@ void DOC_SECTIONS;
 <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
 <link rel="manifest" href="/site.webmanifest" />
+{isHome && googleVerification && <meta name="google-site-verification" content={googleVerification} />}
 <meta name="theme-color" content="#09090b" />
 
 {

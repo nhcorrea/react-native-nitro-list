@@ -3,7 +3,6 @@ import {
   ALL_DOC_SLUGS,
   DEFAULT_DESCRIPTION,
   DOC_SECTIONS,
-  GITHUB_URL,
   INSTALL_COMMAND,
   NPM_URL,
   PACKAGE_NAME,
@@ -176,7 +175,6 @@ export function buildLlmsTxt(entries: DocsEntry[], siteUrl = SITE_URL): string {
     `- Optional peers: \`react-native-reanimated\` (>= 4.0.0) & \`react-native-worklets\` (>= 0.10.0) for \`experimentalUiThreadScroll\`; \`react-native-keyboard-controller\` (>= 1.21.7) for \`/keyboard\``,
     `- Entry points: \`${PACKAGE_NAME}\`, \`${PACKAGE_NAME}/template\`, \`${PACKAGE_NAME}/babel\`, \`${PACKAGE_NAME}/section-list\`, \`${PACKAGE_NAME}/keyboard\`, \`${PACKAGE_NAME}/dev\``,
     `- CLI: \`npx nitro-list-explain <path>\` (inspect Babel nativeTemplate coverage & bailout hints)`,
-    `- GitHub: ${GITHUB_URL}`,
     `- npm: ${NPM_URL}`,
     '',
     '## Full Documentation Files',
@@ -219,7 +217,7 @@ export function buildLlmsFullTxt(entries: DocsEntry[], siteUrl = SITE_URL): stri
     `> Package: \`${PACKAGE_NAME}\` v${PACKAGE_VERSION}`,
     `> Documentation Index: ${siteUrl}/llms.txt`,
     `> Compact Summary: ${siteUrl}/llms-small.txt`,
-    `> Repository: ${GITHUB_URL}`,
+    `> npm: ${NPM_URL}`,
     '',
     '---',
     '',
@@ -236,7 +234,7 @@ export function buildLlmsSmallTxt(siteUrl = SITE_URL): string {
 
 - Docs index: ${siteUrl}/llms.txt
 - Full corpus: ${siteUrl}/llms-full.txt
-- GitHub: ${GITHUB_URL}
+- npm: ${NPM_URL}
 
 ## Installation
 
