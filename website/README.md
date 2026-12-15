@@ -26,12 +26,26 @@ npm run build:verify
 npm run preview
 ```
 
-## Deployment
+## Deploying on Vercel
 
-Both **Vercel** and **Cloudflare Pages** deploy the static output directly with zero configuration changes:
+Import `nhcorrea/react-native-nitro-list` from GitHub as a single Astro project. The production branch is `main`. Set **Root Directory** to `website` and enable **Include source files outside of the Root Directory** so the site can read the library version from the repository's root package.json.
 
-- **Root Directory:** `website`
-- **Build Command:** `npm run build`
-- **Output Directory:** `dist`
-- **Node Version:** `22`
-- **Environment Variable (optional):** set `SITE_URL=https://your-domain.com` when pointing a custom domain so canonical URLs, `sitemap-index.xml`, `robots.txt`, and `llms*.txt` links use your exact production origin. When omitted, `src/config/site.ts` falls back to `VERCEL_PROJECT_PRODUCTION_URL`, `CF_PAGES_URL`, or `https://nitrolist.dev`.
+| Setting | Value |
+| --- | --- |
+| Project name | `nitrolist` |
+| Framework preset | Astro |
+| Node.js | 22.x |
+| Install command | `npm ci` |
+| Build command | `npm run check && npm run build:verify` |
+| Output directory | `dist` |
+
+The site is static. The included `vercel.json` defines the build, trailing slashes and headers for Markdown, plain text and versioned assets. Production and preview builds use `https://nitrolist.nhcorrea.com` for canonical URLs, social previews, the sitemap and machine-readable links. No environment variables are required. Set `SITE_URL` only to override the canonical origin.
+
+### Connecting the subdomain
+
+1. Check the preview deployment, including the migration guide, search and `/llms.txt`.
+2. In the project's **Settings → Domains**, add `nitrolist.nhcorrea.com` to Production.
+3. At the DNS provider for `nhcorrea.com`, set a CNAME for `nitrolist` to the exact target shown by Vercel for this project. Keep the root and `www` records unchanged.
+4. After DNS and TLS verification, open [the docs](https://nitrolist.nhcorrea.com/), [the sitemap](https://nitrolist.nhcorrea.com/sitemap-index.xml) and [the migration guide](https://nitrolist.nhcorrea.com/guides/upgrading-from-2x/).
+
+The GitHub release workflow publishes the npm package separately from the site. For DNS details see [Vercel's domain guide](https://vercel.com/docs/domains/working-with-domains/add-a-domain).

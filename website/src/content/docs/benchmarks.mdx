@@ -87,7 +87,7 @@ In `mount-dynamic`, NitroList 3.0 reaches `listReadyMs` **2.66× faster than Leg
 
 ## v3.0.0 improvements over v2.x
 
-| Improvement *(low-end Android 13, 5-rep median)* | Before (v2.x / pre-v3.1) | NitroList 3.0.0 | Gain |
+| Improvement *(low-end Android 13, 5-rep median)* | Earlier implementation | NitroList 3.0.0 | Gain |
 | --- | --- | --- | --- |
 | **`flu-feed-g3-busy100` (JSX)** — `jsSlow` `drawDistance` budget fix | 145 jank · 38.0 ms P95 · 1 mount | **3 jank** · **22.04 ms P95** · **0 mounts** | **48× fewer jank frames (-97.9%)** |
 | **`flu-feed100k-g8` (`nativeTemplate`, 5/5 PASS)** — lock-free JSI queue + jump pre-pack | 65.1 ms P95 · 132.8 ms overrun | **27.68 ms P95** · **47.85 ms overrun** | **2.35× faster P95 · 2.78× less overrun** |

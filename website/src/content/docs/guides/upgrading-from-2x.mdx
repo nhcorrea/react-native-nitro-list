@@ -1,6 +1,6 @@
 ---
 title: Upgrading from 2.x
-description: Step-by-step guide to upgrading from NitroList 2.x to 3.0 — zero breaking changes, single-View native canvas, Babel v2, /template, and Islands.
+description: Upgrade NitroList from 2.x to 3.0, fix TypeScript wrappers around memoized lists, rebuild native code, and check native template cells.
 section: Getting Started
 keywords:
   - upgrading nitrolist 2.x to 3.0
@@ -10,7 +10,7 @@ keywords:
   - hybrid react islands
 faq:
   - question: Does upgrading from NitroList 2.x to 3.0 have breaking API changes?
-    answer: No. All 2.x JSX props, NitroListDataSource APIs, /section-list, /keyboard, /dev, and declarative nativeTemplate configs remain 100% backwards-compatible in 3.0.0.
+    answer: TypeScript wrappers that cast memo(NitroList) to typeof NitroList may fail with TS2352. Pass the row type to NitroList before memoizing it. Test native template cells at the row level.
   - question: Do I need to rewrite my nativeTemplate objects for NitroList 3.0?
     answer: No. Existing 2.x nativeTemplate definitions automatically run on the new single-View HWUI RenderNode canvas (Android API 29+) and NLTemplateCanvasCell (iOS). You can optionally adopt the /template primitives or /babel compiler at your own pace.
   - question: Does NitroList 3.0 work on Android versions older than API 29?
@@ -19,9 +19,7 @@ faq:
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
-**NitroList 3.0** is a major architectural leap for both **JSX lists** and **zero-JS `nativeTemplate` cells** while keeping **100% backwards compatibility** with existing `2.x` code.
-
-Every `2.x` `NitroList`, `NitroSectionList`, `KeyboardAwareNitroList`, `NitroListDataSource`, and declarative `nativeTemplate` keeps working unchanged — you upgrade the package, rebuild native code, and immediately benefit from the v3 C++ and native rendering engines before opting into new capabilities screen by screen.
+You can keep your JSX rows and declarative `nativeTemplate` definitions when upgrading to **NitroList 3.0**. Rebuild the native apps, check any TypeScript wrappers around the list, and review tests that inspect native cell subviews.
 
 <Aside type="tip" title="Need the archived 2.x docs?">
   Use the **version switcher (`3.x ⌄`)** in the top navigation bar at any time to browse the complete [2.x documentation](/v2/getting-started/introduction/).
@@ -34,7 +32,7 @@ NitroList `3.0.0` keeps the same lean dependency footprint as `2.x`:
 - **React Native** with the **New Architecture (Fabric)** enabled
 - [`react-native-nitro-modules`](https://www.npmjs.com/package/react-native-nitro-modules) `>= 0.37.2` (still the **only** required peer dependency)
 - **Android:** API 29+ (Android 10+) enables the single-View HWUI `RenderNode` canvas renderer automatically; older API levels fall back seamlessly to recycled Android Views
-- **iOS:** iOS `15.0+` (CocoaPods automatically links `CoreText` and `ImageIO` via `NitroList.podspec`)
+- **iOS** uses the minimum version supported by your React Native installation.
 - **Optional peers (unchanged):** `react-native-reanimated` `>= 4.0.0` + `react-native-worklets` `>= 0.10.0` (only for `experimentalUiThreadScroll`), `react-native-keyboard-controller` `>= 1.21.7` (only for `/keyboard`)
 
 ## 1. Upgrade the package
@@ -72,9 +70,23 @@ cd ios && pod install && cd ..
 npx react-native run-android
 ```
 
-## 2. Improvements you get automatically (zero code changes)
+## 2. Check memoized lists in TypeScript
 
-Simply upgrading to `3.0.0` delivers measurable hardware gains without touching your components:
+NitroList 3.0 exposes template primitives such as `NitroList.View` and `NitroList.Text` directly on the component. React's `memo` wrapper does not copy those static properties. If TypeScript reports TS2352 for `memo(NitroList) as typeof NitroList`, specialize the component with the row type before memoizing it.
+
+```tsx
+import { memo } from 'react';
+import { NitroList } from '@nhcorrea/react-native-nitro-list';
+
+type Post = { id: string; title: string };
+const PostList = memo(NitroList<Post>);
+```
+
+Use `PostList` to render posts and the original `NitroList` import to access template primitives. If you already use `NitroList` directly, no wrapper is needed.
+
+## 3. Rendering changes
+
+The figures below come from specific benchmark scenarios. Compare your own Release builds on the same device before drawing conclusions about frame times, memory, or CPU.
 
 - **Fixed `jsSlow` draw-distance budget in C++ (`EngineRegistry`):** Under heavy JS-thread stalls (`busy100`), NitroList now preserves the exact `2.00×` `drawDistance` budget (`0.15×` behind, `1.85×` ahead) instead of shrinking the window mid-fling. On low-end Android 13 hardware this cut `flu-feed-g3-busy100` JSX jank frames from **145 → 3 (-97.9%)** and eliminated mid-fling mounts.
 - **Single-View native canvas cells for `nativeTemplate`:** On Android API 29+ (`NitroTemplateCanvasCell` backed by HWUI `RenderNode` DisplayLists) and iOS (`NLTemplateCanvasCell` backed by shared C++20 `TemplateLayoutEngine` + 1-pass `CGImageSource` thumbnails), each row renders inside **one single native view** instead of 3–8 nested `ViewGroup`/`UIView` children.
@@ -82,16 +94,14 @@ Simply upgrading to `3.0.0` delivers measurable hardware gains without touching 
 - **Lock-free JSI chunk queue & 100k jump pre-packing:** Rapid `scrollToIndex` / `scrollToOffset` jumps on 100,000+ item `nativeTemplate` lists now pre-pack destination chunks before scrolling and drain through a lock-free queue, cutting `flu-feed100k-g8` `frameP95Ms` from **65.1 ms → 27.68 ms (2.35× faster)** and overrun from **132.8 ms → 47.85 ms (2.78× less)**.
 - **Automatic `< 0.1 ms` live patching on `DataSource.update`:** When `nativeTemplate` is active, surgical updates inside the visible window (`<= 16` items) automatically take the binary `'NLPT'` in-place patch path instead of repacking full chunks.
 
-## 3. Behavioral notes to review
-
-There are **no breaking prop or type removals** from `2.x`. Keep these four behavioral refinements in mind when verifying your upgraded app:
+## 4. Behavioral notes to review
 
 1. **Single-View canvas is now the default `nativeTemplate` renderer (Android API 29+ & iOS):** Existing `templates` schemas run unchanged, but child nodes are no longer separate platform subviews in the view inspector (only the root cell view carries `nativeID` / `testID` and accessibility semantics). If you relied on finding child subviews by internal hierarchy in E2E tests, assert against the row `nativeID`/`testID` or its accessibility text.
 2. **`iosRenderer: 'core-text'` remains accepted:** Existing 2.x configs that set `iosRenderer: 'core-text'` on single-line text nodes continue to typecheck and work without changes; on iOS, `NLTemplateCanvasCell` already draws all text natively into a single backing view without creating per-node `UILabel` subviews.
 3. **`pressAction` internal control prefix:** NitroList 3.0 reserves the leading `\u0001` control byte on the internal native press bridge for `onLongPress`, `onPressIn`, `onPressOut`, and island hydration/layout events. Standard user `pressAction` strings are completely unaffected.
 4. **Babel plugin & `/template` subpath are 100% opt-in:** Adding `@nhcorrea/react-native-nitro-list/babel` to `babel.config.js` is optional — lists without the plugin continue using standard `renderItem` or explicit `nativeTemplate` props.
 
-## 4. Adopting new 3.0 features
+## 5. Adopting new 3.0 features
 
 Once your app is running on `3.0.0`, adopt any of the new v3 capabilities incrementally:
 
@@ -222,6 +232,7 @@ For sparklines, waveforms, gauges, or custom native painters at 60/120 fps:
 
 - [ ] Update `@nhcorrea/react-native-nitro-list` to `^3.0.0` (keep `react-native-nitro-modules >= 0.37.2`).
 - [ ] Run `cd ios && pod install` and rebuild both iOS and Android binaries.
+- [ ] Run your TypeScript checks and review any casts around memoized lists.
 - [ ] Verify existing JSX lists and `nativeTemplate` screens render identically (confirm E2E tests query row `nativeID`/`testID` rather than internal child view hierarchies on `nativeTemplate` rows).
 - [ ] *(Optional)* Add `@nhcorrea/react-native-nitro-list/babel` to `babel.config.js` and run `npx nitro-list-explain src/` to inspect native template coverage.
 - [ ] *(Optional)* Replace hot state updates (likes, tickers, download progress) with `ref.current.patchTemplateFields(...)` and embed interactive subtrees via `<NitroList.Island>`.

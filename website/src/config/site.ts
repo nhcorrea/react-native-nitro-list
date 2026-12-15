@@ -59,11 +59,9 @@ function normalizeUrl(raw: string | undefined): string | null {
 
 const rootPkg = readRootPackageJson();
 
+// Keep canonical links on the documentation domain, including on preview builds.
 export const SITE_URL: string =
-  normalizeUrl(process.env.SITE_URL) ??
-  normalizeUrl(process.env.VERCEL_PROJECT_PRODUCTION_URL) ??
-  normalizeUrl(process.env.CF_PAGES_URL) ??
-  'https://nitrolist.dev';
+  normalizeUrl(process.env.SITE_URL) ?? 'https://nitrolist.nhcorrea.com';
 
 export const SITE_TITLE = 'NitroList';
 export const PACKAGE_NAME = rootPkg.name;

@@ -1,11 +1,11 @@
 <p align="center">
-  <a href="https://nitrolist.dev">
-    <img src="./nitro-list-hero-readme.jpg" alt="NitroList — Ultra-fast C++ list for React Native" width="100%" />
+  <a href="https://nitrolist.nhcorrea.com">
+    <img src="https://raw.githubusercontent.com/nhcorrea/react-native-nitro-list/main/nitro-list-hero-readme.jpg" alt="NitroList — Ultra-fast C++ list for React Native" width="100%" />
   </a>
 </p>
 
 [![npm version](https://img.shields.io/npm/v/@nhcorrea/react-native-nitro-list)](https://www.npmjs.com/package/@nhcorrea/react-native-nitro-list)
-[![docs](https://img.shields.io/badge/docs-nitrolist.dev-e11d48)](https://nitrolist.dev)
+[![docs](https://img.shields.io/badge/docs-nitrolist.nhcorrea.com-e11d48)](https://nitrolist.nhcorrea.com)
 [![license](https://img.shields.io/npm/l/@nhcorrea/react-native-nitro-list)](./LICENSE)
 [![platforms](https://img.shields.io/badge/platforms-iOS%20%7C%20Android-blue)](#requirements)
 [![new architecture](https://img.shields.io/badge/React%20Native-New%20Architecture%20(Fabric)-61dafb)](#requirements)
@@ -21,14 +21,14 @@ Built as a high-performance alternative to `FlatList`, `FlashList`, and `LegendL
 - **Fast out of the box with any React JSX (`renderItem`):** Shared C++ layout and recycling pool paired with a UI-thread Native Host keep JS-thread work minimal (**1.87×–3.36×** less JS CPU than LegendList and **1.99×–2.83×** less than FlashList), eliminate parent container re-renders on scroll, and hold **154×–172×** less overrun in bidirectional chat (`flu-chat-g6`). Opt into `hideItemsUntilMeasured` and `preventBlanking` to cut blank frames by **80%** under 100 ms JS freezes even in pure JSX.
 - **1,000,000-item `NitroListDataSource` & sparse C++ layout:** Virtualized `dataSource` backed by a C++ B-tree / piece-tree (`SparseLayoutCore`) handles **1,000,000 items** with **8.94 ms** mount (`9` `getItem` calls, `1` parent render), **0.407 ms** anchored prepends (`0 px` drift, `0` parent renders), and **0 px** `scrollToIndex(500_000)` error — plus automatic lazy evaluation for large `data` arrays (`>= 20,000` items).
 - **Single-View Native Canvas Templates (`nativeTemplate`, `NitroList.*`, `/babel`):** Render each row in **one single native view** — Android HWUI `RenderNode` DisplayLists (opaque GPU bitmaps saving **~14 MB / ~11% PSS**) and iOS `NLTemplateCanvasCell` backed by shared C++20 `TemplateLayoutEngine` — with **0 mounts**, **0 JS renders**, **0.00% blank frames even under 100 ms JS stalls**, full CSS + inline `spans[]` + gradients + SVG `path`, `< 0.1 ms` `patchTemplateFields`, native press feedback & `numericRoll`, **Hybrid React Islands** (`<NitroList.Island>`), binary **`<NitroList.Draw>`** canvases, and **`NitroTemplateRegistry` / `NLTemplateRegistry`**. Write rows as standard JSX or `<NitroList.View>` / `<NitroList.Text>` compiled at build time by `@nhcorrea/react-native-nitro-list/babel`, or declaratively.
-- **100% backwards-compatible upgrade from 2.x:** Existing `2.x` JSX lists, `dataSource`, and `nativeTemplate` configs run unchanged on `3.0.0`. See the [Upgrading from 2.x guide](https://nitrolist.dev/guides/upgrading-from-2x/).
+- **Upgrading from 2.x** — Rebuild the native app and check TypeScript wrappers around `NitroList`. See [migration notes](#upgrading-from-2x).
 - **Only one required peer dependency:** Requires only `react-native-nitro-modules` — **no Reanimated or Worklets required** unless you opt into `experimentalUiThreadScroll` / worklet callbacks.
 - **Pixel-exact `scrollToIndex` & clean resets (`dataKey`):** Double-precision C++ prefix sums resolve ranges in O(log n) and converge to **0 px error** on dynamic-height 100k–1M lists — every scroll command returns a `Promise`, supports `viewPositionFallback`, and `dataKey` resets list state cleanly across screen/conversation switches.
 - **Production chat, grids & sections:** Native UI-thread `maintainVisibleContentPosition` (**0 px drift** on prepends), `maintainScrollAtEnd` (**0 px drift** across 600 streaming updates), `anchoredEndSpace`, [`/keyboard`](#keyboard-aware-chat-keyboard), [`/section-list`](#sections-section-list), multi-column grids with custom `span`, UI-thread sticky headers (`0 dp` lag), and native image prefetching (`getImageUris`).
 
 ---
 
-- [Why it's fast](#why-its-fast) · [Requirements](#requirements) · [Installation](#installation) · [Quick start](#quick-start) · [Upgrading from 2.x](https://nitrolist.dev/guides/upgrading-from-2x/)
+- [Why it's fast](#why-its-fast) · [Requirements](#requirements) · [Installation](#installation) · [Quick start](#quick-start) · [Upgrading from 2.x](https://nitrolist.nhcorrea.com/guides/upgrading-from-2x/)
 - [1M+ items (`dataSource`)](#1m-items-with-datasource) · [Zero-blank JSX](#zero-blank-jsx-hideitemsuntilmeasured--preventblanking) · [Native templates, `/template` & `/babel`](#native-templates-opt-in) · [Native image prefetching](#native-image-prefetching)
 - [Coming from FlatList](#coming-from-flatlist) · [Props](#props) · [Imperative handle](#imperative-handle)
 - [Sections](#sections-section-list) · [Keyboard-aware chat](#keyboard-aware-chat-keyboard) · [UI-thread scroll mode](#ui-thread-scroll-mode-experimental)
@@ -65,6 +65,22 @@ cd ios && pod install
 ```
 
 > If you also want `experimentalUiThreadScroll`, `onScrollWorklet`, or `scrollOffsetSharedValue`, install the optional peers `react-native-reanimated` and `react-native-worklets` (with the worklets Babel plugin in `babel.config.js`).
+
+## Upgrading from 2.x
+
+Rebuild both native apps after upgrading and run your TypeScript checks. Existing JSX rows and declarative `nativeTemplate` definitions can stay in place. The new template primitives are static properties of `NitroList`. A wrapper such as `memo(NitroList) as typeof NitroList` can now fail with TS2352 because React does not copy those properties onto the wrapper.
+
+Specialize the component with your item type before memoizing it. Keep using the original `NitroList` import for primitives such as `NitroList.View`.
+
+```tsx
+import { memo } from 'react';
+import { NitroList } from '@nhcorrea/react-native-nitro-list';
+
+type Post = { id: string; title: string };
+const PostList = memo(NitroList<Post>);
+```
+
+If your end-to-end tests inspect children of native template cells, target the row's test ID or accessibility label. See the [full migration guide](https://nitrolist.nhcorrea.com/guides/upgrading-from-2x/).
 
 ## Quick start
 
@@ -483,7 +499,7 @@ How it works in 3.0:
 - **Custom vector drawing & native registries:** Encode 15 binary `'NLD1'` opcodes with `NitroListDrawWriter` / `buildNitroListDrawOps` from `@nhcorrea/react-native-nitro-list/template` for `<NitroList.Draw>`, or register custom Kotlin (`NitroTemplateRegistry`) / Objective-C & Swift (`NLTemplateRegistry`) painters for `type: 'custom'` nodes.
 - **Scales to 1M+ items & zero-race 100k jumps:** Lock-free JSI chunk streaming and destination window pre-packing keep 100,000-item dynamic jumps at **27.68 ms** `frameP95` (**2.35× faster** than v2.x) with **0** mounts and **0** renders.
 
-> **Verified on low-end Android hardware (Android 13, 5-rep PMU medians):** `nativeTemplate` uses **3.72×–6.47× less JS CPU** than LegendList and FlashList, maintains **0.00% blank frames**, **0 mounts**, **0 JS renders**, and **`longestHitchMs = 16.6 ms`** across feed, grid, chat, 100 ms JS freeze (`busy100`), and live prepend. Full guide at [nitrolist.dev/features/native-templates](https://nitrolist.dev/features/native-templates/).
+> **Verified on low-end Android hardware (Android 13, 5-rep PMU medians):** `nativeTemplate` uses **3.72×–6.47× less JS CPU** than LegendList and FlashList, maintains **0.00% blank frames**, **0 mounts**, **0 JS renders**, and **`longestHitchMs = 16.6 ms`** across feed, grid, chat, 100 ms JS freeze (`busy100`), and live prepend. Full guide at [nitrolist.nhcorrea.com/features/native-templates](https://nitrolist.nhcorrea.com/features/native-templates/).
 
 ## Native image prefetching
 
@@ -757,7 +773,7 @@ To validate real-world behavior under tight CPU/GPU budgets, we run paired **5-r
 | | LegendList | 34.78 ms | 9.47 ms | 68.75 ms | 75.78 ms | 197.12 ms |
 | | FlashList | 50.36 ms | 74.52 ms | 76.95 ms | 86.87 ms | 202.48 ms |
 
-> Lower is better for every metric above. Across all five 1,000-item scenarios, `nativeTemplate` hit `longestHitchMs = 16.59–16.62 ms` (zero hitches beyond a single 60 Hz frame), **0** mounts, **0** renders, and **0.00%** blank frames. See [nitrolist.dev/benchmarks](https://nitrolist.dev/benchmarks/) for speedup multipliers, 1M `NitroListDataSource`, and `androidHardwareBitmap` memory benchmarks.
+> Lower is better for every metric above. Across all five 1,000-item scenarios, `nativeTemplate` hit `longestHitchMs = 16.59–16.62 ms` (zero hitches beyond a single 60 Hz frame), **0** mounts, **0** renders, and **0.00%** blank frames. See [nitrolist.nhcorrea.com/benchmarks](https://nitrolist.nhcorrea.com/benchmarks/) for speedup multipliers, 1M `NitroListDataSource`, and `androidHardwareBitmap` memory benchmarks.
 
 ### 1,000,000-Item `NitroListDataSource` & Zero-Blank Benchmarks (Low-End Android 13 / `arm64-v8a`, 5 repetitions)
 
