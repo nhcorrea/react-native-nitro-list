@@ -76,7 +76,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "jest",
-    "clean": "git clean -dfX",
+    "clean": "git clean -dfX -e \"!/docs/\" -e \"!/docs/**\"",
     "release": "semantic-release",
     "build": "tsc --noEmit && bob build && node scripts/copy-nitrogen-assets.mjs && node scripts/verify-build.mjs",
     "verify:package": "node scripts/verify-package.mjs",
