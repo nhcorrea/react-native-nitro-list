@@ -1,6 +1,6 @@
 {
   "name": "@nhcorrea/react-native-nitro-list",
-  "version": "3.0.1",
+  "version": "3.0.2",
   "description": "Ultra-fast C++ drop-in FlatList replacement for React Native powered by Nitro Modules — single-View native canvas templates, Hybrid React Islands, Babel Compiler v2, and 1M-item sparse dataSource.",
   "main": "./lib/commonjs/index.js",
   "module": "./lib/module/index.js",
@@ -144,8 +144,8 @@
   "repository": "https://github.com/nhcorrea/react-native-nitro-list.git",
   "author": "Nathã Corrêa",
   "license": "MIT",
-  "bugs": "https://github.com/nhcorrea/react-native-nitro-list/issues",
-  "homepage": "https://github.com/nhcorrea/react-native-nitro-list#readme",
+  "bugs": "https://nitrolist.nhcorrea.com/guides/troubleshooting/",
+  "homepage": "https://nitrolist.nhcorrea.com/",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"

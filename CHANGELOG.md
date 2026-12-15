@@ -1,3 +1,9 @@
+## [3.0.2](https://github.com/nhcorrea/react-native-nitro-list/compare/v3.0.1...v3.0.2) (2026-12-15)
+
+### Documentation
+
+The npm page now loads the NitroList banner from the [documentation site](https://nitrolist.nhcorrea.com/) and links directly to the [quick start](https://nitrolist.nhcorrea.com/getting-started/quick-start/), [benchmarks](https://nitrolist.nhcorrea.com/benchmarks/) and [migration guide](https://nitrolist.nhcorrea.com/guides/upgrading-from-2x/). The library runtime and API are unchanged.
+
 ## [3.0.1](https://github.com/nhcorrea/react-native-nitro-list/compare/v3.0.0...v3.0.1) (2026-12-15)
 
 ### Maintenance

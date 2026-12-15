@@ -1,12 +1,14 @@
 <p align="center">
-  <a href="https://nitrolist.nhcorrea.com">
-    <img src="https://raw.githubusercontent.com/nhcorrea/react-native-nitro-list/main/nitro-list-hero-readme.jpg" alt="NitroList — Ultra-fast C++ list for React Native" width="100%" />
+  <a href="https://nitrolist.nhcorrea.com/">
+    <img src="https://nitrolist.nhcorrea.com/images/nitrolist-banner.jpg" alt="NitroList — Ultra-fast C++ list for React Native" width="100%" />
   </a>
 </p>
 
+**[Documentation](https://nitrolist.nhcorrea.com/) · [Quick start](https://nitrolist.nhcorrea.com/getting-started/quick-start/) · [Benchmarks](https://nitrolist.nhcorrea.com/benchmarks/) · [Migration guide](https://nitrolist.nhcorrea.com/guides/upgrading-from-2x/)**
+
 [![npm version](https://img.shields.io/npm/v/@nhcorrea/react-native-nitro-list)](https://www.npmjs.com/package/@nhcorrea/react-native-nitro-list)
 [![docs](https://img.shields.io/badge/docs-nitrolist.nhcorrea.com-e11d48)](https://nitrolist.nhcorrea.com)
-[![license](https://img.shields.io/npm/l/@nhcorrea/react-native-nitro-list)](./LICENSE)
+[![license](https://img.shields.io/npm/l/@nhcorrea/react-native-nitro-list)](#license)
 [![platforms](https://img.shields.io/badge/platforms-iOS%20%7C%20Android-blue)](#requirements)
 [![new architecture](https://img.shields.io/badge/React%20Native-New%20Architecture%20(Fabric)-61dafb)](#requirements)
 [![powered by nitro](https://img.shields.io/badge/powered%20by-Nitro%20Modules-ff6b35)](https://nitro.margelo.com)
@@ -808,9 +810,9 @@ To validate real-world behavior under tight CPU/GPU budgets, we run paired **5-r
 
 ## Development
 
-- [`example/`](./example) — a small app with a feed, a grid, sections and a chat. Its README shows how to run it.
+- [Recipes](https://nitrolist.nhcorrea.com/guides/recipes/) — examples for common list layouts and interactions.
 - `npm run codegen` — regenerate Nitro bindings (`nitrogen/generated`) after touching `src/NitroListEngine.nitro.ts`, then build.
-- `npm test` — Jest suite for the TS layer (91 suites, 548 tests).
+- `npm test` — Jest suite for the TypeScript layer.
 - `npm run test:template-layout` — compiles and runs the C++20 `TemplateLayoutEngine` suite with ASan/UBSan.
 - `npm run test:sparse` — compiles and runs the C++ `SparseLayoutCore` unit, fuzz (74,000 ops), and 1M microbench suite with ASan/UBSan.
 - `npm run test:engine` — tests the production engine and generated Nitro interface with ASan/UBSan; only the host transport is stubbed.
