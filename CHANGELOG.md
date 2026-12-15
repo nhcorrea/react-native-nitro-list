@@ -1,3 +1,9 @@
+## [3.0.1](https://github.com/nhcorrea/react-native-nitro-list/compare/v3.0.0...v3.0.1) (2026-12-15)
+
+### Maintenance
+
+* Updated the npm package and narrowed the scope of the project cleanup command. The public API is unchanged.
+
 ## [3.0.0](https://github.com/nhcorrea/react-native-nitro-list/compare/v2.6.3...v3.0.0) (2026-12-15)
 
 ### ⚠ BREAKING CHANGES
