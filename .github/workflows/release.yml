@@ -5,6 +5,11 @@ on:
     branches:
       - main
       - next
+    paths-ignore:
+      - 'website/**'
+      - '.github/workflows/website.yml'
+      - '**/*.md'
+      - '**/*.mdx'
   workflow_dispatch:
     inputs:
       publish_version:
