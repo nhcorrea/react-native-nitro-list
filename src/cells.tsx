@@ -3,13 +3,20 @@ import React, {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   useInsertionEffect,
 } from 'react';
 import {findNodeHandle, PixelRatio, Platform, StyleSheet, TextInput, View, type LayoutChangeEvent} from 'react-native';
 
 import {NitroListDevFlags} from './devFlags';
 import {markMomentumPublication} from './transitionDiagnostics';
-import {checkDuplicateKeyDev, countNewKeysDev, maybeWarnRecycleItemsUnset, warnDevOnce} from './devWarnings';
+import {
+  checkDuplicateKeyDev,
+  countNewKeysDev,
+  maybeWarnRecycleItemsUnset,
+  maybeWarnSlowCellRender,
+  warnDevOnce,
+} from './devWarnings';
 import {ListStore, useStoreValue, useStoreValues, type RangeState} from './listStore';
 import {MVCP_ANCHOR_BASES} from './mvcp';
 import type {MeasurementIdentity, MeasurementRevision} from './measurementIdentity';
@@ -38,6 +45,8 @@ export type CellBridge = {
   cells: Set<CellRecord>;
   onLayoutSettled: () => void;
   onAutoFixedMismatch: (index: number, sizeDp: number, identity?: MeasurementIdentity) => void;
+  isListHidden?: () => boolean;
+  renderedLayout?: {ranges: ReadonlyArray<{start: number; end: number}>; tops: number[]} | null;
 };
 
 export type CellRecord = {
@@ -52,6 +61,8 @@ export type CellRecord = {
   rearm: boolean;
   awaiting: boolean;
   laidOut: boolean;
+  hiddenZero: boolean;
+  onMeasuredReveal?: (() => void) | null;
   occupant: string | undefined;
   host: View | null;
   attachHost: (view: View | null) => void;
@@ -70,6 +81,8 @@ export function createCellRecord(): CellRecord {
     rearm: false,
     awaiting: false,
     laidOut: false,
+    hiddenZero: false,
+    onMeasuredReveal: null,
     occupant: undefined,
     host: null,
     attachHost: () => {},
@@ -128,14 +141,43 @@ type MeasurableHost = {
   ) => void;
 };
 
-export function measureHostSize(view: View | null, horizontal: boolean): number | null {
+export function measureHostSize(
+  view: View | null,
+  horizontal: boolean,
+  isListHidden?: () => boolean,
+  onHiddenZero?: () => void,
+): number | null {
   const host = view as unknown as MeasurableHost | null;
   if (host == null || typeof host.measureLayout !== 'function') return null;
   let size: number | null = null;
   host.measureLayout(host, (_x, _y, width, height) => {
+    if (width === 0 && height === 0 && isListHidden?.()) {
+      onHiddenZero?.();
+      size = null;
+      return;
+    }
     size = horizontal ? width : height;
   });
   return size;
+}
+
+export function remeasureHiddenCells(
+  cellBridge: CellBridge,
+  enqueueItemSize: (index: number, sizeDp: number, identity?: MeasurementIdentity) => void,
+): void {
+  for (const record of cellBridge.cells) {
+    if (!record.hiddenZero) continue;
+    record.hiddenZero = false;
+    const identity = record.identity;
+    if (identity == null || !identity.active || !record.measures) continue;
+    const raw = measureHostSize(record.host, record.horizontal, cellBridge.isListHidden);
+    if (raw != null && raw >= 0) {
+      applyCellSize(record, cellBridge, enqueueItemSize, raw);
+    } else if (record.raw < 0) {
+      record.rearm = true;
+      record.laidOut = false;
+    }
+  }
 }
 
 function createCellLayoutHandler(
@@ -145,6 +187,11 @@ function createCellLayoutHandler(
 ): (e: LayoutChangeEvent) => void {
   return (e) => {
     const layout = e.nativeEvent.layout;
+    if (layout.width === 0 && layout.height === 0 && cellBridge.isListHidden?.()) {
+      record.hiddenZero = true;
+      return;
+    }
+    record.hiddenZero = false;
     applyCellSize(record, cellBridge, enqueueItemSize, record.horizontal ? layout.width : layout.height);
   };
 }
@@ -180,6 +227,7 @@ function applyCellSize(
   }
   if (!record.laidOut) {
     record.laidOut = true;
+    record.onMeasuredReveal?.();
     if (record.awaiting) {
       record.awaiting = false;
       cellBridge.awaitingLayout--;
@@ -271,7 +319,7 @@ export type CellPool = {
   next: number;
 };
 
-export const MAX_PARKED_CELLS = 32;
+export const MAX_PARKED_CELLS = 12;
 const PARKED_AWAY_OFFSET = -(2 ** 20);
 const CELLS_STORE_KEYS = [
   'momentumWindowPaused',
@@ -359,7 +407,7 @@ export function assignCellSlots(
   canPark: (slot: number) => boolean,
   occupantIndex?: (slot: number) => number | undefined,
   protectedIndex?: number,
-): {pool: CellPool; slots: number[]; parked: number[]} {
+): {pool: CellPool; slots: number[]; parked: number[]; stable?: boolean} {
   const focusedEntry = protectedIndex == null ? undefined : entries.find(entry => entry.index === protectedIndex);
   const focusedSlot = focusedEntry == null ? undefined : previous.slots.get(focusedEntry.metadata.reactKey);
   const focusPosition = focusedSlot == null ? -1 : previous.order.indexOf(focusedSlot);
@@ -487,7 +535,48 @@ export function assignCellSlots(
       pool.demand.delete(typeKey);
     }
   }
-  return {pool, slots, parked};
+  if (!NitroListDevFlags.experimentalSlot03) return {pool, slots, parked};
+  let stable = pending.length === 0 && protectedIndex == null;
+  if (stable) {
+    for (const [typeKey, count] of pool.demand) {
+      if (count !== windowDemand.get(typeKey) && !parkedHasType(parked, pool.types, typeKey)) {
+        stable = false;
+        break;
+      }
+    }
+  }
+  return {pool, slots, parked, stable};
+}
+
+type SlotPlan = {
+  pool: CellPool;
+  entries: ReadonlyArray<CellEntry>;
+  items: ReadonlyArray<unknown>;
+  revision: MeasurementRevision;
+  slots: number[];
+  parked: number[];
+};
+
+function reuseSlotPlan(
+  plan: SlotPlan | null,
+  previous: CellPool,
+  entries: ReadonlyArray<CellEntry>,
+  items: ReadonlyArray<unknown>,
+  revision: MeasurementRevision,
+): {pool: CellPool; slots: number[]; parked: number[]; stable?: boolean} | null {
+  if (
+    plan == null ||
+    plan.pool !== previous ||
+    plan.items !== items ||
+    plan.revision !== revision ||
+    plan.entries.length !== entries.length
+  ) {
+    return null;
+  }
+  for (let position = 0; position < entries.length; position++) {
+    if (plan.entries[position].metadata.reactKey !== entries[position].metadata.reactKey) return null;
+  }
+  return {pool: {...previous, elements: new Map()}, slots: plan.slots, parked: plan.parked, stable: true};
 }
 
 function parkedHasType(parked: ReadonlyArray<number>, types: ReadonlyMap<number, string>, typeKey: string): boolean {
@@ -525,6 +614,62 @@ type CellEntry = {
   top: number;
 };
 
+export const WINDOW_SHIFT_FOLD_LIMIT = CELL_ORIGIN_SEGMENT / 2;
+const WINDOW_SHIFT_EPSILON = 1 / 1024;
+
+type PreviousCellProps = (position: number) => NitroListItemContainerProps | undefined;
+
+function resolveWindowShift(
+  entries: CellEntry[],
+  previousAt: PreviousCellProps,
+  committed: number,
+  origin: number,
+): number {
+  let bestDelta = 0;
+  let bestLength = 0;
+  let runDelta = 0;
+  let runLength = 0;
+  for (let position = 0; position < entries.length; position++) {
+    const props = previousAt(position);
+    const entry = entries[position];
+    if (
+      props == null ||
+      props.parked === true ||
+      props.origin !== origin ||
+      props.index !== entry.index ||
+      props.item !== entry.item
+    ) {
+      continue;
+    }
+    const delta = entry.top - props.top - committed;
+    if (runLength > 0 && Math.abs(delta - runDelta) < WINDOW_SHIFT_EPSILON) {
+      runLength++;
+    } else {
+      runDelta = delta;
+      runLength = 1;
+    }
+    if (runLength > bestLength) {
+      bestLength = runLength;
+      bestDelta = runDelta;
+    }
+  }
+  if (bestLength === 0) return 0;
+  const next = Math.abs(bestDelta) < WINDOW_SHIFT_EPSILON ? committed : committed + bestDelta;
+  return Math.abs(next) > WINDOW_SHIFT_FOLD_LIMIT ? 0 : next;
+}
+
+function applyWindowShift(entries: CellEntry[], previousAt: PreviousCellProps, shift: number): void {
+  for (let position = 0; position < entries.length; position++) {
+    const entry = entries[position];
+    const relative = entry.top - shift;
+    const props = previousAt(position);
+    entry.top =
+      props != null && props.parked !== true && Math.abs(props.top - relative) < WINDOW_SHIFT_EPSILON
+        ? props.top
+        : relative;
+  }
+}
+
 type CellSharedProps = Pick<
   NitroListItemContainerProps,
   | 'recycled'
@@ -541,6 +686,7 @@ type CellSharedProps = Pick<
   | 'enqueueItemSize'
   | 'cellBridge'
   | 'itemsAreEqual'
+  | 'hideUntilMeasured'
 >;
 
 type CellElementCache = {
@@ -583,9 +729,13 @@ function buildCellElement(
   const hidden = i === build.hiddenIndex;
   const isLastItem = i === build.lastIndex;
   const columnLeft =
-    build.columnLayout != null ? `${(build.columnLayout.colOf[i] / build.resolvedColumns) * 100}%` : undefined;
+    build.resolvedColumns > 1
+      ? `${((build.columnLayout != null ? build.columnLayout.colOf[i] : i % build.resolvedColumns) / build.resolvedColumns) * 100}%`
+      : undefined;
   const columnWidth =
-    build.columnLayout != null ? `${(build.columnLayout.spans[i] / build.resolvedColumns) * 100}%` : undefined;
+    build.resolvedColumns > 1
+      ? `${((build.columnLayout != null ? build.columnLayout.spans[i] : 1) / build.resolvedColumns) * 100}%`
+      : undefined;
   const occupant = build.recycleItems ? reactKey : undefined;
   const previous = build.previous?.get(key);
   if (previous != null) {
@@ -657,6 +807,7 @@ export interface NitroListCellsProps {
   renderItem: NitroListRenderItem<unknown>;
   recycleItems: boolean;
   clipItems: boolean;
+  hideItemsUntilMeasured?: boolean;
   ItemSeparatorComponent?: React.ComponentType<{leadingItem: unknown}>;
   enqueueItemSize: (index: number, sizeDp: number, identity?: MeasurementIdentity) => void;
   cellBridge: CellBridge;
@@ -770,6 +921,7 @@ export const NitroListCells = React.memo(function NitroListCells({
   renderItem,
   recycleItems,
   clipItems,
+  hideItemsUntilMeasured,
   ItemSeparatorComponent,
   enqueueItemSize,
   cellBridge,
@@ -801,6 +953,7 @@ export const NitroListCells = React.memo(function NitroListCells({
     else commit();
   };
   const originRef = useRef(0);
+  const shiftRef = useRef(0);
   const originClipRef = useRef<OriginClip | null>(null);
   originClipRef.current ??= createOriginClip();
   const originClip = originClipRef.current;
@@ -870,16 +1023,17 @@ export const NitroListCells = React.memo(function NitroListCells({
     typeKey: string;
     explicitFixedSize: number | undefined;
   };
-  const metadataRef = useRef<Map<number, CellMetadata> | null>(
-    NitroListDevFlags.experimentalLazyCellRefs ? null : new Map<number, CellMetadata>(),
-  );
+  const idle = NitroListDevFlags.experimentalSlot03;
+  const slotPlanRef = useRef<SlotPlan | null>(null);
+  let nextPlan: SlotPlan | null = null;
+  const renderedTops: number[] | null =
+    idle && alwaysRender == null && alwaysRenderKeyIndices == null && firstPaintLimit <= 0 ? [] : null;
+  const metadataRef = useRef<Map<number, CellMetadata> | null>(null);
   if (metadataRef.current === null) metadataRef.current = new Map<number, CellMetadata>();
   const nextMetadata = new Map<number, CellMetadata>();
-  const poolRef = useRef<CellPool | null>(NitroListDevFlags.experimentalLazyCellRefs ? null : emptyCellPool());
+  const poolRef = useRef<CellPool | null>(null);
   if (poolRef.current === null) poolRef.current = emptyCellPool();
-  const elementCacheRef = useRef<CellElementCache | null>(
-    NitroListDevFlags.experimentalLazyCellRefs ? null : {shared: null, elements: new Map()},
-  );
+  const elementCacheRef = useRef<CellElementCache | null>(null);
   if (elementCacheRef.current === null) elementCacheRef.current = {shared: null, elements: new Map()};
   const shared: CellSharedProps = {
     recycled: recycleItems,
@@ -896,6 +1050,7 @@ export const NitroListCells = React.memo(function NitroListCells({
     enqueueItemSize,
     cellBridge,
     itemsAreEqual: itemsAreEqual as ItemsAreEqualFn | undefined,
+    hideUntilMeasured: hideItemsUntilMeasured === true,
   };
   const nextElements = new Map<string, React.ReactElement<NitroListItemContainerProps>>();
   let nextPool: CellPool | null = null;
@@ -922,8 +1077,14 @@ export const NitroListCells = React.memo(function NitroListCells({
     heldOutputRef.current = renderedOutput;
     committedMarkerRef.current = marker;
     originRef.current = origin;
+    shiftRef.current = shift;
+    if (idle) {
+      slotPlanRef.current = nextPlan;
+      cellBridge.renderedLayout = renderedTops == null || flow ? null : {ranges: mergedRanges, tops: renderedTops};
+    }
   });
   let origin = originRef.current;
+  let shift = 0;
   let renderedEntryCount = 0;
   if (holding) {
     return slotPublication
@@ -949,8 +1110,8 @@ export const NitroListCells = React.memo(function NitroListCells({
         metadata.geometry !== measurementGeometry
       ) {
         const itemKey = keyExtractor ? keyExtractor(item, i) : String(i);
-        const itemType = getItemType?.(item, i);
-        const explicitFixedSize = getFixedItemSize?.(item, i, itemType);
+        const itemType = item !== undefined ? getItemType?.(item, i) : undefined;
+        const explicitFixedSize = item !== undefined ? getFixedItemSize?.(item, i, itemType) : undefined;
         const typeKey = `${typeof itemType}:${itemType}`;
         metadata = {
           item,
@@ -974,6 +1135,7 @@ export const NitroListCells = React.memo(function NitroListCells({
       const top = readItemOffset(i);
       if (top < firstTop) firstTop = top;
       if (top > lastTop) lastTop = top;
+      if (renderedTops != null) renderedTops.push(top);
       entries.push({index: i, item, metadata, top});
     }
   }
@@ -1020,6 +1182,8 @@ export const NitroListCells = React.memo(function NitroListCells({
     : Platform.OS === 'android' && NitroListDevFlags.experimentalTranslatedCellOrigin
       ? [styles.cellOrigin, {top: 0, transform: [{translateY: origin}]}]
       : [styles.cellOrigin, {top: origin}];
+  const shifted = NitroListDevFlags.experimentalSlot01 && !flow && !horizontal && columnLayout == null && resolvedColumns === 1 &&
+    resolvedColumns === 1 && !(Platform.OS === 'android' && NitroListDevFlags.experimentalTranslatedCellOrigin);
   const build: CellBuildContext = {
     shared,
     previous: previousElements,
@@ -1034,7 +1198,10 @@ export const NitroListCells = React.memo(function NitroListCells({
   };
   if (recycleItems) {
     const previousPool = poolRef.current;
-    const assigned = assignCellSlots(
+    const protectedIndex = flow && focusedIndex >= 0 ? focusedIndex : undefined;
+    const assigned = (idle && protectedIndex == null
+      ? reuseSlotPlan(slotPlanRef.current, previousPool, entries, items, measurementRevision)
+      : null) ?? assignCellSlots(
       previousPool,
       entries,
       (slot) => {
@@ -1049,9 +1216,29 @@ export const NitroListCells = React.memo(function NitroListCells({
       },
       (slot) =>
         (previousPool.elements.get(slot) as React.ReactElement<NitroListItemContainerProps> | undefined)?.props.index,
-      flow && focusedIndex >= 0 ? focusedIndex : undefined,
+      protectedIndex,
     );
     nextPool = assigned.pool;
+    if (assigned.stable === true) {
+      nextPlan = {
+        pool: nextPool,
+        entries,
+        items,
+        revision: measurementRevision,
+        slots: assigned.slots,
+        parked: assigned.parked,
+      };
+    }
+    if (shifted) {
+      const previousAt: PreviousCellProps = (position) =>
+        previousElements == null
+          ? undefined
+          : (previousPool.elements.get(assigned.slots[position]) as
+              | React.ReactElement<NitroListItemContainerProps>
+              | undefined)?.props;
+      shift = resolveWindowShift(entries, previousAt, shiftRef.current, cellOrigin);
+      applyWindowShift(entries, previousAt, shift);
+    }
     for (let position = 0; position < entries.length; position++) {
       const slot = assigned.slots[position];
       nextPool.elements.set(slot, buildCellElement(entries[position], `slot-${slot}`, build));
@@ -1063,7 +1250,8 @@ export const NitroListCells = React.memo(function NitroListCells({
         ensureLayout(element.props.index, element.props.index);
         parkedTop = readItemOffset(element.props.index);
       }
-      const near = parkedTop >= firstTop && parkedTop <= lastTop;
+      const parkedPosition = shifted ? parkedTop + shift : parkedTop;
+      const near = parkedPosition >= firstTop && parkedPosition <= lastTop;
       const parkedElement = flow
         ? React.cloneElement(element, {parked: true, away: true, flow: false, origin: cellOrigin, top: parkedTop})
         : element.props.parked && element.props.flow !== true && (!near || element.props.away) && element.props.origin === origin && element.props.top === parkedTop
@@ -1079,12 +1267,19 @@ export const NitroListCells = React.memo(function NitroListCells({
     }
     build.previous = null;
     renderedOutput = (
-      <View ref={originClip.attach} collapsable={false} style={originStyle}
+      <View ref={originClip.attach} collapsable={false}
+        style={shifted ? [styles.cellOrigin, {top: cellOrigin + shift}] : originStyle}
         nativeID={NitroListDevFlags.experimentalContiguousFlow ? (flow ? 'nitrolist-flow-root' : 'nitrolist-absolute-root') : undefined}>
         {children}
       </View>
     );
     return slotPublication ? presentSlotPlan(renderedOutput, marker, publicationRef, publicationToken) : renderedOutput;
+  }
+  if (shifted) {
+    const previousAt: PreviousCellProps = (position) =>
+      previousElements?.get(entries[position].metadata.reactKey)?.props;
+    shift = resolveWindowShift(entries, previousAt, shiftRef.current, cellOrigin);
+    applyWindowShift(entries, previousAt, shift);
   }
   const renderedChildren = new Array<React.ReactElement>(entries.length);
   for (let k = 0; k < entries.length; k++) {
@@ -1108,7 +1303,8 @@ export const NitroListCells = React.memo(function NitroListCells({
   }
   build.previous = null;
   renderedOutput = (
-    <View ref={originClip.attach} collapsable={false} style={originStyle}
+    <View ref={originClip.attach} collapsable={false}
+        style={shifted ? [styles.cellOrigin, {top: cellOrigin + shift}] : originStyle}
         nativeID={NitroListDevFlags.experimentalContiguousFlow ? (flow ? 'nitrolist-flow-root' : 'nitrolist-absolute-root') : undefined}>
       {renderedChildren}
     </View>
@@ -1131,6 +1327,12 @@ export function ListContainer({
       {children}
     </View>
   );
+}
+
+export function AlignPadSpacer({store, horizontal}: {store: ListStore; horizontal: boolean}) {
+  const alignPad = useStoreValue(store, 'alignPad');
+  if (alignPad <= 0) return null;
+  return <View style={horizontal ? {width: alignPad} : {height: alignPad}} />;
 }
 
 export function EndSpaceSpacer({store, horizontal}: {store: ListStore; horizontal: boolean}) {
@@ -1167,6 +1369,7 @@ export interface NitroListItemContainerProps {
   autoFixedSize?: number;
   cellBridge: CellBridge;
   itemsAreEqual?: ItemsAreEqualFn;
+  hideUntilMeasured?: boolean;
 }
 
 export function areItemsEquivalent(
@@ -1187,7 +1390,7 @@ export function areItemContainerPropsEqual(
     prev.recycled === next.recycled &&
     prev.flow === next.flow &&
     Object.is(prev.dataVersion, next.dataVersion) &&
-    prev.parked === next.parked &&
+    (NitroListDevFlags.experimentalSlot03 || prev.parked === next.parked) &&
     prev.away === next.away &&
     prev.occupant === next.occupant &&
     prev.measurementRevision === next.measurementRevision &&
@@ -1209,6 +1412,7 @@ export function areItemContainerPropsEqual(
     prev.fixedSize === next.fixedSize &&
     prev.autoFixedSize === next.autoFixedSize &&
     prev.cellBridge === next.cellBridge &&
+    prev.hideUntilMeasured === next.hideUntilMeasured &&
     areItemsEquivalent(prev.item, next.item, next.index, next.itemsAreEqual)
   );
 }
@@ -1225,6 +1429,7 @@ export interface NitroListCellContentProps {
   isLastItem: boolean;
   renderMode: NitroListRenderMode;
   itemsAreEqual?: ItemsAreEqualFn;
+  itemTypeLabel?: string;
 }
 
 export function areCellContentPropsEqual(
@@ -1249,13 +1454,22 @@ export const NitroListCellContent = React.memo(function NitroListCellContent({
   SeparatorComponent,
   isLastItem,
   renderMode,
+  itemTypeLabel,
 }: NitroListCellContentProps) {
   if (NITRO_LIST_PERF_COMPILED) {
     NitroListPerfMonitor.recordItemContentRender();
   }
+  const start = IS_DEV ? (globalThis.performance?.now?.() ?? Date.now()) : 0;
+  const rendered = renderItem({item, index, target: 'Cell', renderMode});
+  if (IS_DEV) {
+    const elapsed = (globalThis.performance?.now?.() ?? Date.now()) - start;
+    if (elapsed > 8.333) {
+      maybeWarnSlowCellRender(itemTypeLabel ?? '', index, elapsed);
+    }
+  }
   return (
     <>
-      {renderItem({item, index, target: 'Cell', renderMode})}
+      {rendered}
       {SeparatorComponent != null && !isLastItem ? <SeparatorComponent leadingItem={item} /> : null}
     </>
   );
@@ -1288,6 +1502,7 @@ export const NitroListItemContainer = React.memo(function NitroListItemContainer
   autoFixedSize,
   cellBridge,
   itemsAreEqual,
+  hideUntilMeasured,
 }: NitroListItemContainerProps) {
   if (NITRO_LIST_PERF_COMPILED) {
     NitroListPerfMonitor.recordItemRender();
@@ -1297,6 +1512,11 @@ export const NitroListItemContainer = React.memo(function NitroListItemContainer
   if (recordRef.current == null) recordRef.current = createCellRecord();
   const record = recordRef.current;
   const measures = fixedSize == null && autoFixedSize == null;
+  const [measuredRevealed, setMeasuredRevealed] = useState<boolean>(
+    () => !(hideUntilMeasured === true && measures) || record.laidOut,
+  );
+  record.onMeasuredReveal =
+    hideUntilMeasured === true && measures ? () => setMeasuredRevealed(true) : null;
   const identity = useMemo<MeasurementIdentity>(
     () => ({
       index,
@@ -1317,6 +1537,9 @@ export const NitroListItemContainer = React.memo(function NitroListItemContainer
       record.raw = -1;
       record.reported = -1;
       record.laidOut = false;
+      if (hideUntilMeasured === true && measures) {
+        setMeasuredRevealed(false);
+      }
     }
     identity.active = true;
     record.identity = identity;
@@ -1347,8 +1570,16 @@ export const NitroListItemContainer = React.memo(function NitroListItemContainer
       (reused || previous !== identity || !record.laidOut) &&
       identity.geometry === identity.revision.geometry
     ) {
-      const raw = measureHostSize(record.host, horizontal);
-      if (raw != null && raw >= 0) applyCellSize(record, cellBridge, enqueueItemSize, raw);
+      let sawHiddenZero = false;
+      const raw = measureHostSize(record.host, horizontal, cellBridge.isListHidden, () => {
+        sawHiddenZero = true;
+      });
+      if (raw != null && raw >= 0) {
+        record.hiddenZero = false;
+        applyCellSize(record, cellBridge, enqueueItemSize, raw);
+      } else if (sawHiddenZero) {
+        record.hiddenZero = true;
+      }
     }
     const waits = measures && !record.laidOut;
     if (waits !== record.awaiting) {
@@ -1378,8 +1609,9 @@ export const NitroListItemContainer = React.memo(function NitroListItemContainer
     () => createCellLayoutHandler(record, cellBridge, enqueueItemSize),
     [record, cellBridge, enqueueItemSize],
   );
+  const effectiveHidden = hidden || (hideUntilMeasured === true && measures && !measuredRevealed);
   const containerStyle = useMemo(() => {
-    const visibility = hidden ? styles.hiddenCell : null;
+    const visibility = effectiveHidden ? styles.hiddenCell : null;
     if (flow) return [styles.flowRow, {marginBottom: mainAxisGap}, visibility];
     const position = away ? PARKED_AWAY_OFFSET : top - origin;
     const positionOrigin = Platform.OS === 'android' && !horizontal && NitroListDevFlags.experimentalTranslatedCellOrigin && Math.abs(position) >= 1048576
@@ -1403,7 +1635,7 @@ export const NitroListItemContainer = React.memo(function NitroListItemContainer
     return horizontal
       ? [styles.absoluteColumn, {left: position}, visibility]
       : [styles.absoluteRow, {top: position - positionOrigin, ...translatedPosition}, visibility];
-  }, [flow, mainAxisGap, horizontal, top, origin, columnLeft, columnWidth, crossAxisGap, hidden, away]);
+  }, [flow, mainAxisGap, horizontal, top, origin, columnLeft, columnWidth, crossAxisGap, effectiveHidden, away]);
   const content = (
     <NitroListCellContent
       dataVersion={dataVersion}
@@ -1417,13 +1649,13 @@ export const NitroListItemContainer = React.memo(function NitroListItemContainer
     />
   );
   if (Platform.OS === 'android' && NitroListDevFlags.experimentalCompactCell && !NitroListDevFlags.experimentalCellMeasureWidth) {
-    return <View ref={record.attachHost} pointerEvents={hidden ? 'none' : undefined}
+    return <View ref={record.attachHost} pointerEvents={effectiveHidden ? 'none' : undefined}
       onLayout={fixedSize != null && !IS_DEV ? undefined : handleLayout} style={containerStyle}>
       {content}
     </View>;
   }
   return (
-    <View pointerEvents={hidden ? 'none' : undefined} style={containerStyle}>
+    <View pointerEvents={effectiveHidden ? 'none' : undefined} style={containerStyle}>
       <View
         ref={record.attachHost}
         onLayout={fixedSize != null && !IS_DEV ? undefined : handleLayout}
@@ -1442,14 +1674,14 @@ export function MountMarkerSlot({store, onMarker}: {store: ListStore; onMarker: 
   return <View ref={onMarker} testID={String(sequence)} collapsable={false} pointerEvents="none" style={styles.mountMarker} />;
 }
 
-const MVCP_EXTENT_KEYS = ['containerSize', 'endSpace'] as const;
+const MVCP_EXTENT_KEYS = ['containerSize', 'endSpace', 'alignPad'] as const;
 
 function SpanningMvcpAdjustAnchor({store, top, contentExtra}: {
   store: ListStore; top: number; contentExtra: number;
 }) {
-  const {containerSize, endSpace} = useStoreValues(store, MVCP_EXTENT_KEYS);
+  const {containerSize, endSpace, alignPad} = useStoreValues(store, MVCP_EXTENT_KEYS);
   return <MvcpAdjustAnchor top={top} horizontal={false}
-    mainSize={Math.max(1, containerSize + endSpace + contentExtra - top)} />;
+    mainSize={Math.max(1, containerSize + endSpace + alignPad + contentExtra - top)} />;
 }
 
 export function MvcpAdjustAnchorSlot({store, horizontal, contentExtra = 0}: {

@@ -1,0 +1,178 @@
+---
+title: Recipes
+description: Ready-to-use NitroList recipes for streaming AI chat, uniform feeds, mixed dynamic rows, multi-column grids, sticky headers, and zero-rerender updates.
+section: Guides
+keywords:
+  - nitrolist recipes
+  - react native chat list
+  - react native grid list
+  - autoFixedItemSizes
+  - getFixedItemSize
+---
+
+Common production configurations you can adapt directly in your app.
+
+## Chat with streaming responses
+
+Combine prepend anchoring (`maintainVisibleContentPosition={{ data: true }}`), bottom alignment for short threads (`alignItemsAtEnd`), auto-stick (`maintainScrollAtEnd`), and `anchoredEndSpace` so the user's prompt pins to the top while the assistant response streams:
+
+```tsx
+<NitroList
+  data={messages}
+  renderItem={renderMessage}
+  estimatedItemSize={72}
+  keyExtractor={(m) => m.id}
+  recycleItems
+  maintainVisibleContentPosition={{ data: true }}
+  alignItemsAtEnd
+  maintainScrollAtEnd
+  anchoredEndSpace={{ anchorIndex: lastUserMessageIndex }}
+  onStartReached={loadOlderMessages}
+/>
+```
+
+## Feed with uniform rows
+
+Return exact sizes from `getFixedItemSize` to skip `onLayout` measurement entirely — offsets are exact from the very first batch:
+
+```tsx
+<NitroList
+  data={rows}
+  renderItem={renderRow}
+  estimatedItemSize={88}
+  keyExtractor={(r) => r.id}
+  getItemType={(r) => r.kind}
+  getFixedItemSize={(_item, _index, type) => (type === 'row' ? 88 : undefined)}
+  recycleItems
+/>
+```
+
+## Mixed content you can't measure up front
+
+Let NitroList learn stable sizes per item type after 32 near-identical samples while keeping verification enabled:
+
+```tsx
+<NitroList
+  data={rows}
+  renderItem={renderRow}
+  estimatedItemSize={96}
+  keyExtractor={(r) => r.id}
+  getItemType={(r) => r.kind}
+  autoFixedItemSizes
+  recycleItems
+/>
+```
+
+## Multi-column grid
+
+Use `numColumns` and `columnWrapperStyle` (`rowGap` / `columnGap`). Cross-axis placement is percentage-based so orientation changes reflow automatically:
+
+```tsx
+<NitroList
+  data={photos}
+  renderItem={renderPhoto}
+  estimatedItemSize={120}
+  keyExtractor={(p) => p.id}
+  numColumns={3}
+  columnWrapperStyle={{ rowGap: 8, columnGap: 8 }}
+  recycleItems
+/>
+```
+
+To make a header or banner span multiple columns inside a grid, add `overrideItemLayout`:
+
+```tsx
+<NitroList
+  data={gridItems}
+  renderItem={renderGridItem}
+  estimatedItemSize={120}
+  keyExtractor={(item) => item.id}
+  numColumns={3}
+  overrideItemLayout={(layout, item) => {
+    layout.span = item.kind === 'banner' ? 3 : 1;
+  }}
+  recycleItems
+/>
+```
+
+## Sticky headers with `stickyHeaderIndices`
+
+Sticky header positioning runs on the UI thread with zero dp lag:
+
+```tsx
+<NitroList
+  data={rows}
+  renderItem={({ item, target }) =>
+    target === 'StickyHeader' ? <PinnedBanner item={item} /> : <Row item={item} />
+  }
+  estimatedItemSize={56}
+  keyExtractor={(r) => r.id}
+  stickyHeaderIndices={headerIndices}
+  stickyHeaderConfig={{ offset: 0, hideRelatedCell: true }}
+  onChangeStickyIndex={(index) => setActiveHeader(index)}
+  recycleItems
+/>
+```
+
+## Zero-rerender array updates with `itemsAreEqual`
+
+When immutable state updates produce a new array containing mostly equal item references or shallow-equal payloads, `itemsAreEqual` avoids re-rendering unchanged rows:
+
+```tsx
+<NitroList
+  data={items}
+  renderItem={renderItem}
+  estimatedItemSize={64}
+  keyExtractor={(item) => item.id}
+  itemsAreEqual={(prev, next) => prev.version === next.version && prev.label === next.label}
+  recycleItems
+/>
+```
+
+## Zero-blank JSX under heavy JS work
+
+When cells must stay in React JSX (`renderItem`), combine `hideItemsUntilMeasured` and `preventBlanking` to eliminate single-frame height overlap flashes and cut blank frames by 80% during JS freezes:
+
+```tsx
+<NitroList
+  data={posts}
+  renderItem={renderPost}
+  estimatedItemSize={220}
+  keyExtractor={(post) => post.id}
+  recycleItems
+  hideItemsUntilMeasured
+  preventBlanking={{ maxHoldMs: 32 }}
+/>
+```
+
+## Switching conversations or tabs cleanly with `dataKey`
+
+Reset scroll offset, cached measurements, and sticky state without remounting the native `ScrollView`:
+
+```tsx
+<NitroList
+  dataKey={conversationId}
+  data={messages}
+  renderItem={renderMessage}
+  estimatedItemSize={72}
+  keyExtractor={(m) => m.id}
+  initialScrollAtEnd
+  recycleItems
+/>
+```
+
+## 1M+ virtualized items with `NitroListDataSource`
+
+Use `dataSource` for 100k–1M+ datasets or live incremental `splice`/`move`/`update` batches in `O(log B)` without cloning a JS array (see [1M+ Items & Zero-Blank](/features/data-source/)):
+
+```tsx
+<NitroList
+  dataSource={source}
+  renderItem={({ item, index }) =>
+    item ? <Row item={item} /> : <RowSkeleton index={index} />
+  }
+  estimatedItemSize={72}
+  maintainVisibleContentPosition={{ data: true }}
+  recycleItems
+/>
+```

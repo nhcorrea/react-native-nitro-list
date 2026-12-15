@@ -32,6 +32,11 @@ describe('computeExecutableMvcpDelta', () => {
     expect(computeExecutableMvcpDelta(0.75, 467, 10_000, 0.5)).toBe(467);
   });
 
+  it('allows shifting from start when bottom-aligned padding shrank', () => {
+    expect(computeExecutableMvcpDelta(0, 300, 300, 0.5, true)).toBe(300);
+    expect(computeExecutableMvcpDelta(0, 500, 300, 0.5, true)).toBe(300);
+  });
+
   it('treats a negative max scroll extent as zero', () => {
     expect(computeExecutableMvcpDelta(10, 50, -5)).toBe(-10);
   });

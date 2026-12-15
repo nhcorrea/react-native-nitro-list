@@ -5,6 +5,7 @@ import type {
   NitroListScrollToIndexParams,
   NitroListScrollToOffsetParams,
 } from './NitroList';
+import type {NativeTemplateFieldPatch} from './nativeTemplate';
 import type {NitroListEngine} from './NitroListEngine.nitro';
 import {NITRO_LIST_PERF_COMPILED, NitroListPerfMonitor} from './PerfMonitor';
 import {nativeFloat64Array} from './nativeBuffers';
@@ -17,7 +18,7 @@ export interface HandleCtx<T> {
   items: ReadonlyArray<T>;
   itemCount: number;
   keyExtractor?: (item: T, index: number) => string;
-  effectivePaddingStart: number;
+  effectivePaddingStartRef: Ref<number>;
   columnLayout: {colOf: Uint16Array; spans: Uint16Array} | null;
   resolvedColumns: number;
   crossPadding: {start: number; end: number};
@@ -51,6 +52,7 @@ export interface HandleCtx<T> {
     animated: boolean,
     viewOffset: number,
   ) => Promise<void>;
+  patchTemplateFieldsImpl: (patches: ReadonlyArray<NativeTemplateFieldPatch>) => void;
 }
 
 export function createNitroListHandle<T>(ctx: HandleCtx<T>): NitroListHandle {
@@ -75,8 +77,15 @@ export function createNitroListHandle<T>(ctx: HandleCtx<T>): NitroListHandle {
       animated = false,
       viewPosition = 0,
       viewOffset = 0,
+      viewPositionFallback,
     }: NitroListScrollToIndexParams) {
-      return ctx.scrollToIndexPrecisely({index, animated, viewPosition, viewOffset});
+      return ctx.scrollToIndexPrecisely({
+        index,
+        animated,
+        viewPosition,
+        viewOffset,
+        viewPositionFallback,
+      });
     },
     scrollToEnd(animated = false) {
       ctx.isPrewarmingRangeRef.current = false;
@@ -107,10 +116,13 @@ export function createNitroListHandle<T>(ctx: HandleCtx<T>): NitroListHandle {
         return {x: offset, y: 0, width: size, height: crossSize};
       }
       const columns = ctx.columnLayout;
+      const col =
+        columns != null ? columns.colOf[index] : ctx.resolvedColumns > 1 ? index % ctx.resolvedColumns : 0;
+      const span = columns != null ? columns.spans[index] : 1;
       return {
-        x: columns == null ? 0 : crossSize * columns.colOf[index] / ctx.resolvedColumns,
+        x: ctx.resolvedColumns <= 1 ? 0 : (crossSize * col) / ctx.resolvedColumns,
         y: offset,
-        width: columns == null ? crossSize : crossSize * columns.spans[index] / ctx.resolvedColumns,
+        width: ctx.resolvedColumns <= 1 ? crossSize : (crossSize * span) / ctx.resolvedColumns,
         height: size,
       };
     },
@@ -121,7 +133,7 @@ export function createNitroListHandle<T>(ctx: HandleCtx<T>): NitroListHandle {
       };
     },
     getFirstItemOffset() {
-      return ctx.effectivePaddingStart;
+      return ctx.effectivePaddingStartRef.current;
     },
     getScrollableNode() {
       const node = ctx.scrollRef.current as
@@ -173,6 +185,9 @@ export function createNitroListHandle<T>(ctx: HandleCtx<T>): NitroListHandle {
       if (next === ctx.contentInsetBottomRef.current) return;
       ctx.contentInsetBottomRef.current = next;
       ctx.checkEdgeCallbacksRef.current();
+    },
+    patchTemplateFields(patches: ReadonlyArray<NativeTemplateFieldPatch>) {
+      ctx.patchTemplateFieldsImpl(patches);
     },
     getAverageItemSizes() {
       const result: Record<string, {average: number; count: number}> = {};

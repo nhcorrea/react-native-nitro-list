@@ -1,0 +1,85 @@
+---
+title: Installation
+description: Install @nhcorrea/react-native-nitro-list and react-native-nitro-modules on React Native New Architecture (iOS and Android), plus optional peer dependencies.
+section: Getting Started
+keywords:
+  - install react-native-nitro-list
+  - react-native-nitro-modules
+  - fabric new architecture
+  - pod install nitrolist
+faq:
+  - question: Does NitroList require React Native New Architecture (Fabric)?
+    answer: Yes. NitroList is built for React Native New Architecture (Fabric) alongside react-native-nitro-modules 0.37.2 or newer on iOS and Android.
+  - question: Are Reanimated and Worklets required to install NitroList?
+    answer: No. Only react-native-nitro-modules is required for core NitroList features, including UI-thread scrolling, nativeTemplate, image prefetching, and NitroSectionList. Reanimated and Worklets are optional and only needed for experimentalUiThreadScroll or scrollOffsetSharedValue.
+---
+
+import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
+
+## Requirements
+
+- **React Native** with the **New Architecture (Fabric)** enabled (developed against RN `0.86`).
+- [`react-native-nitro-modules`](https://www.npmjs.com/package/react-native-nitro-modules) `0.37.2+` (the generated bindings come from `nitrogen` `0.37.2`).
+- **Optional:** [`react-native-reanimated`](https://www.npmjs.com/package/react-native-reanimated) `4+` (`>= 4.0.0`) and [`react-native-worklets`](https://www.npmjs.com/package/react-native-worklets) `>= 0.10.0` — required **only** if you use `experimentalUiThreadScroll`, `onScrollWorklet`, or `scrollOffsetSharedValue`.
+- **Optional:** [`react-native-keyboard-controller`](https://www.npmjs.com/package/react-native-keyboard-controller) `>= 1.21.7` — required **only** for the [`/keyboard`](/v2/guides/chat-and-keyboard/) entry point (`KeyboardAwareNitroList`).
+
+<Aside type="note" title="Single required peer dependency">
+  By default, NitroList does <strong>not</strong> require Reanimated or Worklets. All core features — including C++ layout, UI-thread native host, `recycleItems`, `nativeTemplate`, `getImageUris`, sticky headers, and `NitroSectionList` — require only `react-native-nitro-modules`.
+</Aside>
+
+## Install the package
+
+<Tabs>
+  <TabItem label="npm">
+```sh
+npm install @nhcorrea/react-native-nitro-list react-native-nitro-modules
+```
+  </TabItem>
+  <TabItem label="yarn">
+```sh
+yarn add @nhcorrea/react-native-nitro-list react-native-nitro-modules
+```
+  </TabItem>
+  <TabItem label="pnpm">
+```sh
+pnpm add @nhcorrea/react-native-nitro-list react-native-nitro-modules
+```
+  </TabItem>
+  <TabItem label="bun">
+```sh
+bun add @nhcorrea/react-native-nitro-list react-native-nitro-modules
+```
+  </TabItem>
+</Tabs>
+
+## iOS native linking
+
+After installing the npm packages, install CocoaPods in your iOS project:
+
+```sh
+cd ios && pod install
+```
+
+Android C++ and Kotlin targets are autolinked via `react-native.config.js` and `android/CMakeLists.txt` — rebuild your Android app as usual.
+
+## Optional peer dependencies
+
+### For UI-thread worklet scrolling
+
+If you opt into `experimentalUiThreadScroll`, `onScrollWorklet`, or `scrollOffsetSharedValue`:
+
+```sh
+npm install react-native-reanimated react-native-worklets
+```
+
+Ensure the Worklets Babel plugin is enabled in `babel.config.js`. See [UI-thread scroll mode](/v2/features/ui-thread-scroll/) for details.
+
+### For keyboard-aware chat
+
+If you use `KeyboardAwareNitroList` from `@nhcorrea/react-native-nitro-list/keyboard`:
+
+```sh
+npm install react-native-keyboard-controller react-native-reanimated
+```
+
+Requires `react-native-keyboard-controller` `>= 1.21.7`. See [Chat & Keyboard](/v2/guides/chat-and-keyboard/).

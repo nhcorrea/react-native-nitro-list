@@ -2,10 +2,12 @@ import type {
   LayoutChangeEvent,
   NativeScrollEvent,
   NativeSyntheticEvent,
+  ScrollView,
 } from 'react-native';
 
 import {NitroListDevFlags} from './devFlags';
 import {MVCP_POSITION_EPSILON} from './measurement';
+import {setNativeScrollEventThrottle} from './nativeScroll';
 import {NITRO_LIST_PERF_COMPILED, NitroListPerfMonitor} from './PerfMonitor';
 import {
   classifyScrollEcho,
@@ -23,6 +25,12 @@ import {
 export const SCROLL_ECHO_EPSILON_DP = 0.5;
 export const SCROLL_COMMAND_ECHO_MAX_AGE_MS = 250;
 export const FLING_MIN_VELOCITY_DP_S = 1500;
+export const SCROLL_RHYTHM_RESTORE = 0;
+export const SCROLL_RHYTHM_SLOW_MS = 48;
+export const SCROLL_RHYTHM_SLOW_VELOCITY_DP_S = 750;
+export const SCROLL_RHYTHM_FAST_VELOCITY_DP_S = 1100;
+export const SCROLL_RHYTHM_TOUCH_HOLD_MS = 160;
+export const SCROLL_RHYTHM_CALM_EVENTS = 4;
 
 type Ref<V> = {current: V};
 type SharedValue<V> = {value: V};
@@ -38,7 +46,7 @@ export interface ScrollHandlersCtx {
   uiValuesRef: {current: {scrollOffset: SharedValue<number>} | null};
   applyMvcpCorrectionRef: Ref<(diff: number) => void>;
   captureMvcpAnchorRef: Ref<(engineOffset: number) => void>;
-  checkEdgeCallbacksRef: Ref<() => void>;
+  checkEdgeCallbacksRef: Ref<(scrollOnly?: boolean) => void>;
   crossViewportRef: Ref<number>;
   effectivePaddingStartRef: Ref<number>;
   emitFirstVisibleRef: Ref<() => void>;
@@ -70,7 +78,8 @@ export interface ScrollHandlersCtx {
   scrollVelocityRef: Ref<{offset: number; time: number; velocity: number}>;
   suppressEdgeRearmRef: Ref<boolean>;
   uiThreadDriverActiveRef: Ref<boolean>;
-  updateAlignPadRef: Ref<() => void>;
+  nativeHostIdRef: Ref<number>;
+  updateAlignPadRef: Ref<() => number | void>;
   updateEndSpaceRef: Ref<() => void>;
   velocityRingRef: Ref<VelocityRing>;
   viewportSizeRef: Ref<{width: number; height: number}>;
@@ -94,10 +103,13 @@ export interface ScrollHandlersCtx {
   seedTypeMeansFromCache: () => void;
   setPrewarmRangeTracked: (next: RangeState | null) => void;
   setEngineViewport: (width: number, height: number) => void;
+  remeasureHiddenCells?: () => void;
   updateSticky: (offset: number) => void;
   userOnScrollRef: Ref<
     ((e: NativeSyntheticEvent<NativeScrollEvent>) => void) | undefined
   >;
+  scrollRhythmEligible: boolean;
+  scrollViewRef: Ref<ScrollView | null>;
 }
 
 export interface ScrollHandlersApi {
@@ -142,6 +154,44 @@ export function createScrollHandlers(ctx: ScrollHandlersCtx): ScrollHandlersApi 
     if (anchor != null) anchor.offset -= pending;
     ctx.applyMvcpCorrectionRef.current(pending);
   }
+  };
+
+  const rhythm = {slow: false, switches: 0, calm: 0, touchAt: 0};
+  const switchScrollRhythm = (slow: boolean): void => {
+    rhythm.slow = slow;
+    rhythm.switches++;
+    rhythm.calm = 0;
+    setNativeScrollEventThrottle(ctx.scrollViewRef.current, slow ? SCROLL_RHYTHM_SLOW_MS : SCROLL_RHYTHM_RESTORE);
+  };
+  const adaptScrollRhythm = (velocity: number, nowMs: number): void => {
+    if (!ctx.scrollRhythmEligible) {
+      if (rhythm.slow) switchScrollRhythm(false);
+      return;
+    }
+    const speed = Math.abs(velocity);
+    if (rhythm.slow) {
+      if (speed >= SCROLL_RHYTHM_FAST_VELOCITY_DP_S || !ctx.scrollActivityRef.current.dragging) {
+        switchScrollRhythm(false);
+      }
+      return;
+    }
+    if (!ctx.scrollActivityRef.current.dragging || rhythm.switches > 0 || speed >= SCROLL_RHYTHM_SLOW_VELOCITY_DP_S) {
+      rhythm.calm = 0;
+      return;
+    }
+    rhythm.calm++;
+    if (rhythm.calm >= SCROLL_RHYTHM_CALM_EVENTS && nowMs - rhythm.touchAt >= SCROLL_RHYTHM_TOUCH_HOLD_MS) {
+      switchScrollRhythm(true);
+    }
+  };
+  const beginScrollRhythmGesture = (): void => {
+    if (rhythm.slow) switchScrollRhythm(false);
+    rhythm.switches = 0;
+    rhythm.calm = 0;
+    rhythm.touchAt = Date.now();
+  };
+  const endScrollRhythmGesture = (): void => {
+    if (rhythm.slow) switchScrollRhythm(false);
   };
 
   const handleOuterScroll = (e: NativeSyntheticEvent<NativeScrollEvent>): void => {
@@ -199,6 +249,7 @@ export function createScrollHandlers(ctx: ScrollHandlersCtx): ScrollHandlersApi 
     }
     velocitySample.offset = scrollY;
     velocitySample.time = nowMs;
+    if (ctx.scrollRhythmEligible || rhythm.slow) adaptScrollRhythm(velocitySample.velocity, nowMs);
     ctx.noteVelocityForAdaptive(velocitySample.velocity);
     ctx.lastScrollOffsetRef.current = scrollY;
     if (ctx.scrollOffsetSharedValue != null) {
@@ -208,7 +259,7 @@ export function createScrollHandlers(ctx: ScrollHandlersCtx): ScrollHandlersApi 
     if (NITRO_LIST_PERF_COMPILED && NitroListPerfMonitor.enabled) {
       NitroListPerfMonitor.markScrollDispatch();
     }
-    if (!ctx.uiThreadDriverActiveRef.current) {
+    if (!ctx.uiThreadDriverActiveRef.current && ctx.nativeHostIdRef.current <= 0) {
       const pushed = ctx.lastPushedEngineOffsetRef.current;
       if (
         NitroListDevFlags.scrollEchoGuard &&
@@ -222,7 +273,7 @@ export function createScrollHandlers(ctx: ScrollHandlersCtx): ScrollHandlersApi 
     }
     ctx.updateSticky(engineOffset);
     ctx.evaluateViewabilityRef.current();
-    ctx.checkEdgeCallbacksRef.current();
+    ctx.checkEdgeCallbacksRef.current(true);
     ctx.captureMvcpAnchor(engineOffset);
     ctx.emitFirstVisibleRef.current();
     if (NITRO_LIST_PERF_COMPILED && NitroListPerfMonitor.enabled) {
@@ -250,10 +301,15 @@ export function createScrollHandlers(ctx: ScrollHandlersCtx): ScrollHandlersApi 
 
   const handleOuterLayout = (e: LayoutChangeEvent): void => {
     const {width, height} = e.nativeEvent.layout;
+    const prev = ctx.viewportSizeRef.current;
+    const wasHidden = prev.width <= 0 || prev.height <= 0;
     ctx.viewportSizeRef.current = {width, height};
     ctx.mainViewportRef.current = ctx.isHorizontalRef.current ? width : height;
     ctx.crossViewportRef.current = ctx.isHorizontalRef.current ? height : width;
     ctx.setEngineViewport(width, height);
+    if (wasHidden && width > 0 && height > 0) {
+      ctx.remeasureHiddenCells?.();
+    }
     ctx.seedTypeMeansFromCache();
     ctx.updateAlignPadRef.current();
     ctx.updateEndSpaceRef.current();
@@ -264,6 +320,12 @@ export function createScrollHandlers(ctx: ScrollHandlersCtx): ScrollHandlersApi 
   };
 
   const handleScrollBeginDrag = (e: NativeSyntheticEvent<NativeScrollEvent>): void => {
+    const rawOffset = ctx.isHorizontalRef.current
+      ? e?.nativeEvent?.contentOffset?.x
+      : e?.nativeEvent?.contentOffset?.y;
+    if (typeof rawOffset === 'number' && Number.isFinite(rawOffset)) {
+      ctx.lastScrollOffsetRef.current = rawOffset;
+    }
     const interruptsCommand = ctx.scrollActivityRef.current.programmaticAnimated;
     ctx.endProgrammaticAnimatedScroll();
     ctx.pendingScrollCommandRef.current = null;
@@ -273,6 +335,7 @@ export function createScrollHandlers(ctx: ScrollHandlersCtx): ScrollHandlersApi 
     const activity = ctx.scrollActivityRef.current;
     activity.dragging = true;
     activity.momentum = false;
+    if (ctx.scrollRhythmEligible || rhythm.slow) beginScrollRhythmGesture();
     ctx.holdGestureEstimates();
     ctx.cancelFlingPrewarm();
     if (ctx.uiThreadDriverActiveRef.current && ctx.isPrewarmingRangeRef.current) {
@@ -293,10 +356,30 @@ export function createScrollHandlers(ctx: ScrollHandlersCtx): ScrollHandlersApi 
   const handleScrollEndDrag = (e: NativeSyntheticEvent<NativeScrollEvent>): void => {
     const activity = ctx.scrollActivityRef.current;
     activity.dragging = false;
+    if (rhythm.slow) endScrollRhythmGesture();
+    const rawOffset = ctx.isHorizontalRef.current
+      ? e?.nativeEvent?.contentOffset?.x
+      : e?.nativeEvent?.contentOffset?.y;
+    const nativeDriven = ctx.nativeHostIdRef.current > 0;
     if (ctx.uiThreadDriverActiveRef.current) {
-      ctx.lastScrollOffsetRef.current = ctx.isHorizontalRef.current
-        ? e.nativeEvent.contentOffset.x
-        : e.nativeEvent.contentOffset.y;
+      if (typeof rawOffset === 'number' && Number.isFinite(rawOffset)) {
+        ctx.lastScrollOffsetRef.current = rawOffset;
+      }
+    } else if (nativeDriven) {
+      if (typeof rawOffset === 'number' && Number.isFinite(rawOffset)) {
+        ctx.lastScrollOffsetRef.current = rawOffset;
+      }
+      const nativeVel = ctx.isHorizontalRef.current
+        ? e?.nativeEvent?.velocity?.x
+        : e?.nativeEvent?.velocity?.y;
+      const hostVel = ctx.scrollVelocityRef.current.velocity;
+      const isFling =
+        Math.abs(hostVel) >= FLING_MIN_VELOCITY_DP_S ||
+        (typeof nativeVel === 'number' && Number.isFinite(nativeVel) && Math.abs(nativeVel) >= 0.15);
+      if (!isFling) {
+        flushPendingMvcpAdjust();
+        ctx.releaseGestureEstimates();
+      }
     } else {
       const launchVelocity = estimateDirectionalVelocity(ctx.velocityRingRef.current, Date.now());
       ctx.scrollVelocityRef.current.velocity = launchVelocity;
@@ -311,6 +394,12 @@ export function createScrollHandlers(ctx: ScrollHandlersCtx): ScrollHandlersApi 
   };
 
   const handleMomentumScrollBegin = (e: NativeSyntheticEvent<NativeScrollEvent>): void => {
+    const rawOffset = ctx.isHorizontalRef.current
+      ? e?.nativeEvent?.contentOffset?.x
+      : e?.nativeEvent?.contentOffset?.y;
+    if (typeof rawOffset === 'number' && Number.isFinite(rawOffset)) {
+      ctx.lastScrollOffsetRef.current = rawOffset;
+    }
     ctx.scrollActivityRef.current.momentum = true;
     ctx.holdGestureEstimates();
     ctx.onMomentumScrollBegin?.(e);
@@ -326,13 +415,15 @@ export function createScrollHandlers(ctx: ScrollHandlersCtx): ScrollHandlersApi 
     ctx.endProgrammaticAnimatedScroll();
     if (settleProgrammatic) settleProgrammaticAnimatedScroll(momentumOffset);
     ctx.noteVelocityForAdaptive(0);
+    ctx.scrollVelocityRef.current.velocity = 0;
     ctx.recordFlingOutcomeRef.current(momentumOffset);
     ctx.cancelFlingPrewarm();
     if (!ctx.isPrewarmingRangeRef.current) {
       ctx.setPrewarmRangeTracked(null);
     }
     const uiDriven = ctx.uiThreadDriverActiveRef.current;
-    if (uiDriven) {
+    const nativeDriven = ctx.nativeHostIdRef.current > 0;
+    if (uiDriven || nativeDriven) {
       ctx.lastScrollOffsetRef.current = momentumOffset;
     }
     flushPendingMvcpAdjust();

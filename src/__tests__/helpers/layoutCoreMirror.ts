@@ -54,6 +54,14 @@ type TypeStats = {mean: number; appliedMean: number; num: number; seeded: boolea
 export type EngagedRange = {start: number; end: number; version: number};
 
 export class LayoutCoreMirror {
+  private sparseMode = false;
+  private sparseMeasured = new Map<number, number>();
+  private sparseTypes = new Map<number, number>();
+  private sparseDirty = true;
+  private sparseRowKeys: number[] = [];
+  private sparseRowCumDelta: number[] = [];
+  private sparseRowValues = new Map<number, number>();
+
   private sizes: number[] = [];
   private offsets: number[] = [];
   private measured: number[] = [];
@@ -102,8 +110,310 @@ export class LayoutCoreMirror {
     this.slowSamples = 0;
   }
 
+  setSparseMode(enabled: boolean): void {
+    if (enabled === this.sparseMode) return;
+    if (enabled) {
+      if (this.columnCount > 1 && this.spans.some((s, i) => i < this.itemCount && s > 1)) return;
+      this.sparseMeasured.clear();
+      this.sparseTypes.clear();
+      for (let i = 0; i < this.itemCount; i++) {
+        if (this.measured[i] !== 0) this.sparseMeasured.set(i, this.sizes[i]);
+        if (this.types[i] !== 0) this.sparseTypes.set(i, this.types[i]);
+      }
+      this.sizes = [];
+      this.offsets = [];
+      this.measured = [];
+      this.types = [];
+      this.spans = [];
+      this.rowStart = [];
+      this.sparseMode = true;
+      this.sparseDirty = true;
+      this.minDirtyIndex = NOTHING_DIRTY;
+      this.ensureSparseClean();
+    } else {
+      const n = this.itemCount;
+      this.sizes = new Array(n).fill(this.estimate);
+      this.offsets = new Array(n).fill(0);
+      this.measured = new Array(n).fill(0);
+      this.types = new Array(n).fill(0);
+      this.spans = new Array(n).fill(1);
+      for (const [k, v] of this.sparseTypes) {
+        if (k >= 0 && k < n) this.types[k] = v;
+      }
+      for (const [k, v] of this.sparseMeasured) {
+        if (k >= 0 && k < n) {
+          this.sizes[k] = v;
+          this.measured[k] = MEASURED_ONCE;
+        }
+      }
+      this.sparseMeasured.clear();
+      this.sparseTypes.clear();
+      this.sparseMode = false;
+      this.minDirtyIndex = 0;
+    }
+  }
+
+  private sparseRowCount(): number {
+    return this.itemCount <= 0 ? 0 : Math.ceil(this.itemCount / this.columnCount);
+  }
+
+  private ensureSparseClean(): void {
+    if (!this.sparseMode || !this.sparseDirty) return;
+    this.sparseDirty = false;
+    const est = this.estimateForType(0);
+    const cols = this.columnCount;
+    const rows = this.sparseRowCount();
+    this.sparseRowValues.clear();
+    if (cols <= 1) {
+      for (const [idx, sz] of this.sparseMeasured) {
+        if (idx >= 0 && idx < this.itemCount) this.sparseRowValues.set(idx, sz);
+      }
+    } else {
+      const touchedRows = new Set<number>();
+      for (const idx of this.sparseMeasured.keys()) {
+        if (idx >= 0 && idx < this.itemCount) touchedRows.add(Math.floor(idx / cols));
+      }
+      for (const r of touchedRows) {
+        let maxSz = 0;
+        const start = r * cols;
+        const end = Math.min(this.itemCount, start + cols);
+        for (let i = start; i < end; i++) {
+          const sz = this.sparseMeasured.get(i) ?? est;
+          if (sz > maxSz) maxSz = sz;
+        }
+        this.sparseRowValues.set(r, maxSz);
+      }
+    }
+    this.sparseRowKeys = Array.from(this.sparseRowValues.keys()).sort((a, b) => a - b);
+    this.sparseRowCumDelta = new Array(this.sparseRowKeys.length);
+    let acc = 0;
+    for (let i = 0; i < this.sparseRowKeys.length; i++) {
+      const r = this.sparseRowKeys[i];
+      acc += (this.sparseRowValues.get(r) ?? est) - est;
+      this.sparseRowCumDelta[i] = acc;
+    }
+    this.totalSize = rows * est + acc;
+  }
+
+  private sparseRowOffset(row: number): number {
+    this.ensureSparseClean();
+    const rows = this.sparseRowCount();
+    if (row <= 0 || rows <= 0) return 0;
+    if (row >= rows) return this.totalSize;
+    const est = this.estimateForType(0);
+    let lo = 0;
+    let hi = this.sparseRowKeys.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.sparseRowKeys[mid] < row) lo = mid + 1;
+      else hi = mid;
+    }
+    const delta = lo > 0 ? this.sparseRowCumDelta[lo - 1] : 0;
+    return row * est + delta;
+  }
+
+  private sparseLastRowAtOrBelow(value: number): number {
+    this.ensureSparseClean();
+    const rows = this.sparseRowCount();
+    if (rows <= 0 || value < 0) return 0;
+    if (value >= this.totalSize) return rows - 1;
+    let lo = 1;
+    let hi = rows;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.sparseRowOffset(mid) <= value) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo - 1;
+  }
+
+  private sparseLastRowBelow(value: number): number {
+    this.ensureSparseClean();
+    const rows = this.sparseRowCount();
+    if (rows <= 0 || value <= 0) return -1;
+    if (value > this.totalSize) return rows - 1;
+    let lo = 0;
+    let hi = rows;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.sparseRowOffset(mid) < value) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo - 1;
+  }
+
+  applyMutations(ops: Int32Array, opCount: number): boolean {
+    if (opCount <= 0) return false;
+    const moveIdx = (idx: number, from: number, to: number, count: number): number => {
+      if (count <= 0 || from === to) return idx;
+      if (idx >= from && idx < from + count) return to + (idx - from);
+      const after = idx >= from + count ? idx - count : idx;
+      return after >= to ? after + count : after;
+    };
+    let changed = false;
+    if (this.sparseMode) {
+      for (let k = 0; k < opCount; k++) {
+        const code = ops[k * 4];
+        const a = ops[k * 4 + 1];
+        const b = ops[k * 4 + 2];
+        const c = ops[k * 4 + 3];
+        if (code === 4) {
+          this.itemCount = Math.max(0, a);
+          this.sparseMeasured.clear();
+          this.sparseTypes.clear();
+          this.frozen.clear();
+          this.typeStats = [];
+          changed = true;
+        } else if (code === 1) {
+          const idx = Math.max(0, Math.min(a, this.itemCount));
+          const del = Math.max(0, Math.min(b, this.itemCount - idx));
+          const ins = Math.max(0, c);
+          if (del === 0 && ins === 0) continue;
+          const delta = ins - del;
+          const delEnd = idx + del;
+          this.itemCount += delta;
+          const nextM = new Map<number, number>();
+          for (const [i, v] of this.sparseMeasured) {
+            if (i < idx) nextM.set(i, v);
+            else if (i >= delEnd) nextM.set(i + delta, v);
+          }
+          this.sparseMeasured = nextM;
+          const nextT = new Map<number, number>();
+          for (const [i, v] of this.sparseTypes) {
+            if (i < idx) nextT.set(i, v);
+            else if (i >= delEnd) nextT.set(i + delta, v);
+          }
+          this.sparseTypes = nextT;
+          changed = true;
+        } else if (code === 2) {
+          if (c <= 0 || this.itemCount <= 0) continue;
+          const from = Math.max(0, Math.min(a, this.itemCount));
+          const cnt = Math.max(0, Math.min(c, this.itemCount - from));
+          if (cnt <= 0) continue;
+          const to = Math.max(0, Math.min(b, this.itemCount - cnt));
+          if (from === to) continue;
+          const nextM = new Map<number, number>();
+          for (const [i, v] of this.sparseMeasured) nextM.set(moveIdx(i, from, to, cnt), v);
+          this.sparseMeasured = nextM;
+          const nextT = new Map<number, number>();
+          for (const [i, v] of this.sparseTypes) nextT.set(moveIdx(i, from, to, cnt), v);
+          this.sparseTypes = nextT;
+          changed = true;
+        } else if (code === 3 && c !== 0 && b > 0) {
+          const start = Math.max(0, Math.min(a, this.itemCount));
+          const end = Math.max(start, Math.min(a + b, this.itemCount));
+          for (const i of Array.from(this.sparseMeasured.keys())) {
+            if (i >= start && i < end) {
+              this.sparseMeasured.delete(i);
+              changed = true;
+            }
+          }
+        }
+      }
+      if (changed) {
+        if (this.typeAverages) {
+          for (const st of this.typeStats) {
+            st.seeded = st.mean > 0;
+            st.num = 0;
+          }
+          for (const [idx, sz] of this.sparseMeasured) {
+            if (sz <= 0) continue;
+            const type = this.sparseTypes.get(idx) ?? 0;
+            while (this.typeStats.length <= type) {
+              this.typeStats.push({mean: 0, appliedMean: 0, num: 0, seeded: false});
+            }
+            const st = this.typeStats[type];
+            st.num++;
+            st.mean += (sz - st.mean) / st.num;
+          }
+          this.applyTypeMeansSparse();
+        }
+        this.sparseDirty = true;
+        this.ensureSparseClean();
+        this.layoutVersion++;
+      }
+      return changed;
+    }
+    for (let k = 0; k < opCount; k++) {
+      const code = ops[k * 4];
+      const a = ops[k * 4 + 1];
+      const b = ops[k * 4 + 2];
+      const c = ops[k * 4 + 3];
+      if (code === 4) {
+        this.setItemCount(Math.max(0, a));
+        this.resetItemSizes();
+        changed = true;
+      } else if (code === 1) {
+        const idx = Math.max(0, Math.min(a, this.itemCount));
+        const del = Math.max(0, Math.min(b, this.itemCount - idx));
+        const ins = Math.max(0, c);
+        if (del === 0 && ins === 0) continue;
+        this.sizes.length = this.itemCount;
+        this.measured.length = this.itemCount;
+        this.types.length = this.itemCount;
+        this.spans.length = this.itemCount;
+        this.sizes.splice(idx, del, ...new Array(ins).fill(this.estimateForType(0)));
+        this.measured.splice(idx, del, ...new Array(ins).fill(0));
+        this.types.splice(idx, del, ...new Array(ins).fill(0));
+        this.spans.splice(idx, del, ...new Array(ins).fill(1));
+        this.itemCount += ins - del;
+        while (this.offsets.length < this.itemCount) this.offsets.push(0);
+        this.minDirtyIndex = Math.min(this.minDirtyIndex, Math.max(0, idx - 1));
+        this.geometryChanged = true;
+        changed = true;
+      } else if (code === 2) {
+        if (c <= 0 || this.itemCount <= 0) continue;
+        const from = Math.max(0, Math.min(a, this.itemCount));
+        const cnt = Math.max(0, Math.min(c, this.itemCount - from));
+        if (cnt <= 0) continue;
+        const to = Math.max(0, Math.min(b, this.itemCount - cnt));
+        if (from === to) continue;
+        const moveArr = (arr: number[]) => {
+          arr.length = this.itemCount;
+          const sl = arr.splice(from, cnt);
+          arr.splice(to, 0, ...sl);
+        };
+        moveArr(this.sizes);
+        moveArr(this.measured);
+        moveArr(this.types);
+        moveArr(this.spans);
+        this.minDirtyIndex = Math.min(this.minDirtyIndex, Math.min(from, to));
+        this.geometryChanged = true;
+        changed = true;
+      } else if (code === 3 && c !== 0 && b > 0) {
+        const start = Math.max(0, Math.min(a, this.itemCount));
+        const end = Math.max(start, Math.min(a + b, this.itemCount));
+        for (let i = start; i < end; i++) {
+          if (this.measured[i] !== 0) {
+            this.measured[i] = 0;
+            this.sizes[i] = this.estimateForType(this.types[i]);
+            this.minDirtyIndex = Math.min(this.minDirtyIndex, i);
+            this.geometryChanged = true;
+            changed = true;
+          }
+        }
+      }
+    }
+    return changed;
+  }
+
   setItemCount(count: number): boolean {
     if (count === this.itemCount || count < 0) return false;
+    if (this.sparseMode) {
+      if (count < this.itemCount) {
+        for (const k of Array.from(this.sparseMeasured.keys())) {
+          if (k >= count) this.sparseMeasured.delete(k);
+        }
+        for (const k of Array.from(this.sparseTypes.keys())) {
+          if (k >= count) this.sparseTypes.delete(k);
+        }
+      }
+      this.itemCount = count;
+      this.sparseDirty = true;
+      this.ensureSparseClean();
+      this.layoutVersion++;
+      return true;
+    }
     if (count > this.sizes.length) {
       while (this.sizes.length < count) {
         this.sizes.push(0);
@@ -146,6 +456,13 @@ export class LayoutCoreMirror {
     this.columnCount = clamped;
     this.typeStats = [];
     this.frozen.clear();
+    if (this.sparseMode) {
+      this.sparseMeasured.clear();
+      this.sparseDirty = true;
+      this.ensureSparseClean();
+      this.layoutVersion++;
+      return;
+    }
     for (let i = 0; i < this.itemCount; i++) {
       this.measured[i] = 0;
       this.geometryChanged = this.geometryChanged || this.sizes[i] !== this.estimate;
@@ -183,11 +500,66 @@ export class LayoutCoreMirror {
     this.clearRegime();
   }
 
+  private recordSparseMeasurement(index: number, rounded: number): void {
+    const prev = this.sparseMeasured.get(index);
+    const wasMeasured = prev !== undefined;
+    const prevSize = wasMeasured ? prev : this.estimateForType(this.sparseTypes.get(index) ?? 0);
+    if (this.typeAverages) {
+      const type = this.sparseTypes.get(index) ?? 0;
+      if (type < MAX_TYPE_STATS) {
+        while (this.typeStats.length <= type) {
+          this.typeStats.push({mean: 0, appliedMean: 0, num: 0, seeded: false});
+        }
+        const stats = this.typeStats[type];
+        if (wasMeasured && prevSize > 0) {
+          if (rounded <= 0) {
+            if (stats.num > 1) {
+              stats.mean = Math.max(0, (stats.mean * stats.num - prevSize) / (stats.num - 1));
+              stats.num--;
+            } else {
+              stats.num = 0;
+              stats.seeded = stats.mean > 0;
+            }
+          } else if (stats.num > 0) {
+            stats.mean = Math.max(0, stats.mean + (rounded - prevSize) / stats.num);
+          } else {
+            stats.num = 1;
+            stats.mean = rounded;
+          }
+        } else if (rounded > 0) {
+          stats.num++;
+          stats.mean += (rounded - stats.mean) / stats.num;
+        }
+      }
+    }
+    this.sparseMeasured.set(index, rounded);
+  }
+
+  private applyTypeMeansSparse(): boolean {
+    if (!this.typeAverages || this.typeStats.length === 0 || this.estimatesFrozen) return false;
+    let anyUpdated = false;
+    for (let type = 0; type < this.typeStats.length; type++) {
+      const stats = this.typeStats[type];
+      if (stats.num > 0 && Math.abs(stats.mean - stats.appliedMean) > typeMeanSweepBar(stats.appliedMean)) {
+        const oldEst = this.estimateForType(type);
+        stats.appliedMean = stats.mean;
+        const newEst = this.estimateForType(type);
+        if (newEst !== oldEst) anyUpdated = true;
+      }
+    }
+    if (anyUpdated) {
+      this.sparseDirty = true;
+      this.ensureSparseClean();
+      this.layoutVersion++;
+    }
+    return anyUpdated;
+  }
+
   setEstimatesFrozen(frozen: boolean): boolean {
     if (this.estimatesFrozen === frozen) return false;
     this.estimatesFrozen = frozen;
     if (frozen) return false;
-    return this.applyTypeMeans();
+    return this.sparseMode ? this.applyTypeMeansSparse() : this.applyTypeMeans();
   }
 
   resetScrollVelocity(): void {
@@ -201,6 +573,16 @@ export class LayoutCoreMirror {
     const rounded = roundToOctave(value);
     if (rounded === this.estimate) return false;
     this.estimate = rounded;
+    if (this.sparseMode) {
+      const prev = this.totalSize;
+      this.sparseDirty = true;
+      this.ensureSparseClean();
+      if (this.totalSize !== prev) {
+        this.layoutVersion++;
+        return true;
+      }
+      return false;
+    }
     let anyChanged = false;
     for (let i = 0; i < this.itemCount; i++) {
       if (
@@ -224,6 +606,16 @@ export class LayoutCoreMirror {
   setItemSize(index: number, size: number): boolean {
     if (index < 0 || index >= this.itemCount) return false;
     const rounded = Math.max(0, roundToOctave(size));
+    if (this.sparseMode) {
+      const prev = this.sparseMeasured.get(index);
+      if (prev !== undefined && Math.abs(prev - rounded) <= this.measurementEpsilon) return false;
+      this.recordSparseMeasurement(index, rounded);
+      this.sparseDirty = true;
+      this.ensureSparseClean();
+      this.layoutVersion++;
+      this.applyTypeMeansSparse();
+      return true;
+    }
     if (this.measured[index] !== 0 && Math.abs(this.sizes[index] - rounded) <= this.measurementEpsilon) {
       return false;
     }
@@ -237,6 +629,25 @@ export class LayoutCoreMirror {
 
   setItemSizes(pairs: ArrayLike<number>, pairCount: number, scale: number): boolean {
     if (pairCount <= 0) return false;
+    if (this.sparseMode) {
+      let changed = false;
+      for (let i = 0; i < pairCount; i++) {
+        const idx = Math.trunc(pairs[i * 2]);
+        if (idx < 0 || idx >= this.itemCount) continue;
+        const rounded = Math.max(0, roundToOctave(pairs[i * 2 + 1] * scale));
+        const prev = this.sparseMeasured.get(idx);
+        if (prev !== undefined && Math.abs(prev - rounded) <= this.measurementEpsilon) continue;
+        this.recordSparseMeasurement(idx, rounded);
+        changed = true;
+      }
+      if (changed) {
+        this.sparseDirty = true;
+        this.ensureSparseClean();
+        this.layoutVersion++;
+        this.applyTypeMeansSparse();
+      }
+      return changed;
+    }
     let anyChanged = false;
     for (let i = 0; i < pairCount; i++) {
       const idx = Math.trunc(pairs[i * 2]);
@@ -264,18 +675,24 @@ export class LayoutCoreMirror {
     const anchorValid = anchorIndex >= 0 && anchorIndex < this.itemCount;
     let before = 0;
     if (anchorValid) {
-      this.ensureClean();
-      before = this.offsets[anchorIndex];
+      before = this.getOffset(anchorIndex);
     }
     const anyChanged = this.setItemSizes(pairs, pairCount, scale);
     if (!anchorValid || !anyChanged) return 0;
-    this.ensureClean();
-    return this.offsets[anchorIndex] - before;
+    return this.getOffset(anchorIndex) - before;
   }
 
   resetItemSizes(): boolean {
     this.resetTypeObservations();
     this.frozen.clear();
+    if (this.sparseMode) {
+      const had = this.sparseMeasured.size > 0;
+      this.sparseMeasured.clear();
+      this.sparseDirty = true;
+      this.ensureSparseClean();
+      if (had) this.layoutVersion++;
+      return had;
+    }
     let anyChanged = false;
     for (let i = 0; i < this.itemCount; i++) {
       if (this.measured[i] !== 0) {
@@ -304,6 +721,15 @@ export class LayoutCoreMirror {
     if (!clearPriors && keptPairs != null) {
       for (let p = 0; p < keptCount; p++) kept.add(keptPairs[p * 2]);
     }
+    if (this.sparseMode) {
+      for (const idx of Array.from(this.sparseMeasured.keys())) {
+        if (idx >= start && !kept.has(idx)) this.sparseMeasured.delete(idx);
+      }
+      this.sparseDirty = true;
+      this.ensureSparseClean();
+      this.layoutVersion++;
+      return;
+    }
     for (let i = Math.max(0, start); i < this.itemCount; ++i) {
       if (kept.has(i) && this.measured[i] !== 0) continue;
       this.measured[i] = 0;
@@ -317,6 +743,20 @@ export class LayoutCoreMirror {
 
   remapItemSizes(pairs: ArrayLike<number>, pairCount: number): boolean {
     if (pairCount <= 0 || this.itemCount === 0) return false;
+    if (this.sparseMode) {
+      const next = new Map<number, number>();
+      for (let p = 0; p < pairCount; p++) {
+        const oldIdx = Math.trunc(pairs[p * 2]);
+        const newIdx = Math.trunc(pairs[p * 2 + 1]);
+        const v = this.sparseMeasured.get(oldIdx);
+        if (v !== undefined && newIdx >= 0 && newIdx < this.itemCount) next.set(newIdx, v);
+      }
+      this.sparseMeasured = next;
+      this.sparseDirty = true;
+      this.ensureSparseClean();
+      this.layoutVersion++;
+      return true;
+    }
     const newSizes: number[] = new Array(this.itemCount);
     const newMeasured: number[] = new Array(this.itemCount).fill(0);
     for (let i = 0; i < this.itemCount; i++) {
@@ -366,6 +806,13 @@ export class LayoutCoreMirror {
   }
 
   resetAll(): void {
+    this.sparseMode = false;
+    this.sparseMeasured.clear();
+    this.sparseTypes.clear();
+    this.sparseRowKeys = [];
+    this.sparseRowCumDelta = [];
+    this.sparseRowValues.clear();
+    this.sparseDirty = true;
     this.sizes = [];
     this.offsets = [];
     this.measured = [];
@@ -399,6 +846,21 @@ export class LayoutCoreMirror {
   }
 
   private assignTypes(start: number, types: ArrayLike<number> | null, count: number, replaceAll: boolean): boolean {
+    if (this.sparseMode) {
+      if (replaceAll) this.sparseTypes.clear();
+      const end = replaceAll
+        ? Math.min(this.itemCount, Math.max(0, count))
+        : start + Math.min(this.itemCount - start, Math.max(0, count));
+      let allTracked = true;
+      for (let i = start; i < end; i++) {
+        const k = i - start;
+        const type = types != null && k < count ? types[k] : 0;
+        if (type >= MAX_TYPE_STATS) allTracked = false;
+        if (type === 0) this.sparseTypes.delete(i);
+        else this.sparseTypes.set(i, type);
+      }
+      return allTracked;
+    }
     while (this.types.length < this.itemCount) this.types.push(0);
     const end = replaceAll ? this.itemCount : start + Math.min(this.itemCount - start, Math.max(0, count));
     let allTracked = true;
@@ -427,6 +889,14 @@ export class LayoutCoreMirror {
   countUnmeasured(from: number, to: number): number {
     const lo = Math.max(0, from);
     const hi = Math.min(this.itemCount, to);
+    if (lo >= hi) return 0;
+    if (this.sparseMode) {
+      let measured = 0;
+      for (const idx of this.sparseMeasured.keys()) {
+        if (idx >= lo && idx < hi) measured++;
+      }
+      return hi - lo - measured;
+    }
     let unmeasured = 0;
     for (let i = lo; i < hi; i++) {
       if (this.measured[i] === 0) unmeasured++;
@@ -474,29 +944,45 @@ export class LayoutCoreMirror {
   }
 
   getTotalSize(): number {
+    if (this.sparseMode) {
+      this.ensureSparseClean();
+      return this.totalSize;
+    }
     this.ensureClean();
     return this.totalSize;
   }
 
   getOffset(index: number): number {
     if (index < 0 || index >= this.itemCount) return 0;
+    if (this.sparseMode) {
+      const row = this.columnCount <= 1 ? index : Math.floor(index / this.columnCount);
+      return this.sparseRowOffset(row);
+    }
     this.ensureClean();
     return this.offsets[index];
   }
 
   getSize(index: number): number {
     if (index < 0 || index >= this.itemCount) return 0;
+    if (this.sparseMode) {
+      return this.sparseMeasured.get(index) ?? this.estimateForType(this.sparseTypes.get(index) ?? 0);
+    }
     return this.sizes[index];
   }
 
   getLayoutVersion(): number {
+    if (this.sparseMode) {
+      this.ensureSparseClean();
+      return this.layoutVersion;
+    }
     this.ensureClean();
     return this.layoutVersion;
   }
 
   readLayout(start: number, count: number, out: Float64Array, capacityDoubles: number): number {
     if (capacityDoubles < 4) return -1;
-    this.ensureClean();
+    if (this.sparseMode) this.ensureSparseClean();
+    else this.ensureClean();
     const inside = start >= 0 && start < this.itemCount;
     const first = inside ? start : 0;
     const available = inside ? Math.min(Math.max(0, count), this.itemCount - first) : 0;
@@ -507,8 +993,8 @@ export class LayoutCoreMirror {
     if (capacityDoubles < 4 + available * 2) return -1;
     let cursor = 4;
     for (let i = first; i < first + available; i++) {
-      out[cursor++] = this.offsets[i];
-      out[cursor++] = this.sizes[i];
+      out[cursor++] = this.sparseMode ? this.getOffset(i) : this.offsets[i];
+      out[cursor++] = this.sparseMode ? this.getSize(i) : this.sizes[i];
     }
     return available;
   }
@@ -622,7 +1108,8 @@ export class LayoutCoreMirror {
         : regime > 0
           ? ahead
           : drawDistance * BUFFER_BEHIND_RATIO;
-    this.ensureClean();
+    if (this.sparseMode) this.ensureSparseClean();
+    else this.ensureClean();
     const inside = scrollOffset < this.totalSize;
     const unusedTop = inside ? Math.max(0, topBuffer - scrollOffset) : 0;
     const unusedBottom = inside ? Math.max(0, scrollOffset + viewportHeight + bottomBuffer - this.totalSize) : 0;
@@ -635,18 +1122,37 @@ export class LayoutCoreMirror {
     const bottom = Math.min(this.totalSize, scrollOffset + viewportHeight + bottomBuffer);
     if (this.totalSize <= top) {
       const lastStart =
-        this.columnCount > 1 && this.rowStart.length > 0
-          ? this.rowStart[this.itemCount - 1]
+        this.columnCount > 1
+          ? this.sparseMode
+            ? Math.floor((this.itemCount - 1) / this.columnCount) * this.columnCount
+            : this.rowStart.length > 0
+              ? this.rowStart[this.itemCount - 1]
+              : this.itemCount - 1
           : this.itemCount - 1;
       return {start: lastStart, end: this.itemCount - 1, version: this.layoutVersion};
     }
-    let start = upperBound(this.offsets, 1, this.itemCount, top) - 1;
-    let end = lowerBound(this.offsets, start, this.itemCount, bottom) - 1;
-    end = Math.min(Math.max(end, start), this.itemCount - 1);
-    if (this.columnCount > 1) {
-      start = this.rowStart[start];
-      const endRow = this.rowStart[end];
-      while (end + 1 < this.itemCount && this.rowStart[end + 1] === endRow) end++;
+    let start: number;
+    let end: number;
+    if (this.sparseMode) {
+      const startRow = this.sparseLastRowAtOrBelow(top);
+      const endRow = this.sparseLastRowBelow(bottom);
+      start = this.columnCount <= 1 ? startRow : startRow * this.columnCount;
+      end =
+        endRow < 0
+          ? start
+          : this.columnCount <= 1
+            ? endRow
+            : Math.min(this.itemCount - 1, (endRow + 1) * this.columnCount - 1);
+      end = Math.min(Math.max(end, start), this.itemCount - 1);
+    } else {
+      start = upperBound(this.offsets, 1, this.itemCount, top) - 1;
+      end = lowerBound(this.offsets, start, this.itemCount, bottom) - 1;
+      end = Math.min(Math.max(end, start), this.itemCount - 1);
+      if (this.columnCount > 1) {
+        start = this.rowStart[start];
+        const endRow = this.rowStart[end];
+        while (end + 1 < this.itemCount && this.rowStart[end + 1] === endRow) end++;
+      }
     }
     return {start, end, version: this.layoutVersion};
   }
@@ -669,8 +1175,8 @@ export class LayoutCoreMirror {
     out[3] = range.end;
     let cursor = 4;
     for (let i = range.start; i < range.start + count; i++) {
-      out[cursor++] = this.offsets[i] * outputScale;
-      out[cursor++] = this.sizes[i] * outputScale;
+      out[cursor++] = (this.sparseMode ? this.getOffset(i) : this.offsets[i]) * outputScale;
+      out[cursor++] = (this.sparseMode ? this.getSize(i) : this.sizes[i]) * outputScale;
     }
     return count;
   }
@@ -1205,6 +1711,148 @@ export class HybridNitroListEngineMirror implements NitroListEngine {
 
   getTotalSize(): number {
     return this.core.getTotalSize();
+  }
+
+  private static nextMirrorEngineId = 1;
+  private readonly mirrorEngineId = HybridNitroListEngineMirror.nextMirrorEngineId++;
+  private slotMaxParked = 12;
+  private slotMainAxisGap = 0;
+  private slotPaddingStart = 0;
+  private stickyIndices: number[] = [];
+  private stickyOffset = 0;
+  private stickySize = 0;
+  private mvcpEnabled = false;
+  private mvcpAnchorIndex = -1;
+
+  getEngineId(): number {
+    return this.mirrorEngineId;
+  }
+
+  configureSlots(maxParked: number, mainAxisGap: number, paddingStart: number): void {
+    this.callLog.push('configureSlots');
+    this.slotMaxParked = maxParked;
+    this.slotMainAxisGap = mainAxisGap;
+    this.slotPaddingStart = paddingStart;
+  }
+
+  setStickyConfig(indices: ArrayBuffer, stickyOffset: number, stickySize: number): void {
+    this.callLog.push('setStickyConfig');
+    this.stickyIndices = Array.from(new Int32Array(indices));
+    this.stickyOffset = stickyOffset;
+    this.stickySize = stickySize;
+  }
+
+  setMvcpConfig(enabled: boolean, anchorIndex: number): void {
+    this.callLog.push('setMvcpConfig');
+    this.mvcpEnabled = enabled;
+    this.mvcpAnchorIndex = anchorIndex;
+  }
+
+  reconcileSlots(_extraIndices: ArrayBuffer, _budgetSlots: number, outDeltas: ArrayBuffer): number {
+    this.callLog.push('reconcileSlots');
+    const out = new Int32Array(outDeltas);
+    if (out.length < 8) return -1;
+    const range = this.core.getEngagedRange(this.scrollOffset, this.mainViewport(), this.drawDistance);
+    const count = Math.max(0, range.end - range.start + 1);
+    out[0] = count;
+    out[1] = count;
+    out[2] = range.start;
+    out[3] = range.end;
+    out[4] = range.version;
+    out[5] = this.stickyIndices.length > 0 ? this.stickyIndices[0] : -1;
+    out[6] = 0;
+    out[7] = 8 + count * 4;
+    if (out.length < 8 + count * 4) return -1;
+    for (let k = 0; k < count; k++) {
+      const base = 8 + k * 4;
+      out[base] = k;
+      out[base + 1] = range.start + k;
+      out[base + 2] = k + 1;
+      out[base + 3] = 1 | 2 | 4;
+    }
+    void this.slotMaxParked;
+    void this.slotMainAxisGap;
+    void this.slotPaddingStart;
+    void this.stickyOffset;
+    void this.stickySize;
+    void this.mvcpEnabled;
+    void this.mvcpAnchorIndex;
+    return count;
+  }
+
+  setSparseMode(enabled: boolean): void {
+    this.callLog.push(`setSparseMode:${enabled}`);
+    this.core.setSparseMode(enabled);
+  }
+
+  applyMutations(
+    ops: ArrayBuffer,
+    newLength: number,
+    dataRevision: number,
+    anchorIndex: number,
+  ): number {
+    this.callLog.push('applyMutations');
+    if (dataRevision < this.dataRevision) return 0;
+    const ints = new Int32Array(ops);
+    const opCount = Math.floor(ints.length / 4);
+    if (opCount <= 0) {
+      this.dataRevision = dataRevision;
+      return 0;
+    }
+    const prevCount = this.core.getItemCount();
+    let trackedAnchor = anchorIndex >= 0 && anchorIndex < prevCount ? Math.trunc(anchorIndex) : -1;
+    const oldOffset = trackedAnchor >= 0 ? this.core.getOffset(trackedAnchor) : 0;
+    const moveIdx = (idx: number, from: number, to: number, count: number): number => {
+      if (count <= 0 || from === to) return idx;
+      if (idx >= from && idx < from + count) return to + (idx - from);
+      const after = idx >= from + count ? idx - count : idx;
+      return after >= to ? after + count : after;
+    };
+    let simLen = prevCount;
+    for (let k = 0; k < opCount; k++) {
+      const code = ints[k * 4];
+      const a = ints[k * 4 + 1];
+      const b = ints[k * 4 + 2];
+      const c = ints[k * 4 + 3];
+      if (code === 4) {
+        simLen = Math.max(0, a);
+        trackedAnchor = -1;
+      } else if (code === 1) {
+        const idx = Math.max(0, Math.min(a, simLen));
+        const del = Math.max(0, Math.min(b, simLen - idx));
+        const ins = Math.max(0, c);
+        const delta = ins - del;
+        simLen += delta;
+        if (trackedAnchor >= 0) {
+          if (trackedAnchor >= idx && trackedAnchor < idx + del) trackedAnchor = -1;
+          else if (trackedAnchor >= idx + del) trackedAnchor += delta;
+        }
+      } else if (code === 2) {
+        if (c > 0 && simLen > 0) {
+          const from = Math.max(0, Math.min(a, simLen));
+          const cnt = Math.max(0, Math.min(c, simLen - from));
+          const to = Math.max(0, Math.min(b, simLen - cnt));
+          if (trackedAnchor >= 0 && cnt > 0 && from !== to) {
+            trackedAnchor = moveIdx(trackedAnchor, from, to, cnt);
+          }
+        }
+      }
+    }
+    const changed = this.core.applyMutations(ints, opCount);
+    const expectedLen = Math.max(0, Math.trunc(newLength));
+    if (this.core.getItemCount() !== expectedLen) {
+      this.core.setItemCount(expectedLen);
+    }
+    this.dataRevision = dataRevision;
+    ++this.snapshotSequence;
+    const deltaDp =
+      trackedAnchor >= 0 && trackedAnchor < this.core.getItemCount()
+        ? this.core.getOffset(trackedAnchor) - oldOffset
+        : 0;
+    if (changed || expectedLen !== prevCount) {
+      this.maybeEmitRange();
+    }
+    return deltaDp;
   }
 
   private maybeEmitRange(): void {

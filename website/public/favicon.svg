@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#09090b" />
+  <rect x="1" y="1" width="62" height="62" rx="13" stroke="#27272a" stroke-width="2" />
+
+  <!-- Centered front-facing F1 emblem scaled for 16px-32px favicon legibility -->
+  <g transform="translate(5, 17.5) scale(0.0486)">
+    <g>
+      <path fill="#3f3f48" d="M374,29 H393 V144 H374 Z M718,29 H737 V144 H718 Z" />
+      <path fill="#e11d2e" d="M393,29 H718 V69 H393 Z" />
+      <path fill="#3f3f48" d="M393,69 H718 V88 H393 Z" />
+    </g>
+    <path
+      fill="#e11d2e"
+      d="M555.5,0 C575,0 587,14 593,41 L604,90 C608,104 622,110 648,116 L678,138 H433 L463,116 C489,110 503,104 507,90 L518,41 C524,14 536,0 555.5,0 Z"
+    />
+    <path
+      fill="#09090b"
+      d="M555.5,14 C567,14 573,24 576,42 L594,104 C602,109 616,115 628,132 H483 C495,115 509,109 517,104 L535,42 C538,24 544,14 555.5,14 Z"
+    />
+    <path fill="#99151b" d="M432,138 L304,152 C282,155 271,173 271,200 V248 L302,315 H432 Z" />
+    <path fill="#e11d2e" d="M679,138 L807,152 C829,155 840,173 840,200 V248 L809,315 H679 Z" />
+    <rect x="69" y="169" width="176" height="235" rx="28" fill="#27272e" stroke="#71717a" stroke-width="14" />
+    <rect x="866" y="169" width="176" height="235" rx="28" fill="#27272e" stroke="#71717a" stroke-width="14" />
+    <path
+      fill="#27272e"
+      stroke="#71717a"
+      stroke-width="10"
+      d="M69,375 L96,385 L60,428 V454 L44,482 L120,492 L362,502 L555.5,552 L749,502 L991,492 L1067,482 L1051,454 V428 L1015,385 L1042,375 L1110,420 V536 H1070 L1048,514 H990 L724,522 L555.5,556 L387,522 L121,514 H63 L41,536 H1 V420 Z"
+    />
+    <path fill="#e11d2e" d="M100,382 H352 L436,466 H410 L344,428 H64 Z" />
+    <path fill="#e11d2e" d="M1011,382 H759 L675,466 H701 L767,428 H1047 Z" />
+    <path
+      fill="#e11d2e"
+      d="M82,452 H353 L472,494 L555.5,514 L639,494 L758,452 H1029 L1061,478 L749,502 L555.5,548 L362,502 L50,478 Z"
+    />
+    <polygon fill="#99151b" points="432,136 555.5,126 555.5,515 432,328" />
+    <polygon fill="#e11d2e" points="555.5,126 679,136 679,328 555.5,515" />
+    <polygon fill="#ffffff" points="586,128 644,134 555.5,442 555.5,240" />
+  </g>
+</svg>

@@ -158,3 +158,20 @@ export function noteRenderItemIdentity(churn: RenderItemChurn, renderItem: unkno
   }
   churn.last = renderItem;
 }
+
+export const FRAME_BUDGET_120HZ_MS = 1000 / 120;
+
+export function maybeWarnSlowCellRender(
+  typeLabel: string,
+  index: number,
+  durationMs: number,
+): void {
+  if (!IS_DEV || !(durationMs > FRAME_BUDGET_120HZ_MS)) return;
+  const suffix = typeLabel !== '' ? ` of type "${typeLabel}"` : '';
+  warnDevOnce(
+    `slow-cell-render:${typeLabel}`,
+    `rendering cell${suffix} at index ${index} took ${durationMs.toFixed(1)} ms ` +
+      '(a 120 Hz frame budget is 8.3 ms). Profile in a Release build, move repeated work out ' +
+      'of renderItem, or consider adaptiveRenderMode / nativeTemplate.',
+  );
+}

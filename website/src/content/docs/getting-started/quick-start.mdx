@@ -1,0 +1,58 @@
+---
+title: Quick Start
+description: Build your first recycled NitroList in React Native, understand estimatedItemSize, bounded height, recycleItems, and keep renderItem callbacks fast.
+section: Getting Started
+keywords:
+  - nitrolist quick start
+  - estimatedItemSize
+  - recycleItems
+  - react native list example
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+## Basic usage
+
+```tsx
+import { NitroList, type NitroListRenderItem } from '@nhcorrea/react-native-nitro-list';
+
+type Item = { id: string; title: string };
+
+const renderItem: NitroListRenderItem<Item> = ({ item }) => <Row title={item.title} />;
+const keyExtractor = (item: Item) => item.id;
+
+function MyList({ items }: { items: Item[] }) {
+  return (
+    <NitroList
+      data={items}
+      renderItem={renderItem}
+      estimatedItemSize={64}
+      keyExtractor={keyExtractor}
+      recycleItems
+    />
+  );
+}
+```
+
+When `renderItem` needs component state, wrap it in `useCallback` with only the dependencies the cells actually display.
+
+## Three things that matter from the start
+
+1. **`estimatedItemSize` is required.**
+   It drives layout until each cell reports its measured size, after which real measurements take over. Get it roughly right and the first frames are already stable; if it diverges by more than 40%, dev builds print a warning with the measured mean (see [Troubleshooting & Warnings](/guides/troubleshooting/)).
+2. **The list needs a bounded height.**
+   Place `NitroList` inside a flex parent with `flex: 1`, or give it an explicit height. Nothing renders while the viewport measures `0`.
+3. **Turn on `recycleItems` unless your cells must start from fresh state.**
+   `recycleItems` is `false` by default (matching `FlatList`), which mounts a new cell and native views for every item entering the window. On low-end Android hardware, a fast fling through a grid creates views for around a hundred cells and drops frames. With `recycleItems`, scrolling hands mounted cells of the same `getItemType` to incoming items instead of allocating new native views. Any local state inside your row component follows the recycled slot — derive state from `item`, or reset it with a React `key` on the inner subtree.
+
+## Callbacks & stability
+
+Cells are keyed by item key. Passing an inline `keyExtractor`, `getItemType`, `getFixedItemSize`, `itemsAreEqual`, or `overrideItemLayout` never remounts a cell or discards measurements.
+
+- **`renderItem` and `ItemSeparatorComponent` are rendered:** Changing their function identity re-renders the content of every mounted cell, just like `FlatList`. Keep them in module scope or wrapped in `useCallback`. Dev builds warn when `renderItem` changes identity on 10 consecutive renders.
+- **Pure layout callbacks:** `keyExtractor`, `getItemType`, `getFixedItemSize`, and `overrideItemLayout` must be pure functions of `(item, index)`. Their results are read when `data` changes — not when the function reference changes. If one of these callbacks starts returning different values for the same data array, bump `dataVersion`.
+- **Structural callback toggles:** Adding or removing a layout callback (such as passing `getFixedItemSize` where there was none) triggers a re-measurement while keeping mounted cells mounted.
+
+<Aside type="tip" title="Want zero JS during scroll?">
+  If you already use `recycleItems`, check out [Opt-in Native Templates](/features/native-templates/) to eliminate React reconciliation on hot feeds, chats, and grids.
+</Aside>

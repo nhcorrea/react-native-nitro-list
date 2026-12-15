@@ -1,0 +1,32 @@
+---
+import heroCarImg from '../assets/hero-f1-car.png';
+---
+
+<div
+  id="nitro-hero-stage"
+  class="nl-hero-stage"
+  data-car-src={heroCarImg.src}
+  role="region"
+  aria-label="NitroList open-wheel telemetry stream"
+>
+  <canvas data-hero-canvas class="nl-stage-canvas" aria-hidden="true"></canvas>
+
+  <noscript>
+    <div class="nl-stage-noscript">
+      <img
+        src={heroCarImg.src}
+        width={heroCarImg.width}
+        height={heroCarImg.height}
+        alt="NitroList front-facing F1 showcase"
+        class="nl-stage-noscript-img"
+      />
+    </div>
+  </noscript>
+</div>
+
+<script>
+  import { initHeroAnimation } from '../scripts/heroAnimation';
+
+  initHeroAnimation();
+  document.addEventListener('astro:after-swap', initHeroAnimation);
+</script>

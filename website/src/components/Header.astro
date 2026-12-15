@@ -1,0 +1,69 @@
+---
+import GitHubStars from './GitHubStars.astro';
+import SiteTitle from './SiteTitle.astro';
+import VersionDropdown from './VersionDropdown.astro';
+
+const { hasSidebar } = Astro.locals.starlightRoute;
+---
+
+{
+  hasSidebar ? (
+    <div class="nl-mobile-docs-header">
+      <div class="nl-brand-wrap">
+        <SiteTitle />
+        <VersionDropdown />
+      </div>
+      <button
+        type="button"
+        class="nl-mobile-search-btn print:hidden"
+        data-nl-open-search
+        aria-label="Search docs"
+      >
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="11" cy="11" r="8" />
+          <path d="m21 21-4.3-4.3" />
+        </svg>
+      </button>
+    </div>
+  ) : (
+    <div class="nl-landing-header">
+      <div class="nl-brand-wrap">
+        <SiteTitle />
+        <VersionDropdown />
+      </div>
+      <div class="nl-landing-actions print:hidden">
+        <GitHubStars variant="header" />
+        <a href="/getting-started/introduction/" class="nl-landing-cta">
+          Get started
+        </a>
+      </div>
+    </div>
+  )
+}
+
+<script>
+  function bindMobileSearchTriggers() {
+    const buttons = document.querySelectorAll<HTMLButtonElement>('[data-nl-open-search]');
+    for (const button of buttons) {
+      if (button.dataset.bound === 'true') continue;
+      button.dataset.bound = 'true';
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        document.querySelector<HTMLButtonElement>('site-search button[data-open-modal]')?.click();
+      });
+    }
+  }
+
+  bindMobileSearchTriggers();
+  document.addEventListener('astro:after-swap', bindMobileSearchTriggers);
+</script>

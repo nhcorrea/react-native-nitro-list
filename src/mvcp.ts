@@ -6,8 +6,9 @@ export function computeExecutableMvcpDelta(
   diff: number,
   maxScrollOffset: number,
   startEpsilon = 0,
+  allowFromStart = false,
 ): number {
-  if (currentOffset <= startEpsilon) return 0;
+  if (!allowFromStart && currentOffset <= startEpsilon) return 0;
   const max = Math.max(0, maxScrollOffset);
   const target = Math.min(Math.max(0, currentOffset + diff), max);
   return target - currentOffset;

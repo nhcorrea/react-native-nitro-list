@@ -1,0 +1,64 @@
+---
+import Search from '@astrojs/starlight/components/Search.astro';
+import SidebarPersister from '@astrojs/starlight/components/SidebarPersister.astro';
+import SidebarSublist from '@astrojs/starlight/components/SidebarSublist.astro';
+import GitHubStars from './GitHubStars.astro';
+import SiteTitle from './SiteTitle.astro';
+import ThemeToggle from './ThemeToggle.astro';
+import VersionDropdown from './VersionDropdown.astro';
+import { NPM_URL, V2_DOC_SECTIONS, isV2Slug } from '../config/site';
+import { normalizeDocSlug } from '../utils/llms';
+
+const { sidebar, id } = Astro.locals.starlightRoute;
+const cleanId = normalizeDocSlug(id);
+const activeSidebar = isV2Slug(cleanId)
+  ? V2_DOC_SECTIONS.map((section) => ({
+      type: 'group' as const,
+      label: section.label,
+      collapsed: false,
+      badge: undefined,
+      entries: section.items.map((item) => ({
+        type: 'link' as const,
+        label: item.label,
+        href: `/${item.slug}/`,
+        isCurrent: cleanId === item.slug,
+        badge: undefined,
+        attrs: {},
+      })),
+    }))
+  : sidebar;
+---
+
+<div class="nl-sidebar-top">
+  <div class="nl-sidebar-brand">
+    <SiteTitle />
+    <VersionDropdown align="right" />
+  </div>
+  <div class="nl-sidebar-search">
+    <Search />
+  </div>
+</div>
+
+<div class="nl-sidebar-nav">
+  <SidebarPersister>
+    <SidebarSublist sublist={activeSidebar} />
+  </SidebarPersister>
+</div>
+
+<div class="nl-sidebar-footer print:hidden">
+  <div class="nl-sidebar-socials">
+    <GitHubStars variant="sidebar" />
+    <a
+      href={NPM_URL}
+      class="nl-sidebar-social"
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label="npm package"
+    >
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M1.76 0h20.48a1.76 1.76 0 0 1 1.76 1.76v20.48a1.76 1.76 0 0 1-1.76 1.76H1.76A1.76 1.76 0 0 1 0 22.24V1.76A1.76 1.76 0 0 1 1.76 0zM5.11 19.16h6.93V8.8h3.47v10.36h3.47V5.34H5.13v13.82z" />
+      </svg>
+    </a>
+  </div>
+  <ThemeToggle />
+</div>
