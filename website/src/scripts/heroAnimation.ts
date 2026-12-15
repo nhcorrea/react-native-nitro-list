@@ -1,9 +1,33 @@
 import {
   computeTelemetryState,
   createCosmosParticles,
+  extractCarParticles,
+  type ParticleBufferSet,
   type TelemetryState,
 } from './heroTelemetryCore';
-import { createHeroWebGLRenderer, type HeroWebGLRenderer } from './heroWebGL';
+import {
+  createHeroWebGLRenderer,
+  DEFAULT_HERO_BACKDROP,
+  type HeroBackdropMode,
+  type HeroWebGLRenderer,
+} from './heroWebGL';
+
+function resolveHeroBackdropMode(): HeroBackdropMode {
+  try {
+    const param = new URLSearchParams(window.location.search).get('hero');
+    if (param === 'classic') return 'classic-ridges';
+    if (param === 'lasers') return 'vortex-lasers';
+  } catch {
+  }
+  return DEFAULT_HERO_BACKDROP;
+}
+
+const LASER_TIPS_2D = [
+  { startX: 0.88, startY: -0.46, slopeY: -0.07, curveY: -0.025, pulseSpeed: 2.15, phase: 0.12 },
+  { startX: 0.92, startY: -0.74, slopeY: -0.09, curveY: -0.015, pulseSpeed: 2.45, phase: 0.58 },
+  { startX: 0.80, startY: 0.27, slopeY: -0.04, curveY: -0.02, pulseSpeed: 1.85, phase: 0.34 },
+  { startX: 0.33, startY: 0.72, slopeY: 0.02, curveY: -0.035, pulseSpeed: 1.65, phase: 0.77 },
+] as const;
 
 interface HeroInstanceCleanup {
   destroy: () => void;
@@ -15,15 +39,36 @@ function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
 }
 
+function sampleCarParticlesFor2D(
+  carImage: HTMLImageElement,
+  carAspect: number
+): ParticleBufferSet | null {
+  try {
+    const sampleW = 160;
+    const sampleH = Math.max(60, Math.round(sampleW / carAspect));
+    const offscreen = document.createElement('canvas');
+    offscreen.width = sampleW;
+    offscreen.height = sampleH;
+    const offCtx = offscreen.getContext('2d', { willReadFrequently: true });
+    if (!offCtx) return null;
+    offCtx.drawImage(carImage, 0, 0, sampleW, sampleH);
+    return extractCarParticles(offCtx.getImageData(0, 0, sampleW, sampleH));
+  } catch {
+    return null;
+  }
+}
+
 function createCanvas2DFallback(
   canvas: HTMLCanvasElement,
-  carImage: HTMLImageElement
+  carImage: HTMLImageElement,
+  backdropMode: HeroBackdropMode
 ): HeroWebGLRenderer | null {
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) return null;
 
   const stars = createCosmosParticles(1200);
   const carAspect = carImage.naturalWidth / Math.max(1, carImage.naturalHeight);
+  const carParticles = sampleCarParticlesFor2D(carImage, carAspect);
   let width = 1;
   let height = 1;
 
@@ -48,16 +93,18 @@ function createCanvas2DFallback(
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, width, height);
 
+      const streamlineScale = backdropMode === 'vortex-lasers' ? 0.55 : 1.0;
       ctx.lineWidth = 1;
       for (let i = 0; i < 24; i++) {
         const normY = (i / 23) * 0.62 + 0.36;
         const baseY = height * normY;
-        ctx.strokeStyle = `rgba(225, 29, 46, ${(0.12 + 0.18 * (1 - Math.abs(normY - 0.68))).toFixed(3)})`;
+        const alpha = (0.12 + 0.18 * (1 - Math.abs(normY - 0.68))) * streamlineScale;
+        ctx.strokeStyle = `rgba(225, 29, 46, ${alpha.toFixed(3)})`;
         ctx.beginPath();
         for (let x = 0; x <= width; x += 24) {
           const dx = (x - cx) / (width * 0.28);
           const bump = Math.exp(-dx * dx) * (normY < 0.72 ? -18 : 8);
-          const wave = Math.sin(x * 0.014 - timeSec * 3.2 + i * 0.3) * 4;
+          const wave = Math.cos(Math.sqrt(dx * dx + 0.12) * 3.0 - timeSec * 3.2 + i * 0.15) * 4;
           const y = baseY + bump + wave;
           if (x === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
@@ -76,7 +123,89 @@ function createCanvas2DFallback(
 
       const drawW = Math.min(width * (width < 640 ? 0.86 : 0.54), height * 0.44 * carAspect);
       const drawH = drawW / carAspect;
-      ctx.drawImage(carImage, cx - drawW * 0.5, cy - drawH * 0.5, drawW, drawH);
+
+      if (backdropMode === 'vortex-lasers') {
+        const halfW = drawW * 0.5;
+        const halfH = drawH * 0.5;
+        const maxS = 1.65;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (const tip of LASER_TIPS_2D) {
+          const pulsePos = ((timeSec * tip.pulseSpeed * 0.55 - tip.phase) % 1 + 1) % 1;
+          for (const dir of [-1, 1] as const) {
+            const x0 = cx + dir * tip.startX * halfW;
+            const y0 = cy - tip.startY * halfH;
+            const x1 = cx + dir * (tip.startX + maxS) * halfW;
+
+            const grad = ctx.createLinearGradient(x0, y0, x1, y0);
+            grad.addColorStop(0, 'rgba(255, 235, 238, 0.72)');
+            grad.addColorStop(0.28, 'rgba(255, 76, 90, 0.52)');
+            grad.addColorStop(1, 'rgba(225, 29, 46, 0)');
+
+            ctx.beginPath();
+            for (let step = 0; step <= 14; step++) {
+              const s = (step / 14) * maxS;
+              const py = tip.startY + tip.slopeY * s + tip.curveY * s * s;
+              const px = cx + dir * (tip.startX + s) * halfW;
+              const sy = cy - py * halfH;
+              if (step === 0) ctx.moveTo(px, sy);
+              else ctx.lineTo(px, sy);
+            }
+            ctx.strokeStyle = grad;
+            ctx.lineWidth = 3.5;
+            ctx.stroke();
+
+            ctx.strokeStyle = 'rgba(255, 245, 247, 0.48)';
+            ctx.lineWidth = 1.1;
+            ctx.stroke();
+
+            const ps = pulsePos * maxS;
+            const hy = tip.startY + tip.slopeY * ps + tip.curveY * ps * ps;
+            const hx = cx + dir * (tip.startX + ps) * halfW;
+            const hsy = cy - hy * halfH;
+            const pAlpha = Math.sin(pulsePos * Math.PI) * 0.85;
+            ctx.fillStyle = `rgba(255, 248, 248, ${pAlpha.toFixed(2)})`;
+            ctx.fillRect(hx - 2.5, hsy - 1.5, 5, 3);
+          }
+        }
+        ctx.restore();
+      }
+
+      if (carParticles) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const { count, posSize, colorAlpha, meta } = carParticles;
+        for (let i = 0; i < count; i++) {
+          const p4 = i * 4;
+          let nx = posSize[p4]!;
+          let ny = posSize[p4 + 1]!;
+          const size = posSize[p4 + 3]!;
+          const phase = meta[p4]!;
+          const pSpeed = meta[p4 + 1]!;
+          const kind = meta[p4 + 2]!;
+          const r = colorAlpha[p4]!;
+          const g = colorAlpha[p4 + 1]!;
+          const b = colorAlpha[p4 + 2]!;
+          let alpha = colorAlpha[p4 + 3]!;
+
+          if (kind > 1.5) {
+            const life = (phase + timeSec * (0.45 + 0.38 * pSpeed)) % 1;
+            const side = nx >= 0 ? 1 : -1;
+            nx += side * life * 0.28;
+            ny += life * 0.14;
+            alpha *= Math.sin(life * Math.PI);
+          }
+
+          if (alpha <= 0.01) continue;
+
+          const px = cx + nx * drawW * 0.5;
+          const py = cy - ny * drawH * 0.5;
+          const dot = Math.max(1.2, size * 0.72);
+          ctx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${alpha.toFixed(2)})`;
+          ctx.fillRect(px - dot * 0.5, py - dot * 0.5, dot, dot);
+        }
+        ctx.restore();
+      }
     },
     destroy: () => {
     },
@@ -225,11 +354,14 @@ export function initHeroAnimation(): void {
   document.addEventListener('visibilitychange', onVisibilityChange);
   motionQuery.addEventListener('change', onMotionChange);
 
+  const backdropMode = resolveHeroBackdropMode();
   const carImage = new Image();
   carImage.decoding = 'async';
   const startWithImage = () => {
     if (destroyed || !canvas) return;
-    renderer = createHeroWebGLRenderer(canvas, carImage) ?? createCanvas2DFallback(canvas, carImage);
+    renderer =
+      createHeroWebGLRenderer(canvas, carImage, backdropMode) ??
+      createCanvas2DFallback(canvas, carImage, backdropMode);
     cssWidth = 0;
     cssHeight = 0;
     resizeRenderer();

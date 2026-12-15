@@ -13,6 +13,7 @@ import {
 export default defineConfig({
   site: SITE_URL,
   trailingSlash: 'ignore',
+  scopedStyleStrategy: 'where',
   vite: {
     optimizeDeps: {
       exclude: ['@resvg/resvg-js'],

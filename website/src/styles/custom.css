@@ -295,7 +295,7 @@ h4,
   background: var(--nl-surface-elevated);
 }
 
-starlight-menu-button button {
+.sl-menu-button[popovertarget='starlight__sidebar'] {
   border-radius: 0.45rem;
   border: 1px solid var(--nl-border);
   background-color: var(--nl-surface);
@@ -303,13 +303,13 @@ starlight-menu-button button {
   box-shadow: none;
 }
 
-:root[data-theme='light'] starlight-menu-button button {
+:root[data-theme='light'] .sl-menu-button[popovertarget='starlight__sidebar'] {
   background-color: var(--nl-surface);
   color: var(--sl-color-gray-1);
 }
 
-starlight-menu-button[aria-expanded='true'] button,
-:root[data-theme='light'] starlight-menu-button[aria-expanded='true'] button {
+.sl-menu-button[popovertarget='starlight__sidebar']:has(~ :popover-open),
+:root[data-theme='light'] .sl-menu-button[popovertarget='starlight__sidebar']:has(~ :popover-open) {
   background-color: var(--nl-surface-elevated);
   border-color: var(--nl-border-strong);
 }

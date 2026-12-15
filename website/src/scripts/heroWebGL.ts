@@ -5,6 +5,10 @@ import {
   type TelemetryState,
 } from './heroTelemetryCore';
 
+export type HeroBackdropMode = 'vortex-lasers' | 'classic-ridges';
+
+export const DEFAULT_HERO_BACKDROP: HeroBackdropMode = 'vortex-lasers';
+
 export interface HeroWebGLRenderer {
   resize: (cssWidth: number, cssHeight: number, dpr: number) => void;
   render: (timeSec: number, pointerX: number, pointerY: number, state: TelemetryState) => void;
@@ -20,7 +24,7 @@ void main() {
 }
 `;
 
-const BACKDROP_FRAG = `
+const BACKDROP_CLASSIC_FRAG = `
 precision highp float;
 varying vec2 v_ndc;
 
@@ -58,8 +62,10 @@ void main() {
   float tireR = exp(-dot(carRel - vec2(0.75, 0.02), carRel - vec2(0.75, 0.02)) * 2.4);
   float wingEnvelope = clamp(noseField + 0.72 * (tireL + tireR), 0.0, 1.35);
 
-  float flowWave = sin(v_ndc.x * 5.2 - sign(v_ndc.x + 0.0001) * u_time * 3.0 + u_pointer.x * 0.45);
-  float radialWave = sin(length(carRel * vec2(0.9, 1.25)) * 7.5 - u_time * 5.4);
+  float symX = sqrt(carRel.x * carRel.x + 0.08);
+  float flowWave = cos(symX * 3.8 - u_time * 3.2) * (0.85 + 0.15 * cos(u_pointer.x * 0.45));
+  vec2 radVec = carRel * vec2(0.9, 1.25);
+  float radialWave = sin(sqrt(dot(radVec, radVec) + 0.06) * 7.5 - u_time * 5.4);
   float ridgeCoord = (v_ndc.y - u_carCenter.y) * 20.0 - wingEnvelope * 3.1 + flowWave * 0.42 + radialWave * 0.16;
 
   float ridgeDist = abs(fract(ridgeCoord) - 0.5) * 2.0;
@@ -76,6 +82,8 @@ void main() {
   ridgeColor = mix(ridgeColor, coralWhite, smoothstep(0.72, 1.1, shearHeat + 0.18 * u_speed));
 
   float ridgeAlpha = ridgeLine * ridgeBandMask * edgeMask * (0.28 + 0.62 * shearHeat);
+  float carCoreAtten = 1.0 - 0.68 * smoothstep(0.38, 1.05, wingEnvelope);
+  ridgeAlpha *= carCoreAtten;
   col += ridgeColor * ridgeAlpha;
 
   vec2 shadowDelta = (v_ndc - vec2(u_carCenter.x, u_carCenter.y - u_carHalf.y * 0.96)) /
@@ -83,90 +91,150 @@ void main() {
   float underglow = exp(-dot(shadowDelta, shadowDelta) * 1.45);
   col += vec3(0.62, 0.05, 0.10) * underglow * (0.45 + 0.35 * u_speed + 0.35 * u_brake);
 
-  float borderFade = smoothstep(1.0, 0.64, abs(v_ndc.x)) * smoothstep(1.0, 0.72, abs(v_ndc.y));
+  float borderFade = (1.0 - smoothstep(0.64, 1.0, abs(v_ndc.x))) * (1.0 - smoothstep(0.72, 1.0, abs(v_ndc.y)));
   col = mix(PAGE_BG, col, borderFade);
 
   gl_FragColor = vec4(col, 1.0);
 }
 `;
 
-const CAR_VERT = `
-attribute vec2 a_pos;
-varying vec2 v_uv;
+const BACKDROP_LASERS_FRAG = `
+precision highp float;
+varying vec2 v_ndc;
 
+uniform float u_time;
+uniform vec2 u_resolution;
 uniform vec2 u_carCenter;
 uniform vec2 u_carHalf;
-uniform vec2 u_pointer;
-uniform float u_swayX;
-
-void main() {
-  float tiltShift = (a_pos.y * 0.012) * (u_pointer.x + u_swayX * 0.35);
-  vec2 ndc = u_carCenter + a_pos * u_carHalf + vec2(tiltShift, -a_pos.y * u_pointer.y * 0.008);
-  v_uv = vec2(a_pos.x * 0.5 + 0.5, 0.5 - a_pos.y * 0.5);
-  gl_Position = vec4(ndc, 0.0, 1.0);
-}
-`;
-
-const CAR_FRAG = `
-precision highp float;
-varying vec2 v_uv;
-
-uniform sampler2D u_carTex;
-uniform vec2 u_texel;
-uniform float u_time;
 uniform float u_speed;
 uniform float u_brake;
+uniform vec2 u_pointer;
 
-float sampleLuma(vec2 uv) {
-  vec4 s = texture2D(u_carTex, uv);
-  float l = dot(s.rgb, vec3(0.299, 0.587, 0.114));
-  return (l * 0.78 + 0.22) * s.a;
+vec3 evalSpeedLaser(
+  vec2 carRel,
+  vec2 carHalf,
+  float aspect,
+  float startX,
+  float startY,
+  float slopeY,
+  float curveY,
+  float flutterAmp,
+  float pulseSpeed,
+  float phase,
+  float intensity,
+  float time
+) {
+  float ax = abs(carRel.x);
+  float s = max(0.0, ax - startX);
+  float onset = smoothstep(startX - 0.045, startX + 0.045, ax);
+
+  float wakeBlend = smoothstep(0.0, 0.45, s);
+  float flutter = sin(s * 4.6 - time * (pulseSpeed * 4.2) + phase * 6.2831) * flutterAmp * wakeBlend;
+  float yPath = startY + slopeY * s + curveY * s * s + flutter;
+
+  float dScreen = abs(carRel.y - yPath) * carHalf.y;
+  float core = exp(-dScreen * dScreen / (0.0038 * 0.0038));
+  float beam = exp(-dScreen * 82.0);
+  float bloom = exp(-dScreen * 20.0);
+
+  float p1 = fract(s * 0.52 - time * pulseSpeed + phase);
+  float d1 = (p1 - 0.5) * 6.2;
+  float pulse1 = exp(-d1 * d1);
+
+  float p2 = fract(s * 0.92 - time * (pulseSpeed * 1.42) + phase * 2.17 + 0.31);
+  float d2 = (p2 - 0.5) * 8.5;
+  float pulse2 = exp(-d2 * d2);
+
+  float energy = 0.42 + 0.85 * pulse1 + 0.55 * pulse2;
+  float tailFade = exp(-s * 0.48);
+
+  vec2 tipDelta = (vec2(ax, carRel.y) - vec2(startX, startY)) * vec2(carHalf.x * aspect, carHalf.y);
+  float tipHotspot = exp(-dot(tipDelta, tipDelta) * 1400.0) * (0.75 + 0.25 * sin(time * 7.0 + phase * 9.0));
+
+  vec3 scarlet = vec3(1.0, 0.14, 0.22);
+  vec3 hotCoral = vec3(1.0, 0.68, 0.58);
+  vec3 whiteCore = vec3(1.0, 0.96, 0.97);
+
+  vec3 col = scarlet * bloom * 0.36 * energy +
+             hotCoral * beam * (0.58 * energy) +
+             whiteCore * core * (0.85 + 0.75 * pulse1) +
+             whiteCore * tipHotspot * 0.95;
+
+  return col * onset * tailFade * intensity;
 }
 
 void main() {
-  vec4 tex = texture2D(u_carTex, v_uv);
-  if (tex.a < 0.02) discard;
+  float aspect = u_resolution.x / max(1.0, u_resolution.y);
+  vec2 carRel = (v_ndc - u_carCenter) / max(vec2(0.05), u_carHalf);
 
-  vec2 dx = vec2(u_texel.x * 1.8, 0.0);
-  vec2 dy = vec2(0.0, u_texel.y * 1.8);
+  const vec3 PAGE_BG = vec3(0.0353, 0.0353, 0.0431);
+  vec3 ambientCol = PAGE_BG;
 
-  float tl = sampleLuma(v_uv - dx - dy);
-  float t  = sampleLuma(v_uv - dy);
-  float tr = sampleLuma(v_uv + dx - dy);
-  float l  = sampleLuma(v_uv - dx);
-  float r  = sampleLuma(v_uv + dx);
-  float bl = sampleLuma(v_uv - dx + dy);
-  float b  = sampleLuma(v_uv + dy);
-  float br = sampleLuma(v_uv + dx + dy);
+  vec2 horizonFocus = vec2(u_carCenter.x, u_carCenter.y + u_carHalf.y * 0.55);
+  vec2 hd = (v_ndc - horizonFocus) * vec2(0.85, 1.85);
+  float horizonGlow = exp(-dot(hd, hd) * 2.1);
+  ambientCol += vec3(0.18, 0.025, 0.045) * horizonGlow * (0.85 + 0.3 * u_speed);
 
-  float gx = -tl - 2.0 * l - bl + tr + 2.0 * r + br;
-  float gy = -tl - 2.0 * t - tr + bl + 2.0 * b + br;
-  float sobel = clamp(length(vec2(gx, gy)) * 0.85, 0.0, 1.0);
-  float rim = smoothstep(0.16, 0.68, sobel);
+  float skyArc = exp(-pow(v_ndc.y + 0.08 + 0.28 * v_ndc.x * v_ndc.x, 2.0) * 6.5);
+  ambientCol += vec3(0.03, 0.035, 0.06) * skyArc;
 
-  float rawLuma = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
-  float isWhite = smoothstep(0.74, 0.94, rawLuma) * step(abs(v_uv.x - 0.5), 0.16);
-  float isRed = smoothstep(0.14, 0.42, tex.r - max(tex.g, tex.b));
+  float noseField = exp(-dot(carRel - vec2(0.0, 0.05), carRel - vec2(0.0, 0.05)) * 1.45);
+  float tireL = exp(-dot(carRel - vec2(-0.75, 0.02), carRel - vec2(-0.75, 0.02)) * 2.4);
+  float tireR = exp(-dot(carRel - vec2(0.75, 0.02), carRel - vec2(0.75, 0.02)) * 2.4);
+  float wingEnvelope = clamp(noseField + 0.72 * (tireL + tireR), 0.0, 1.35);
 
-  vec3 darkCarbon = mix(vec3(0.022, 0.024, 0.032), vec3(0.08, 0.09, 0.12), rawLuma);
-  vec3 crimsonCore = tex.rgb * vec3(0.56, 0.34, 0.38);
-  vec3 col = mix(darkCarbon, crimsonCore, isRed * 0.85);
+  float symX = sqrt(carRel.x * carRel.x + 0.12);
+  float flowWave = cos(symX * 3.2 - u_time * 2.8);
+  vec2 radVec = carRel * vec2(0.9, 1.25);
+  float radialWave = sin(sqrt(dot(radVec, radVec) + 0.08) * 6.0 - u_time * 4.4);
+  float ridgeCoord = (v_ndc.y - u_carCenter.y) * 11.5 - wingEnvelope * 2.3 + flowWave * 0.32 + radialWave * 0.12;
 
-  float sweep = 0.5 + 0.5 * sin(v_uv.y * 10.0 - u_time * 6.0);
-  vec3 whiteBlade = vec3(0.95, 0.96, 1.0) * (0.86 + 0.2 * sweep);
-  col = mix(col, whiteBlade, isWhite);
+  float ridgeDist = abs(fract(ridgeCoord) - 0.5) * 2.0;
+  float ridgeLine = 1.0 - smoothstep(0.03, 0.14, ridgeDist);
 
-  vec3 silverRim = vec3(0.68, 0.72, 0.82);
-  vec3 redRim = vec3(1.0, 0.22, 0.26);
-  vec3 rimColor = mix(silverRim, redRim, isRed);
-  col += rimColor * rim * (0.65 + 0.25 * u_speed);
+  float ridgeBandMask = smoothstep(-0.98, -0.78, v_ndc.y) * (1.0 - smoothstep(0.06, 0.64, v_ndc.y));
+  float edgeMask = 1.0 - smoothstep(0.72, 1.02, abs(v_ndc.x));
+  float shearHeat = clamp(wingEnvelope * 0.85 + 0.35 * max(0.0, radialWave), 0.0, 1.0);
 
-  float dBrakeL = length((v_uv - vec2(0.245, 0.50)) * vec2(1.0, 0.65));
-  float dBrakeR = length((v_uv - vec2(0.755, 0.50)) * vec2(1.0, 0.65));
-  float brakeHeat = (exp(-dBrakeL * dBrakeL * 260.0) + exp(-dBrakeR * dBrakeR * 260.0)) * u_brake;
-  col += vec3(1.0, 0.26, 0.14) * brakeHeat * 0.95;
+  vec3 dimEmber = vec3(0.32, 0.04, 0.06);
+  vec3 hotScarlet = vec3(0.98, 0.14, 0.20);
+  vec3 coralWhite = vec3(1.0, 0.64, 0.52);
+  vec3 ridgeColor = mix(dimEmber, hotScarlet, smoothstep(0.05, 0.65, shearHeat));
+  ridgeColor = mix(ridgeColor, coralWhite, smoothstep(0.72, 1.1, shearHeat + 0.18 * u_speed));
 
-  gl_FragColor = vec4(col, tex.a * 0.94);
+  float carCoreAtten = 1.0 - 0.80 * smoothstep(0.30, 0.95, wingEnvelope);
+  float ridgeAlpha = ridgeLine * ridgeBandMask * edgeMask * (0.14 + 0.26 * shearHeat) * carCoreAtten;
+  ambientCol += ridgeColor * ridgeAlpha;
+
+  vec2 vp = vec2(u_carCenter.x, u_carCenter.y + u_carHalf.y * 0.35);
+  float floorMask = (1.0 - smoothstep(u_carCenter.y - u_carHalf.y * 1.15, u_carCenter.y - u_carHalf.y * 0.42, v_ndc.y)) *
+                    smoothstep(-0.98, -0.78, v_ndc.y);
+  float floorDy = max(0.08, vp.y - v_ndc.y);
+  float lane = (v_ndc.x - vp.x) / floorDy;
+  float depth = 1.0 / max(0.12, floorDy);
+  float laneDist = abs(fract(lane * 1.45 + 0.5) - 0.5) * 2.0;
+  float laneLine = 1.0 - smoothstep(0.0, 0.075, laneDist);
+  float floorPulse = 0.25 + 0.75 * pow(max(0.0, 0.5 + 0.5 * cos(depth * 3.2 - u_time * 13.5 + lane * lane * 0.45)), 3.0);
+  float floorFade = 1.0 - smoothstep(0.35, 1.0, abs(v_ndc.x));
+  ambientCol += vec3(0.95, 0.16, 0.24) * laneLine * floorMask * floorFade * floorPulse * (0.20 + 0.12 * u_speed);
+
+  vec2 shadowDelta = (v_ndc - vec2(u_carCenter.x, u_carCenter.y - u_carHalf.y * 0.96)) /
+                     vec2(u_carHalf.x * 1.15, max(0.06, u_carHalf.y * 0.32));
+  float underglow = exp(-dot(shadowDelta, shadowDelta) * 1.45);
+  ambientCol += vec3(0.62, 0.05, 0.10) * underglow * (0.45 + 0.35 * u_speed + 0.35 * u_brake);
+
+  vec2 laserRel = carRel + vec2(0.0, u_pointer.y * 0.018);
+  vec3 laserCol = vec3(0.0);
+  laserCol += evalSpeedLaser(laserRel, u_carHalf, aspect, 0.88, -0.46, -0.07, -0.025, 0.018, 2.15, 0.12, 0.95, u_time);
+  laserCol += evalSpeedLaser(laserRel, u_carHalf, aspect, 0.92, -0.74, -0.09, -0.015, 0.012, 2.45, 0.58, 0.78, u_time);
+  laserCol += evalSpeedLaser(laserRel, u_carHalf, aspect, 0.80,  0.27, -0.04, -0.020, 0.022, 1.85, 0.34, 0.68, u_time);
+  laserCol += evalSpeedLaser(laserRel, u_carHalf, aspect, 0.33,  0.72,  0.02, -0.035, 0.020, 1.65, 0.77, 0.72, u_time);
+
+  float ambientBorderFade = (1.0 - smoothstep(0.64, 1.0, abs(v_ndc.x))) * (1.0 - smoothstep(0.72, 1.0, abs(v_ndc.y)));
+  float laserBorderFade = (1.0 - smoothstep(0.84, 1.0, abs(v_ndc.x))) * (1.0 - smoothstep(0.74, 1.0, abs(v_ndc.y)));
+  vec3 col = mix(PAGE_BG, ambientCol, ambientBorderFade) + laserCol * laserBorderFade;
+
+  gl_FragColor = vec4(col, 1.0);
 }
 `;
 
@@ -285,6 +353,7 @@ uniform vec2 u_apexNdc;
 uniform vec2 u_horizonNdc;
 uniform float u_time;
 uniform float u_speed;
+uniform float u_flareScale;
 
 vec3 drawStarburst(vec2 delta, float intensity, vec3 tint) {
   float r = length(delta);
@@ -313,8 +382,8 @@ void main() {
   vec3 col = drawStarburst(dApex * 1.15, 0.72 * pulse, vec3(1.0, 0.26, 0.32));
   col += drawStarburst(dHorizon * 1.45, 0.46 * (0.85 + 0.15 * u_speed), vec3(0.98, 0.36, 0.32));
 
-  float edgeAtten = smoothstep(1.0, 0.64, abs(v_ndc.x)) * smoothstep(1.0, 0.72, abs(v_ndc.y));
-  col *= edgeAtten;
+  float edgeAtten = (1.0 - smoothstep(0.64, 1.0, abs(v_ndc.x))) * (1.0 - smoothstep(0.72, 1.0, abs(v_ndc.y)));
+  col *= edgeAtten * u_flareScale;
 
   float lum = clamp(max(col.r, max(col.g, col.b)), 0.0, 1.0);
   gl_FragColor = vec4(col, lum);
@@ -366,7 +435,7 @@ function createProgram(
 function extractImageData(carImage: HTMLImageElement): ImageData | null {
   try {
     const aspect = carImage.naturalWidth / Math.max(1, carImage.naturalHeight);
-    const sampleW = 220;
+    const sampleW = 260;
     const sampleH = Math.max(80, Math.round(sampleW / aspect));
     const offscreen = document.createElement('canvas');
     offscreen.width = sampleW;
@@ -437,7 +506,8 @@ function projectCarPoint3D(
 
 export function createHeroWebGLRenderer(
   canvas: HTMLCanvasElement,
-  carImage: HTMLImageElement
+  carImage: HTMLImageElement,
+  backdropMode: HeroBackdropMode = DEFAULT_HERO_BACKDROP
 ): HeroWebGLRenderer | null {
   const gl = canvas.getContext('webgl', {
     alpha: false,
@@ -446,14 +516,14 @@ export function createHeroWebGLRenderer(
   });
   if (!gl) return null;
 
-  const backdropProg = createProgram(gl, FULLSCREEN_VERT, BACKDROP_FRAG);
-  const carProg = createProgram(gl, CAR_VERT, CAR_FRAG);
+  const backdropFrag =
+    backdropMode === 'classic-ridges' ? BACKDROP_CLASSIC_FRAG : BACKDROP_LASERS_FRAG;
+  const backdropProg = createProgram(gl, FULLSCREEN_VERT, backdropFrag);
   const particleProg = createProgram(gl, PARTICLE_VERT, PARTICLE_FRAG);
   const flareProg = createProgram(gl, FULLSCREEN_VERT, FLARE_FRAG);
 
-  if (!backdropProg || !carProg || !particleProg || !flareProg) {
+  if (!backdropProg || !particleProg || !flareProg) {
     if (backdropProg) gl.deleteProgram(backdropProg);
-    if (carProg) gl.deleteProgram(carProg);
     if (particleProg) gl.deleteProgram(particleProg);
     if (flareProg) gl.deleteProgram(flareProg);
     return null;
@@ -462,7 +532,6 @@ export function createHeroWebGLRenderer(
   const quadBuf = gl.createBuffer();
   if (!quadBuf) {
     gl.deleteProgram(backdropProg);
-    gl.deleteProgram(carProg);
     gl.deleteProgram(particleProg);
     gl.deleteProgram(flareProg);
     return null;
@@ -474,32 +543,14 @@ export function createHeroWebGLRenderer(
     gl.STATIC_DRAW
   );
 
-  const carTex = gl.createTexture();
-  if (!carTex) {
-    gl.deleteBuffer(quadBuf);
-    gl.deleteProgram(backdropProg);
-    gl.deleteProgram(carProg);
-    gl.deleteProgram(particleProg);
-    gl.deleteProgram(flareProg);
-    return null;
-  }
-  gl.bindTexture(gl.TEXTURE_2D, carTex);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, carImage);
-
   const carImageData = extractImageData(carImage);
   const cosmosSet = createCosmosParticles(4800);
   const cosmosGPU = uploadParticleSet(gl, cosmosSet);
   const carParticlesGPU = carImageData ? uploadParticleSet(gl, extractCarParticles(carImageData)) : null;
 
   if (!cosmosGPU) {
-    gl.deleteTexture(carTex);
     gl.deleteBuffer(quadBuf);
     gl.deleteProgram(backdropProg);
-    gl.deleteProgram(carProg);
     gl.deleteProgram(particleProg);
     gl.deleteProgram(flareProg);
     return null;
@@ -514,19 +565,6 @@ export function createHeroWebGLRenderer(
     u_speed: gl.getUniformLocation(backdropProg, 'u_speed'),
     u_brake: gl.getUniformLocation(backdropProg, 'u_brake'),
     u_pointer: gl.getUniformLocation(backdropProg, 'u_pointer'),
-  };
-
-  const cLoc = {
-    a_pos: gl.getAttribLocation(carProg, 'a_pos'),
-    u_carCenter: gl.getUniformLocation(carProg, 'u_carCenter'),
-    u_carHalf: gl.getUniformLocation(carProg, 'u_carHalf'),
-    u_pointer: gl.getUniformLocation(carProg, 'u_pointer'),
-    u_swayX: gl.getUniformLocation(carProg, 'u_swayX'),
-    u_carTex: gl.getUniformLocation(carProg, 'u_carTex'),
-    u_texel: gl.getUniformLocation(carProg, 'u_texel'),
-    u_time: gl.getUniformLocation(carProg, 'u_time'),
-    u_speed: gl.getUniformLocation(carProg, 'u_speed'),
-    u_brake: gl.getUniformLocation(carProg, 'u_brake'),
   };
 
   const pLoc = {
@@ -549,11 +587,10 @@ export function createHeroWebGLRenderer(
     u_horizonNdc: gl.getUniformLocation(flareProg, 'u_horizonNdc'),
     u_time: gl.getUniformLocation(flareProg, 'u_time'),
     u_speed: gl.getUniformLocation(flareProg, 'u_speed'),
+    u_flareScale: gl.getUniformLocation(flareProg, 'u_flareScale'),
   };
 
   const carAspect = carImage.naturalWidth / Math.max(1, carImage.naturalHeight);
-  const texelX = 1.0 / Math.max(1, carImage.naturalWidth);
-  const texelY = 1.0 / Math.max(1, carImage.naturalHeight);
 
   let widthPx = 1;
   let heightPx = 1;
@@ -645,26 +682,6 @@ export function createHeroWebGLRenderer(
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
       drawParticleBatch(cosmosGPU, state, timeSec, pointerX, pointerY, carCenterX);
 
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      gl.useProgram(carProg);
-      gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
-      gl.enableVertexAttribArray(cLoc.a_pos);
-      gl.vertexAttribPointer(cLoc.a_pos, 2, gl.FLOAT, false, 0, 0);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, carTex);
-      gl.uniform1i(cLoc.u_carTex, 0);
-      gl.uniform2f(cLoc.u_carCenter, carCenterX, baseCenterY);
-      gl.uniform2f(cLoc.u_carHalf, carHalfW, carHalfH);
-      gl.uniform2f(cLoc.u_pointer, pointerX, pointerY);
-      gl.uniform1f(cLoc.u_swayX, state.swayX);
-      gl.uniform2f(cLoc.u_texel, texelX, texelY);
-      gl.uniform1f(cLoc.u_time, timeSec);
-      gl.uniform1f(cLoc.u_speed, state.speedNorm);
-      gl.uniform1f(cLoc.u_brake, state.brakeIntensity);
-      gl.drawArrays(gl.TRIANGLES, 0, 6);
-      gl.disableVertexAttribArray(cLoc.a_pos);
-
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
       if (carParticlesGPU) {
         drawParticleBatch(carParticlesGPU, state, timeSec, pointerX, pointerY, carCenterX);
       }
@@ -693,12 +710,12 @@ export function createHeroWebGLRenderer(
       gl.uniform2f(fLoc.u_horizonNdc, horizonX, horizonY);
       gl.uniform1f(fLoc.u_time, timeSec);
       gl.uniform1f(fLoc.u_speed, state.speedNorm);
+      gl.uniform1f(fLoc.u_flareScale, backdropMode === 'classic-ridges' ? 1.0 : 0.68);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
       gl.disableVertexAttribArray(fLoc.a_pos);
     },
 
     destroy: () => {
-      gl.deleteTexture(carTex);
       gl.deleteBuffer(quadBuf);
       gl.deleteBuffer(cosmosGPU.posSizeBuf);
       gl.deleteBuffer(cosmosGPU.colorAlphaBuf);
@@ -709,7 +726,6 @@ export function createHeroWebGLRenderer(
         gl.deleteBuffer(carParticlesGPU.metaBuf);
       }
       gl.deleteProgram(backdropProg);
-      gl.deleteProgram(carProg);
       gl.deleteProgram(particleProg);
       gl.deleteProgram(flareProg);
     },

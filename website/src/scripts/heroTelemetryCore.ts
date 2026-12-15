@@ -79,7 +79,7 @@ export function extractCarParticles(imageData: ImageData): ParticleBufferSet {
     lum[i] = luma * alpha + 0.18 * alpha;
   }
 
-  const maxParticles = Math.min(11500, width * height);
+  const maxParticles = Math.min(16000, width * height);
   const posSize = new Float32Array(maxParticles * 4);
   const colorAlpha = new Float32Array(maxParticles * 4);
   const meta = new Float32Array(maxParticles * 4);
@@ -124,11 +124,11 @@ export function extractCarParticles(imageData: ImageData): ParticleBufferSet {
       const rand = hash2d(x, y, 1);
       const rand2 = hash2d(x, y, 2);
 
-      let keepProb = 0.24;
-      if (isWhiteBlade) keepProb = 0.85;
-      else if (isEdge) keepProb = 0.92;
-      else if (isRedBody) keepProb = 0.44;
-      else if (isDarkCarbon) keepProb = 0.18;
+      let keepProb = 0.30;
+      if (isWhiteBlade) keepProb = 0.90;
+      else if (isEdge) keepProb = 0.95;
+      else if (isRedBody) keepProb = 0.52;
+      else if (isDarkCarbon) keepProb = 0.34;
 
       if (rand > keepProb) continue;
 
@@ -145,11 +145,11 @@ export function extractCarParticles(imageData: ImageData): ParticleBufferSet {
 
       if (isWhiteBlade) {
         kind = 1;
-        size = 2.2 + rand2 * 2.0;
+        size = 2.0 + rand2 * 1.7;
         cr = 1.0;
         cg = 0.96;
         cb = 0.97;
-        calpha = 0.92;
+        calpha = 0.88;
       } else if (isEdge && (Math.abs(nx) > 0.58 || ny < -0.32 || v < 0.26) && hash2d(x, y, 3) < 0.16) {
         kind = 2;
         size = 2.0 + rand2 * 1.8;
@@ -158,29 +158,30 @@ export function extractCarParticles(imageData: ImageData): ParticleBufferSet {
         cb = isDarkCarbon ? 0.78 : 0.3;
         calpha = 0.88;
       } else if (isEdge && isDarkCarbon) {
-        size = 2.1 + rand2 * 1.5;
-        cr = 0.84;
-        cg = 0.87;
-        cb = 0.95;
-        calpha = 0.74;
+        size = 2.2 + rand2 * 1.6;
+        cr = 0.88;
+        cg = 0.91;
+        cb = 0.98;
+        calpha = 0.86;
       } else if (isEdge && isRedBody) {
-        size = 2.2 + rand2 * 1.7;
+        size = 2.3 + rand2 * 1.7;
         cr = 1.0;
-        cg = 0.24;
-        cb = 0.26;
-        calpha = 0.9;
+        cg = 0.25;
+        cb = 0.28;
+        calpha = 0.94;
       } else if (isRedBody) {
         const coralMix = clamp(b * 0.3 + g * 0.7, 0, 0.55);
+        size = 2.0 + rand2 * 1.4;
         cr = 0.94 + 0.06 * coralMix;
         cg = 0.09 + 0.34 * coralMix;
         cb = 0.16 + 0.2 * coralMix;
-        calpha = 0.55 + 0.25 * rand;
+        calpha = 0.62 + 0.24 * rand;
       } else {
-        size = 1.5 + rand2 * 1.1;
-        cr = 0.36;
-        cg = 0.38;
-        cb = 0.45;
-        calpha = 0.38 + 0.18 * rand;
+        size = 1.7 + rand2 * 1.2;
+        cr = 0.48;
+        cg = 0.52;
+        cb = 0.62;
+        calpha = 0.48 + 0.20 * rand;
       }
 
       const p4 = count * 4;

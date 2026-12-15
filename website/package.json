@@ -12,12 +12,13 @@
     "build:verify": "astro build && node scripts/verify-site.mjs"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.37.0",
+    "@astrojs/sitemap": "^3.7.8",
+    "@astrojs/starlight": "^0.43.3",
     "@fontsource/inter": "^5.2.5",
     "@fontsource/jetbrains-mono": "^5.2.5",
     "@fontsource/space-grotesk": "^5.2.5",
     "@resvg/resvg-js": "^2.6.2",
-    "astro": "^5.7.0",
+    "astro": "^7.5.1",
     "satori": "^0.12.2",
     "sharp": "^0.34.1"
   },
