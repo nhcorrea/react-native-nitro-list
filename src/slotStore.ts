@@ -1,0 +1,497 @@
+import * as RN from 'react-native';
+
+import {transformMoveIndex, type DataSourceOperation} from './dataSource';
+
+const rnFlushSync = (RN as {flushSync?: (fn: () => void) => void}).flushSync;
+const rnBatchedUpdates = (RN as {unstable_batchedUpdates?: (fn: () => void) => void})
+  .unstable_batchedUpdates;
+
+function dispatchUrgentSlotNotifications(fn: () => void): void {
+  if (typeof rnFlushSync === 'function') {
+    rnFlushSync(fn);
+  } else if (typeof rnBatchedUpdates === 'function') {
+    rnBatchedUpdates(fn);
+  } else {
+    fn();
+  }
+}
+
+export const SLOT_DELTA_FLAG_ACTIVE = 1 << 0;
+export const SLOT_DELTA_FLAG_CREATED = 1 << 1;
+export const SLOT_DELTA_FLAG_ITEM_CHANGED = 1 << 2;
+
+export interface SlotSnapshot {
+  readonly itemIndex: number;
+  readonly generation: number;
+  readonly active: boolean;
+  readonly revision: number;
+  readonly offset: number;
+}
+
+const EMPTY_SLOT: SlotSnapshot = Object.freeze({
+  itemIndex: -1,
+  generation: 0,
+  active: false,
+  revision: 0,
+  offset: Number.NaN,
+});
+
+type Listener = () => void;
+
+function notifyListeners(set: Set<Listener> | undefined): boolean {
+  if (set == null || set.size === 0) return false;
+  if (set.size === 1) {
+    const first = set.values().next().value;
+    if (first != null) first();
+    return true;
+  }
+  for (const listener of Array.from(set)) listener();
+  return true;
+}
+
+export class SlotStore {
+  private slotCount = 0;
+  private readonly slots: SlotSnapshot[] = [];
+  private readonly countListeners = new Set<Listener>();
+  private readonly slotListeners = new Map<number, Set<Listener>>();
+
+  getSlotCount(): number {
+    return this.slotCount;
+  }
+
+  subscribeSlotCount(listener: Listener): () => void {
+    this.countListeners.add(listener);
+    return () => {
+      this.countListeners.delete(listener);
+    };
+  }
+
+  getSlot(slotId: number): SlotSnapshot {
+    return slotId >= 0 && slotId < this.slots.length ? this.slots[slotId] : EMPTY_SLOT;
+  }
+
+  subscribeSlot(slotId: number, listener: Listener): () => void {
+    let set = this.slotListeners.get(slotId);
+    if (set == null) {
+      set = new Set();
+      this.slotListeners.set(slotId, set);
+    }
+    set.add(listener);
+    return () => {
+      set?.delete(listener);
+      if (set != null && set.size === 0) {
+        this.slotListeners.delete(slotId);
+      }
+    };
+  }
+
+  applyNativeDeltas(
+    nextSlotCount: number,
+    deltasBuffer: ArrayBuffer,
+    intOffset = 0,
+    deltaCountOverride?: number,
+    readItemOffset?: (index: number) => number,
+    urgent = false,
+  ): number {
+    const rawCount = Math.max(0, Math.trunc(nextSlotCount));
+    const ints = new Int32Array(deltasBuffer);
+    const availableDeltas = Math.max(0, Math.floor((ints.length - intOffset) / 4));
+    const deltaCount =
+      deltaCountOverride != null
+        ? Math.min(Math.max(0, Math.trunc(deltaCountOverride)), availableDeltas)
+        : availableDeltas;
+    if (rawCount === 0 && deltaCount === 0 && this.slotCount > 0) {
+      return 0;
+    }
+    const count = rawCount;
+    const countChanged = count !== this.slotCount;
+    if (count > this.slots.length) {
+      while (this.slots.length < count) {
+        this.slots.push(EMPTY_SLOT);
+      }
+    }
+    this.slotCount = count;
+    const toNotify: number[] = [];
+
+    for (let k = 0; k < deltaCount; k++) {
+      const base = intOffset + k * 4;
+      const slotId = ints[base];
+      const itemIndex = ints[base + 1];
+      const generation = ints[base + 2];
+      const flags = ints[base + 3];
+      if (slotId < 0 || slotId >= this.slots.length) continue;
+
+      const prev = this.slots[slotId];
+      const active = (flags & SLOT_DELTA_FLAG_ACTIVE) !== 0;
+      const itemChanged = (flags & (SLOT_DELTA_FLAG_CREATED | SLOT_DELTA_FLAG_ITEM_CHANGED)) !== 0;
+
+      if (!active && !itemChanged) {
+        if (prev.active) {
+          this.slots[slotId] = {
+            itemIndex: prev.itemIndex,
+            generation: prev.generation,
+            active: false,
+            revision: prev.revision,
+            offset: prev.offset,
+          };
+        }
+        continue;
+      }
+
+      const rawOffset =
+        active && itemIndex >= 0 && readItemOffset != null ? readItemOffset(itemIndex) : prev.offset;
+      const nextOffset = Number.isFinite(rawOffset) ? rawOffset : prev.offset;
+      const offsetChanged =
+        active &&
+        Number.isFinite(nextOffset) &&
+        (!Number.isFinite(prev.offset) || Math.abs(nextOffset - prev.offset) > 0.5);
+
+      if (
+        prev.itemIndex !== itemIndex ||
+        prev.generation !== generation ||
+        prev.active !== active ||
+        offsetChanged
+      ) {
+        this.slots[slotId] = {
+          itemIndex,
+          generation,
+          active,
+          revision: prev.revision + 1,
+          offset: nextOffset,
+        };
+        if (itemChanged || offsetChanged) {
+          toNotify.push(slotId);
+        }
+      }
+    }
+
+    let notified = 0;
+    const flushNotifications = () => {
+      if (countChanged) {
+        notifyListeners(this.countListeners);
+      }
+      for (let i = 0; i < toNotify.length; i++) {
+        if (notifyListeners(this.slotListeners.get(toNotify[i]))) {
+          notified++;
+        }
+      }
+    };
+    if (urgent && (countChanged || toNotify.length > 0)) {
+      dispatchUrgentSlotNotifications(flushNotifications);
+    } else {
+      flushNotifications();
+    }
+    return notified;
+  }
+
+  remapIndices(
+    pairs: Float64Array,
+    pairCount: number,
+    newItemCount: number,
+    readItemOffset?: (index: number) => number,
+  ): void {
+    if (this.slotCount === 0 || pairCount <= 0) return;
+
+    let contiguous = true;
+    const oldStart = pairs[0];
+    const newStart = pairs[1];
+    if (
+      !Number.isFinite(oldStart) ||
+      !Number.isFinite(newStart) ||
+      oldStart < 0 ||
+      newStart < 0
+    ) {
+      contiguous = false;
+    } else {
+      for (let p = 0; p < pairCount; p++) {
+        if (pairs[p * 2] !== oldStart + p || pairs[p * 2 + 1] !== newStart + p) {
+          contiguous = false;
+          break;
+        }
+      }
+    }
+
+    let map: Map<number, number> | null = null;
+    if (!contiguous) {
+      map = new Map<number, number>();
+      for (let p = 0; p < pairCount; p++) {
+        const oldIdx = pairs[p * 2];
+        const newIdx = pairs[p * 2 + 1];
+        if (newIdx >= 0 && newIdx < newItemCount) {
+          map.set(oldIdx, newIdx);
+        }
+      }
+    }
+
+    const toNotify: number[] = [];
+    for (let slotId = 0; slotId < this.slotCount; slotId++) {
+      const prev = this.slots[slotId];
+      if (!prev.active || prev.itemIndex < 0) continue;
+      let mapped = -1;
+      if (contiguous) {
+        if (prev.itemIndex >= oldStart && prev.itemIndex < oldStart + pairCount) {
+          const next = newStart + (prev.itemIndex - oldStart);
+          if (next >= 0 && next < newItemCount) mapped = next;
+        }
+      } else if (map != null) {
+        mapped = map.get(prev.itemIndex) ?? -1;
+      }
+      if (mapped >= 0) {
+        const rawOffset = readItemOffset != null ? readItemOffset(mapped) : prev.offset;
+        const nextOffset = Number.isFinite(rawOffset) ? rawOffset : prev.offset;
+        const offsetChanged =
+          Number.isFinite(nextOffset) &&
+          (!Number.isFinite(prev.offset) || Math.abs(nextOffset - prev.offset) > 0.5);
+        if (mapped !== prev.itemIndex || offsetChanged) {
+          this.slots[slotId] = {
+            itemIndex: mapped,
+            generation: prev.generation,
+            active: true,
+            revision: prev.revision + 1,
+            offset: nextOffset,
+          };
+          toNotify.push(slotId);
+        }
+      } else {
+        this.slots[slotId] = {
+          itemIndex: -1,
+          generation: prev.generation,
+          active: false,
+          revision: prev.revision + 1,
+          offset: Number.NaN,
+        };
+      }
+    }
+
+    for (let i = 0; i < toNotify.length; i++) {
+      notifyListeners(this.slotListeners.get(toNotify[i]));
+    }
+  }
+
+  applyMutations(
+    operations: readonly DataSourceOperation[],
+    newItemCount: number,
+    readItemOffset?: (index: number) => number,
+  ): number {
+    if (this.slotCount === 0 || operations.length === 0) return 0;
+    const touched = new Set<number>();
+    const invalidated = new Set<number>();
+
+    for (let opIdx = 0; opIdx < operations.length; opIdx++) {
+      const op = operations[opIdx];
+      if (op.type === 'reset') {
+        for (let slotId = 0; slotId < this.slotCount; slotId++) {
+          const prev = this.slots[slotId];
+          if (prev.active || prev.itemIndex >= 0) {
+            this.slots[slotId] = {
+              itemIndex: -1,
+              generation: prev.generation,
+              active: false,
+              revision: prev.revision + 1,
+              offset: Number.NaN,
+            };
+            touched.add(slotId);
+          }
+        }
+        continue;
+      }
+      if (op.type === 'splice') {
+        const delta = op.insertCount - op.deleteCount;
+        const delEnd = op.index + op.deleteCount;
+        for (let slotId = 0; slotId < this.slotCount; slotId++) {
+          const prev = this.slots[slotId];
+          if (!prev.active || prev.itemIndex < 0) continue;
+          if (prev.itemIndex >= op.index && prev.itemIndex < delEnd) {
+            this.slots[slotId] = {
+              itemIndex: -1,
+              generation: prev.generation,
+              active: false,
+              revision: prev.revision + 1,
+              offset: Number.NaN,
+            };
+          } else if (prev.itemIndex >= delEnd && delta !== 0) {
+            const nextIdx = prev.itemIndex + delta;
+            this.slots[slotId] = {
+              itemIndex: nextIdx >= 0 && nextIdx < newItemCount ? nextIdx : -1,
+              generation: prev.generation,
+              active: nextIdx >= 0 && nextIdx < newItemCount,
+              revision: prev.revision + 1,
+              offset: prev.offset,
+            };
+            if (nextIdx >= 0 && nextIdx < newItemCount) touched.add(slotId);
+          }
+        }
+      } else if (op.type === 'move') {
+        if (op.count <= 0 || op.from === op.to) continue;
+        for (let slotId = 0; slotId < this.slotCount; slotId++) {
+          const prev = this.slots[slotId];
+          if (!prev.active || prev.itemIndex < 0) continue;
+          const nextIdx = transformMoveIndex(prev.itemIndex, op.from, op.to, op.count);
+          if (nextIdx !== prev.itemIndex) {
+            this.slots[slotId] = {
+              itemIndex: nextIdx,
+              generation: prev.generation,
+              active: true,
+              revision: prev.revision + 1,
+              offset: prev.offset,
+            };
+            touched.add(slotId);
+          }
+        }
+      } else if (op.type === 'update') {
+        if (op.count <= 0) continue;
+        const start = op.index;
+        const end = op.index + op.count;
+        for (let slotId = 0; slotId < this.slotCount; slotId++) {
+          const prev = this.slots[slotId];
+          if (!prev.active || prev.itemIndex < start || prev.itemIndex >= end) continue;
+          invalidated.add(slotId);
+          touched.add(slotId);
+        }
+      }
+    }
+
+    const toNotify: number[] = [];
+    for (let slotId = 0; slotId < this.slotCount; slotId++) {
+      const cur = this.slots[slotId];
+      if (!cur.active || cur.itemIndex < 0 || cur.itemIndex >= newItemCount) continue;
+      const rawOffset = readItemOffset != null ? readItemOffset(cur.itemIndex) : cur.offset;
+      const nextOffset = Number.isFinite(rawOffset) ? rawOffset : cur.offset;
+      const offsetChanged =
+        Number.isFinite(nextOffset) &&
+        (!Number.isFinite(cur.offset) || Math.abs(nextOffset - cur.offset) > 0.5);
+      if (offsetChanged || invalidated.has(slotId) || touched.has(slotId)) {
+        this.slots[slotId] = {
+          itemIndex: cur.itemIndex,
+          generation: cur.generation,
+          active: true,
+          revision: cur.revision + 1,
+          offset: nextOffset,
+        };
+        toNotify.push(slotId);
+      }
+    }
+
+    let notified = 0;
+    for (let i = 0; i < toNotify.length; i++) {
+      if (notifyListeners(this.slotListeners.get(toNotify[i]))) {
+        notified++;
+      }
+    }
+    return notified;
+  }
+
+  measureAnchorShift(
+    readItemOffset: (index: number) => number,
+    itemCount: number,
+    engineOffset: number,
+  ): number {
+    let bestItem = -1;
+    let bestOld = Number.NaN;
+    let bestDist = Number.POSITIVE_INFINITY;
+    for (let slotId = 0; slotId < this.slotCount; slotId++) {
+      const s = this.slots[slotId];
+      if (!s.active || s.itemIndex < 0 || s.itemIndex >= itemCount || !Number.isFinite(s.offset)) {
+        continue;
+      }
+      if (s.offset < engineOffset - 1) continue;
+      const dist = s.offset - engineOffset;
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestItem = s.itemIndex;
+        bestOld = s.offset;
+      }
+    }
+    if (bestItem < 0 || !Number.isFinite(bestOld)) return 0;
+    const nextOff = readItemOffset(bestItem);
+    return Number.isFinite(nextOff) ? nextOff - bestOld : 0;
+  }
+
+  syncActiveSlotOffsets(readItemOffset: (index: number) => number, itemCount: number): boolean {
+    const toNotify: number[] = [];
+    for (let slotId = 0; slotId < this.slotCount; slotId++) {
+      const prev = this.slots[slotId];
+      if (!prev.active || prev.itemIndex < 0 || prev.itemIndex >= itemCount) continue;
+      const nextOffset = readItemOffset(prev.itemIndex);
+      if (!Number.isFinite(nextOffset)) continue;
+      if (!Number.isFinite(prev.offset) || Math.abs(nextOffset - prev.offset) > 0.5) {
+        this.slots[slotId] = {
+          itemIndex: prev.itemIndex,
+          generation: prev.generation,
+          active: true,
+          revision: prev.revision + 1,
+          offset: nextOffset,
+        };
+        toNotify.push(slotId);
+      }
+    }
+    for (let i = 0; i < toNotify.length; i++) {
+      notifyListeners(this.slotListeners.get(toNotify[i]));
+    }
+    return toNotify.length > 0;
+  }
+
+  collectActiveItemIndicesInRange(from: number, last: number, out: Set<number>): void {
+    for (let slotId = 0; slotId < this.slotCount; slotId++) {
+      const s = this.slots[slotId];
+      if (s.active && s.itemIndex >= from && s.itemIndex <= last) {
+        out.add(s.itemIndex);
+      }
+    }
+  }
+
+  bumpItemsInRange(
+    firstIndex: number,
+    lastIndex: number,
+    previous: ReadonlyArray<unknown> | undefined,
+    next: ReadonlyArray<unknown>,
+    readItemOffset?: (index: number) => number,
+  ): number {
+    let notified = 0;
+    for (let slotId = 0; slotId < this.slotCount; slotId++) {
+      const prev = this.slots[slotId];
+      if (!prev.active || prev.itemIndex < firstIndex || prev.itemIndex > lastIndex) continue;
+      if (
+        previous != null &&
+        prev.itemIndex < previous.length &&
+        prev.itemIndex < next.length &&
+        Object.is(previous[prev.itemIndex], next[prev.itemIndex])
+      ) {
+        continue;
+      }
+      const rawOffset = readItemOffset != null ? readItemOffset(prev.itemIndex) : prev.offset;
+      this.slots[slotId] = {
+        itemIndex: prev.itemIndex,
+        generation: prev.generation,
+        active: true,
+        revision: prev.revision + 1,
+        offset: Number.isFinite(rawOffset) ? rawOffset : prev.offset,
+      };
+      notified++;
+      notifyListeners(this.slotListeners.get(slotId));
+    }
+    return notified;
+  }
+
+  bumpAllActiveSlots(readItemOffset?: (index: number) => number): void {
+    for (let slotId = 0; slotId < this.slotCount; slotId++) {
+      const prev = this.slots[slotId];
+      if (!prev.active || prev.itemIndex < 0) continue;
+      const rawOffset = readItemOffset != null ? readItemOffset(prev.itemIndex) : prev.offset;
+      this.slots[slotId] = {
+        itemIndex: prev.itemIndex,
+        generation: prev.generation,
+        active: true,
+        revision: prev.revision + 1,
+        offset: Number.isFinite(rawOffset) ? rawOffset : prev.offset,
+      };
+      notifyListeners(this.slotListeners.get(slotId));
+    }
+  }
+
+  reset(): void {
+    this.slotCount = 0;
+    this.slots.length = 0;
+    notifyListeners(this.countListeners);
+  }
+}

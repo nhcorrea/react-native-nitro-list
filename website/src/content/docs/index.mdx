@@ -1,0 +1,172 @@
+---
+title: C++-powered lists for React Native
+description: Drop-in FlatList replacement for React Native 3.0 with shared C++ layout, single-View native canvas templates, Hybrid Islands, and Babel Compiler v2.
+template: splash
+hero:
+  title: C++-powered lists for React Native.
+  tagline: Drop-in FlatList replacement with C++ layout, single-View native canvas cells, and Hybrid React Islands.
+  actions:
+    - text: Get Started
+      link: /getting-started/quick-start/
+      variant: primary
+    - text: Benchmarks
+      link: /benchmarks/
+      variant: secondary
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+## Drop-in React Native FlatList replacement
+
+<Tabs>
+  <TabItem label="JSX Drop-in">
+```tsx
+import { NitroList, type NitroListRenderItem } from '@nhcorrea/react-native-nitro-list';
+
+const renderItem: NitroListRenderItem<Item> = ({ item }) => <Row title={item.title} />;
+
+export function Feed({ items }: { items: Item[] }) {
+  return (
+    <NitroList
+      data={items}
+      renderItem={renderItem}
+      estimatedItemSize={64}
+      keyExtractor={(item) => item.id}
+      recycleItems
+    />
+  );
+}
+```
+  </TabItem>
+  <TabItem label="Zero-JS NitroList.* + Babel v2">
+```tsx
+import { NitroList } from '@nhcorrea/react-native-nitro-list';
+
+// Compiled at build time by @nhcorrea/react-native-nitro-list/babel into a single-View native canvas cell
+export function Feed({ items, onOpen }: { items: Item[]; onOpen: (id: string) => void }) {
+  return (
+    <NitroList
+      data={items}
+      estimatedItemSize={76}
+      keyExtractor={(item) => item.id}
+      recycleItems
+      renderItem={({ item }) => (
+        <NitroList.Pressable
+          style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 4 }}
+          pressOpacity={0.85}
+          onPress={() => onOpen(item.id)}
+        >
+          <NitroList.Text style={{ fontSize: 15, fontWeight: '600' }}>{item.title}</NitroList.Text>
+          <NitroList.Text numberOfLines={2} style={{ fontSize: 14, color: '#64748b' }}>
+            {item.subtitle}
+          </NitroList.Text>
+        </NitroList.Pressable>
+      )}
+    />
+  );
+}
+```
+  </TabItem>
+  <TabItem label="Declarative Native Template">
+```tsx
+import { NitroList, type NativeTemplateConfig } from '@nhcorrea/react-native-nitro-list';
+
+const nativeTemplate: NativeTemplateConfig<Item> = {
+  enabled: true,
+  templates: {
+    default: {
+      type: 'column',
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      children: [{ type: 'text', textField: 'title', fontSize: 15, fontWeight: '600' }],
+    },
+  },
+  extractFields: (item) => ({ title: item.title }),
+};
+
+<NitroList
+  data={items}
+  renderItem={renderItem}
+  nativeTemplate={nativeTemplate}
+  estimatedItemSize={64}
+  keyExtractor={(item) => item.id}
+  recycleItems
+/>;
+```
+  </TabItem>
+</Tabs>
+
+## Built for speed under pressure
+
+<div class="nl-editorial-grid">
+  <div class="nl-editorial-item">
+    <div>
+      <div class="nl-editorial-index">01</div>
+      <h3 class="nl-editorial-title">C++ SparseLayoutCore &amp; 1M DataSource</h3>
+    </div>
+    <p class="nl-editorial-desc">
+      Piece-tree <code>O(log B)</code> layout scales to <code>1,000,000</code> items with <code>8.94 ms</code> mount, <code>0.407 ms</code> anchored prepends, and <code>0 px</code> <code>scrollToIndex</code> error.
+    </p>
+    <a class="nl-editorial-link" href="/features/data-source/">1M+ DataSource →</a>
+  </div>
+
+  <div class="nl-editorial-item">
+    <div>
+      <div class="nl-editorial-index">02</div>
+      <h3 class="nl-editorial-title">Single-View Native Canvas &amp; /template</h3>
+    </div>
+    <p class="nl-editorial-desc">
+      Android HWUI <code>RenderNode</code> and iOS <code>NLTemplateCanvasCell</code> render full CSS, inline <code>spans[]</code>, gradients, SVG paths, and <code>&lt;NitroList.Draw&gt;</code> at <code>0</code> JS renders and <code>0.0%</code> blank frames.
+    </p>
+    <a class="nl-editorial-link" href="/features/native-templates/">Native Templates →</a>
+  </div>
+
+  <div class="nl-editorial-item">
+    <div>
+      <div class="nl-editorial-index">03</div>
+      <h3 class="nl-editorial-title">Hybrid React Islands &amp; Live Patching</h3>
+    </div>
+    <p class="nl-editorial-desc">
+      Embed live React components inside native cells with <code>&lt;NitroList.Island&gt;</code> lazy hydration, update rows in <code>&lt; 0.1 ms</code> via <code>patchTemplateFields</code>, and compile JSX automatically with <code>/babel</code>.
+    </p>
+    <a class="nl-editorial-link" href="/guides/upgrading-from-2x/">What's New in 3.0 →</a>
+  </div>
+
+  <div class="nl-editorial-item">
+    <div>
+      <div class="nl-editorial-index">04</div>
+      <h3 class="nl-editorial-title">Chat, Grids &amp; Sections</h3>
+    </div>
+    <p class="nl-editorial-desc">
+      Includes <code>NitroSectionList</code>, <code>KeyboardAwareNitroList</code>, <code>dataKey</code> resets, <code>154×</code> less bidirectional chat overrun than LegendList, custom grid spans, and directional <code>getImageUris</code> prefetching.
+    </p>
+    <a class="nl-editorial-link" href="/guides/recipes/">Recipes →</a>
+  </div>
+</div>
+
+## NitroList 3.0 vs LegendList & FlashList benchmarks
+
+Measured across **5 alternating repetitions** on a **low-end Android device** (`Android 13`, `arm64-v8a` release APK, `60 Hz`) with per-thread PMU CPU counters and Android `FrameTimeline` (**135/135 valid runs**):
+
+| Scenario | NitroList 3.0 *(`nativeTemplate`)* | NitroList 3.0 *(JSX)* | LegendList | FlashList |
+| --- | --- | --- | --- | --- |
+| **Dynamic feed fling** *(`flu-feed-g3`)* | **104.6 ms JS** · **0 / 0** mnt/rnd · **0.0% blank** | **228.2 ms JS** · **6.08 ms** overrun | 426.6 ms JS · 7.99 ms overrun | 520.6 ms JS · 7.70 ms overrun |
+| **3-column photo grid** *(`flu-grid-g3`)* | **104.8 ms JS** · **8.26 ms** overrun · **0.0% blank** | **341.1 ms JS** · **1,979 ms** tot CPU | 656.8 ms JS · 16.49 ms overrun | 677.4 ms JS · 17.26 ms overrun |
+| **Bidirectional chat** *(`flu-chat-g6`)* | **50.1 ms JS** · **2 jank** · **1.75 ms** overrun | **95.7 ms JS** · **1 jank** · **1.09 ms** overrun | 186.0 ms JS · 41 jank · 168.3 ms overrun | 271.3 ms JS · 45 jank · 187.2 ms overrun |
+| **100 ms JS freeze** *(`busy100`)* | **2 jank** · **1.28 ms** overrun · **0.00% blank** | **3 jank** · **1,170 ms JS** · **3.23% blank** | 2 jank · 1,259 ms JS · 4.55% blank | 2 jank · 1,317 ms JS · 3.25% blank |
+| **Live chat prepend** *(`flu-chat-g2-prepend`)* | **107.7 ms JS** · **987 ms** tot CPU · **0.0% blank** | **138.9 ms JS** · **17 renders** · **1,082 ms** tot | 466.3 ms JS · 28 renders · 1,679 ms tot | 391.0 ms JS · 42 renders · 1,157 ms tot |
+| **Cold mount** *(`mount-dynamic`)* | — | **10.52 ms** ready · **44.71 ms** commit | 27.97 ms ready · 58.00 ms commit | 62.22 ms ready · 70.91 ms commit |
+
+[View all v3.0.0 benchmarks, 100k jump & 1M dataSource results →](/benchmarks/)
+
+<div class="nl-ai-strip">
+  <span class="nl-ai-strip-label">
+    <strong>AI &amp; LLM documentation</strong> — clean Markdown context for Cursor, Claude Code, and agents.
+  </span>
+  <div class="nl-ai-strip-links">
+    <a class="nl-doc-link" href="/llms.txt">/llms.txt</a>
+    <a class="nl-doc-link" href="/llms-full.txt">/llms-full.txt</a>
+    <a class="nl-doc-link" href="/llms-small.txt">/llms-small.txt</a>
+    <a class="nl-doc-link" href="/llms/">Guide →</a>
+  </div>
+</div>

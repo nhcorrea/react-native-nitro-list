@@ -1,0 +1,164 @@
+---
+title: 1M+ Items & Zero-Blank JSX
+description: Scale to 1M+ rows with NitroListDataSource and C++ SparseLayoutCore O(log B) mutations, plus hideItemsUntilMeasured and preventBlanking for JSX.
+section: Guides
+keywords:
+  - NitroListDataSource
+  - 1 million items react native list
+  - SparseLayoutCore
+  - hideItemsUntilMeasured
+  - preventBlanking
+  - DataSourceMutationBatch
+faq:
+  - question: When should I use dataSource instead of a regular data array?
+    answer: Use dataSource for very large datasets (100k to 1,000,000+ items), cursor/database-backed feeds (SQLite, WatermelonDB, Legend-State), or live timelines with frequent prepends, mid-list inserts, moves, or surgical updates where cloning and diffing a giant JS array is too expensive.
+  - question: Do plain data arrays also benefit from C++ sparse layout?
+    answer: Yes. Passing a regular data array with 20,000 or more items automatically switches the C++ engine to SparseLayoutCore with lazy callback evaluation and O(1) prefix/suffix splice detection — no API changes required.
+  - question: Does preventBlanking ever block or freeze the UI thread?
+    answer: No. preventBlanking applies soft boundary pacing during momentum scrolling capped at maxHoldMs (default 32 ms, clamped 0–120 ms) while Fabric mounts leading-edge JSX cells, releasing automatically if JS stalls longer.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+For very large datasets (**100k–1,000,000+ rows**), database-backed cursors (SQLite, WatermelonDB, Legend-State), or live timelines with frequent prepends, inserts, moves, and surgical updates, pass a virtualized **`NitroListDataSource<T>`** instead of cloning and diffing a giant JavaScript array.
+
+## Virtualized `NitroListDataSource<T>`
+
+`NitroListDataSource<T>` is backed by a shared C++ B-tree / piece-tree (**`SparseLayoutCore`**) that compresses unmeasured runs into uniform segments (**72 bytes** in C++ for 1,000,000 items) and applies structural mutations in `O(log B)` with **zero parent React re-renders**.
+
+```tsx
+import {
+  NitroList,
+  type DataSourceMutationBatch,
+  type NitroListDataSource,
+} from '@nhcorrea/react-native-nitro-list';
+
+type FeedRow = { id: string; title: string; kind: 'text' | 'photo' };
+
+class VirtualFeedSource implements NitroListDataSource<FeedRow> {
+  private length = 1_000_000;
+  private revision = 1;
+  private listeners = new Set<(batch: DataSourceMutationBatch) => void>();
+
+  getLength() {
+    return this.length;
+  }
+
+  getRevision() {
+    return this.revision;
+  }
+
+  // May return undefined for not-yet-loaded virtual ranges
+  getItem(index: number): FeedRow | undefined {
+    return fetchOrMaterializeRow(index);
+  }
+
+  getKey(index: number) {
+    return `row-${index}`;
+  }
+
+  subscribe(listener: (batch: DataSourceMutationBatch) => void) {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  prepend(count: number) {
+    const previousLength = this.length;
+    const previousRevision = this.revision;
+    this.length += count;
+    this.revision += 1;
+    const batch: DataSourceMutationBatch = {
+      previousRevision,
+      revision: this.revision,
+      previousLength,
+      length: this.length,
+      operations: [{ type: 'splice', index: 0, deleteCount: 0, insertCount: count }],
+    };
+    this.listeners.forEach((fn) => fn(batch));
+  }
+}
+
+export function MillionFeed({ source }: { source: VirtualFeedSource }) {
+  return (
+    <NitroList
+      dataSource={source}
+      renderItem={({ item, index }) =>
+        item ? <Row item={item} /> : <RowSkeleton index={index} />
+      }
+      getItemType={(item, index) => item?.kind ?? (index % 4 === 0 ? 'photo' : 'text')}
+      estimatedItemSize={72}
+      maintainVisibleContentPosition={{ data: true }}
+      recycleItems
+    />
+  );
+}
+```
+
+### Contract reference
+
+| Method | Signature | Description |
+| --- | --- | --- |
+| `getLength()` | `() => number` | Total virtual item count. |
+| `getItem(index)` | `(index: number) => T \| undefined` | Returns the materialized item at `index`, or `undefined` while loading so `renderItem` can render a lightweight placeholder. |
+| `getKey(index)` | `(index: number) => string` | Stable unique identity for `index`, evaluated lazily only when needed. |
+| `getRevision()` | `() => number` | Monotonically increasing revision number matching emitted mutation batches. |
+| `subscribe(listener)` | `(listener: (batch: DataSourceMutationBatch) => void) => () => void` | Subscribes to incremental mutation batches and returns an unsubscribe cleanup function. |
+
+### Incremental operations (`DataSourceOperation`)
+
+Every emitted `DataSourceMutationBatch` carries `previousRevision`, `revision`, `previousLength`, `length`, and an ordered list of `operations` applied directly to C++ `SparseLayoutCore` and `SlotPool` (invalid or out-of-order revision gaps fall back safely to a clean reset):
+
+| Operation | Shape | Behavior |
+| --- | --- | --- |
+| **`splice`** | `{ type: 'splice', index, deleteCount, insertCount }` | Inserts/removes runs in `O(log B)` while preserving all existing measurements and anchoring visible content under `maintainVisibleContentPosition={{ data: true }}`. |
+| **`move`** | `{ type: 'move', from, to, count }` | Moves a contiguous slice of items (and their measured heights) in `O(log B)`. |
+| **`update`** | `{ type: 'update', index, count, layout: 'preserve' \| 'invalidate' }` | Re-renders only affected active slots; `'preserve'` keeps existing heights (ideal for likes/timestamps/streaming text) while `'invalidate'` clears cached heights back to estimates. |
+| **`reset`** | `{ type: 'reset' }` | Replaces the dataset length and resets sparse layout state cleanly. |
+
+<Aside type="tip" title="Automatic sparse mode for plain arrays & nativeTemplate">
+  - **Plain `data` arrays (`>= 20,000` items):** Automatically engage C++ `SparseLayoutCore`, lazy callback evaluation, and `O(1)` prefix/suffix splice detection without switching to `dataSource`.
+  - **Works with `nativeTemplate`:** `nativeTemplate` pulls only the visible window from `dataSource` on demand via `onRequestData` and shifts/updates native binary chunks incrementally.
+</Aside>
+
+## Switching datasets cleanly with `dataKey`
+
+When a screen reuses the same `<NitroList>` across different logical feeds or chat conversations (e.g. switching `conversationId` or tabs), pass `dataKey={conversationId}`:
+
+```tsx
+<NitroList
+  dataKey={conversationId}
+  data={messages}
+  renderItem={renderMessage}
+  estimatedItemSize={72}
+  keyExtractor={(m) => m.id}
+  initialScrollAtEnd
+  recycleItems
+/>
+```
+
+Changing `dataKey` resets scroll position (honoring `initialScrollIndex` / `initialScrollOffset` / `initialScrollAtEnd`), measurements, sticky state, and pending scroll commands cleanly — without tearing down or remounting the native `ScrollView`.
+
+## Zero-blank JSX (`hideItemsUntilMeasured` & `preventBlanking`)
+
+When your cells require arbitrary React JSX (`renderItem`) rather than `nativeTemplate`, two opt-in props protect dynamic heights and fast flings:
+
+```tsx
+<NitroList
+  data={posts}
+  renderItem={renderPost}
+  estimatedItemSize={220}
+  keyExtractor={(p) => p.id}
+  recycleItems
+  hideItemsUntilMeasured
+  preventBlanking={{ maxHoldMs: 32 }}
+/>
+```
+
+- **`hideItemsUntilMeasured` (`boolean`, default `false`):** Gates freshly bound dynamic-height cells natively (`INVISIBLE` on Android / `hidden` on iOS) before draw until their real height is measured — preventing single-frame overlap flashes with zero extra React renders.
+- **`preventBlanking` (`boolean | { maxHoldMs?: number }`, default `false`, requires `recycleItems`):** Applies soft UI-thread boundary pacing during momentum flings while React/Fabric is still mounting leading-edge cells. `maxHoldMs` defaults to **`32 ms`** (clamped `0–120 ms`) and never blocks the UI thread — releasing automatically if JS stalls longer.
+
+<Aside type="note" title="Measured impact on Android 13 (5 repetitions)">
+  Under synthetic 100 ms JS freezes (`flu-feed-g3-busy100`), enabling `preventBlanking` + `hideItemsUntilMeasured` cut pure-JSX blank frames by **80%** (**3.23% → 0.65%**) with virtually identical hitch (`25.4 → 25.5`) and `0` flashes. See [Benchmarks](/benchmarks/) for full 1M `dataSource` and zero-blank numbers.
+</Aside>

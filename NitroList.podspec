@@ -14,16 +14,23 @@ Pod::Spec.new do |s|
   s.source       = { :git => package["repository"], :tag => "#{s.version}" }
 
   s.source_files = [
-    "ios/**/*.{swift,h,m,mm}",
+    "ios/**/*.{swift,h,hpp,m,mm}",
     "cpp/*.{hpp,cpp}",
   ]
+  s.public_header_files = [
+    "ios/NLTemplateRegistry.h",
+  ]
   s.private_header_files = [
+    "ios/HybridNitroListNativeHost.hpp",
+    "ios/NitroNativeTemplateEngine.h",
+    "ios/NLTemplateCanvasCell.h",
     "cpp/*.hpp",
   ]
 
   load 'nitrogen/generated/ios/NitroList+autolinking.rb'
   add_nitrogen_files(s)
 
+  s.frameworks = ['CoreText', 'ImageIO']
   s.dependency 'React-jsi'
   s.dependency 'React-callinvoker'
   install_modules_dependencies(s)

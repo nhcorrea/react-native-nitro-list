@@ -1,4 +1,5 @@
 import type {DataAnalysis} from './dataAnalysis';
+import {detectFastArraySplice, SPARSE_LAYOUT_MIN_ITEMS} from './dataSource';
 import {
   buildKeyRemapPairs,
   REMAP_MIN_MAPPED_FRACTION,
@@ -24,10 +25,19 @@ export interface DataChangeCtx<T> {
   analysis: DataAnalysis;
   items: ReadonlyArray<T>;
   dataVersion: unknown;
+  dataKey?: string | number;
+  isDataSource?: boolean;
+  applyFastSplice?: (op: {
+    type: 'splice';
+    index: number;
+    deleteCount: number;
+    insertCount: number;
+  }) => boolean;
   keyExtractor?: (item: T, index: number) => string;
   itemsAreEqual?: (previous: T, next: T, index: number) => boolean;
   previousItemsRef: Ref<ReadonlyArray<T>>;
   previousDataVersionRef: Ref<unknown>;
+  previousDataKeyRef?: Ref<string | number | undefined>;
   dataJustChangedRef: Ref<boolean>;
   engineRef: Ref<NitroListEngine | null>;
   mvcpStateRef: Ref<{
@@ -35,7 +45,11 @@ export interface DataChangeCtx<T> {
     anchor: {index: number; key: string | null; offset: number} | null;
   }>;
   mvcpResolvedRef: Ref<{size: boolean; data: boolean}>;
-  applyMvcpCorrectionRef: Ref<(diff: number) => void>;
+  applyMvcpCorrectionRef: Ref<(diff: number, allowFromStart?: boolean) => void>;
+  alignPadRef?: Ref<number>;
+  deferEdgeCheckRef?: Ref<boolean>;
+  updateAlignPadRef?: Ref<() => number>;
+  checkEdgeCallbacksRef?: Ref<() => void>;
   viewableRef: Ref<Map<number, ViewToken<T>>>;
   pendingRef: Ref<Map<number, number>>;
   isPrewarmingRangeRef: Ref<boolean>;
@@ -78,13 +92,19 @@ export function createDataChangeHandler<T>(ctx: DataChangeCtx<T>): () => void {
     return remapBuffer;
   };
   return function onDataMaybeChanged(): void {
-    const versionChanged = !Object.is(ctx.previousDataVersionRef.current, ctx.dataVersion);
+    const dataKeyChanged =
+      ctx.previousDataKeyRef != null && !Object.is(ctx.previousDataKeyRef.current, ctx.dataKey);
+    const versionChanged =
+      !Object.is(ctx.previousDataVersionRef.current, ctx.dataVersion) || dataKeyChanged;
     let committed = false;
     if (ctx.previousItemsRef.current !== ctx.items || versionChanged) {
       ctx.dataJustChangedRef.current = true;
       const prevItems = ctx.previousItemsRef.current;
       ctx.previousItemsRef.current = ctx.items;
       ctx.previousDataVersionRef.current = ctx.dataVersion;
+      if (ctx.previousDataKeyRef != null) {
+        ctx.previousDataKeyRef.current = ctx.dataKey;
+      }
       const keysChanged = ctx.analysis.keysChanged;
       if (versionChanged || keysChanged) {
         if (!versionChanged) {
@@ -105,9 +125,32 @@ export function createDataChangeHandler<T>(ctx: DataChangeCtx<T>): () => void {
             ? {index: mvcpAnchorBefore.index, key: mvcpAnchorBefore.key}
             : null;
         const anchorOffsetBefore = mvcpAnchorBefore?.offset ?? 0;
+        const alignPadBefore = ctx.alignPadRef?.current ?? 0;
         let remapPairs: KeyRemapPairs | null = null;
         let resolvedAnchorIndex: number | null = null;
-        if (!versionChanged && ctx.keyExtractor != null && ctx.items.length > 0) {
+        let appliedFastSplice = false;
+        if (
+          !versionChanged &&
+          !ctx.isDataSource &&
+          ctx.applyFastSplice != null &&
+          Math.max(prevItems.length, ctx.items.length) >= SPARSE_LAYOUT_MIN_ITEMS
+        ) {
+          const fast = detectFastArraySplice(prevItems, ctx.items);
+          if (fast != null && (fast.index === 0 || fast.index === prevItems.length || fast.index === ctx.items.length)) {
+            if (mvcpAnchorBefore != null && anchorRequest != null) {
+              const delEnd = fast.index + fast.deleteCount;
+              if (mvcpAnchorBefore.index >= fast.index && mvcpAnchorBefore.index < delEnd) {
+                resolvedAnchorIndex = -1;
+              } else if (mvcpAnchorBefore.index >= delEnd) {
+                resolvedAnchorIndex = mvcpAnchorBefore.index + (fast.insertCount - fast.deleteCount);
+              } else {
+                resolvedAnchorIndex = mvcpAnchorBefore.index;
+              }
+            }
+            appliedFastSplice = ctx.applyFastSplice(fast);
+          }
+        }
+        if (!appliedFastSplice && !versionChanged && !ctx.isDataSource && ctx.keyExtractor != null && ctx.items.length > 0) {
           const remap = buildKeyRemapPairs(
             prevItems,
             ctx.items,
@@ -124,28 +167,43 @@ export function createDataChangeHandler<T>(ctx: DataChangeCtx<T>): () => void {
             }
           }
         }
-        ctx.commitData(remapPairs, remapPairs == null, ctx.analysis.firstChanged);
-        committed = true;
-        if (mvcpAnchorBefore != null && anchorRequest != null && ctx.keyExtractor) {
-          const newIndex =
-            resolvedAnchorIndex ?? findAnchorIndex(ctx.items, ctx.keyExtractor, anchorRequest);
-          if (newIndex >= 0) {
-            ctx.invalidateLayoutCache();
-            const offsetAfter = ctx.readItemOffset(newIndex);
-            const diff = offsetAfter - anchorOffsetBefore;
-            ctx.mvcpStateRef.current.anchor = {
-              index: newIndex,
-              key: anchorRequest.key,
-              offset: anchorOffsetBefore,
-            };
-            if (Math.abs(diff) > MVCP_POSITION_EPSILON) {
-              ctx.applyMvcpCorrectionRef.current(diff);
-            } else {
-              ctx.mvcpStateRef.current.anchor.offset = offsetAfter;
-            }
-          } else {
-            ctx.mvcpStateRef.current.anchor = null;
+        const prevDeferred = ctx.deferEdgeCheckRef?.current ?? false;
+        if (ctx.deferEdgeCheckRef != null) ctx.deferEdgeCheckRef.current = true;
+        try {
+          if (!appliedFastSplice) {
+            ctx.commitData(remapPairs, remapPairs == null, ctx.analysis.firstChanged);
           }
+          committed = true;
+          ctx.updateAlignPadRef?.current();
+          const deltaAlignPad = (ctx.alignPadRef?.current ?? 0) - alignPadBefore;
+          if (mvcpAnchorBefore != null && anchorRequest != null && ctx.keyExtractor) {
+            const newIndex =
+              resolvedAnchorIndex ?? findAnchorIndex(ctx.items, ctx.keyExtractor, anchorRequest);
+            if (newIndex >= 0) {
+              ctx.invalidateLayoutCache();
+              const offsetAfter = ctx.readItemOffset(newIndex);
+              const engineDiff = offsetAfter - anchorOffsetBefore;
+              const physicalDiff = engineDiff + deltaAlignPad;
+              ctx.mvcpStateRef.current.anchor = {
+                index: newIndex,
+                key: anchorRequest.key,
+                offset: anchorOffsetBefore,
+              };
+              if (Math.abs(physicalDiff) > MVCP_POSITION_EPSILON) {
+                ctx.applyMvcpCorrectionRef.current(physicalDiff, deltaAlignPad < 0);
+              }
+              if (ctx.mvcpStateRef.current.anchor != null) {
+                ctx.mvcpStateRef.current.anchor.offset = offsetAfter;
+              }
+            } else {
+              ctx.mvcpStateRef.current.anchor = null;
+            }
+          }
+        } finally {
+          if (ctx.deferEdgeCheckRef != null) ctx.deferEdgeCheckRef.current = prevDeferred;
+        }
+        if (!prevDeferred) {
+          ctx.checkEdgeCallbacksRef?.current();
         }
         ctx.viewableRef.current = new Map();
         ctx.pendingRef.current = new Map();

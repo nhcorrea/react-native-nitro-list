@@ -26,6 +26,7 @@ export interface LayoutCacheApi {
   readItemSize: (index: number) => number;
   ensureLayout: (start: number, end?: number) => void;
   readTotalSize: () => number;
+  setTotalSize: (size: number) => void;
   writeSlab: (slab: Float64Array, written: number) => void;
   fillSlab: (
     expectedStart: number,
@@ -208,6 +209,13 @@ export function createLayoutCache(ctx: LayoutCacheCtx): LayoutCacheApi {
     return totalSize;
   };
 
+  const setTotalSize = (size: number): void => {
+    if (Number.isFinite(size) && size >= 0) {
+      totalSize = size;
+      totalGeneration = generation;
+    }
+  };
+
   const writeSlab = (source: Float64Array, written: number): void => {
     if (!validSnapshot(source, written)) return;
     noteLayout(source[0], source[6]);
@@ -278,6 +286,7 @@ export function createLayoutCache(ctx: LayoutCacheCtx): LayoutCacheApi {
     readItemSize,
     ensureLayout,
     readTotalSize,
+    setTotalSize,
     writeSlab,
     fillSlab,
     refillIfCold,

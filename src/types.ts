@@ -10,6 +10,14 @@ import type {
 import type {SharedValue} from 'react-native-reanimated';
 import type {ScrollHandlerProcessed} from 'react-native-reanimated';
 import type {ReanimatedScrollEvent as ScrollEvent} from 'react-native-reanimated/lib/typescript/hook/commonTypes';
+import type {NativeTemplateConfig, NativeTemplateFieldPatch} from './nativeTemplate';
+import type {
+  DataSourceMutationBatch,
+  DataSourceOperation,
+  NitroListDataSource,
+} from './dataSource';
+
+export type {DataSourceMutationBatch, DataSourceOperation, NitroListDataSource};
 
 
 export interface NitroListRangeChangeEvent {
@@ -39,6 +47,7 @@ export type NitroListScrollToIndexParams = {
   animated?: boolean;
   viewPosition?: number;
   viewOffset?: number;
+  viewPositionFallback?: 'start' | 'end';
 };
 
 export type NitroListItemLayout = {
@@ -74,6 +83,7 @@ export type NitroListHandle = {
     viewOffset?: number;
   }) => Promise<void>;
   scrollItemIntoView: (params: {item: unknown; animated?: boolean; viewOffset?: number}) => Promise<void>;
+  patchTemplateFields: (patches: ReadonlyArray<NativeTemplateFieldPatch>) => void;
 };
 
 export type NitroListRenderScrollComponentProps = {
@@ -153,12 +163,19 @@ export type NitroListPrepareItem<T> = (info: {
   signal: AbortSignal;
 }) => void | Promise<void>;
 
-export type NitroListInternalProps<T> = {
-  prepareItem?: NitroListPrepareItem<T>;
-};
+export interface NitroListImagePrefetchConfig {
+  lookaheadItems?: number;
+  width?: number;
+  height?: number;
+}
+
+export interface NitroListPreventBlankingConfig {
+  maxHoldMs?: number;
+}
 
 export interface NitroListProps<T> {
-  data: ReadonlyArray<T> | null | undefined;
+  data?: ReadonlyArray<T> | null | undefined;
+  dataSource?: NitroListDataSource<T> | null | undefined;
   renderItem: NitroListRenderItem<T>;
   estimatedItemSize: number;
   keyExtractor?: (item: T, index: number) => string;
@@ -167,10 +184,16 @@ export interface NitroListProps<T> {
   autoFixedItemSizes?: boolean;
   itemsAreEqual?: (prev: T, next: T, index: number) => boolean;
   dataVersion?: unknown;
+  dataKey?: string | number;
   drawDistance?: number;
   recycleItems?: boolean;
+  prepareItem?: NitroListPrepareItem<T>;
+  getImageUris?: (item: T, index: number) => string | ReadonlyArray<string> | null | undefined;
+  imagePrefetchConfig?: NitroListImagePrefetchConfig;
   clipItemsToBounds?: boolean;
   experimentalEagerMount?: boolean;
+  hideItemsUntilMeasured?: boolean;
+  preventBlanking?: boolean | NitroListPreventBlankingConfig;
   horizontal?: boolean;
   numColumns?: number;
   overrideItemLayout?: (layout: {span: number}, item: T, index: number) => void;
@@ -212,4 +235,5 @@ export interface NitroListProps<T> {
   onViewableItemsChanged?: NitroListOnViewableItemsChanged<T>;
   alwaysRender?: NitroListAlwaysRenderConfig;
   contentContainerStyle?: StyleProp<ViewStyle>;
+  nativeTemplate?: NativeTemplateConfig<T>;
 }

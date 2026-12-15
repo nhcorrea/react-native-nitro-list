@@ -1,0 +1,28 @@
+{
+  "name": "nitro-list-website",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "check": "astro check",
+    "verify": "node scripts/verify-site.mjs",
+    "build:verify": "astro build && node scripts/verify-site.mjs"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "^0.37.0",
+    "@fontsource/inter": "^5.2.5",
+    "@fontsource/jetbrains-mono": "^5.2.5",
+    "@fontsource/space-grotesk": "^5.2.5",
+    "@resvg/resvg-js": "^2.6.2",
+    "astro": "^5.7.0",
+    "satori": "^0.12.2",
+    "sharp": "^0.34.1"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.4",
+    "typescript": "^5.8.2"
+  }
+}

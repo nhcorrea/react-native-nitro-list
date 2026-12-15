@@ -51,6 +51,7 @@ export type NitroSectionListOnViewableItemsChanged<ItemT, SectionT> = (info: {
 
 type OmittedListProps =
   | 'data'
+  | 'dataSource'
   | 'renderItem'
   | 'keyExtractor'
   | 'getItemType'
@@ -59,7 +60,8 @@ type OmittedListProps =
   | 'overrideItemLayout'
   | 'columnWrapperStyle'
   | 'onViewableItemsChanged'
-  | 'ItemSeparatorComponent';
+  | 'ItemSeparatorComponent'
+  | 'prepareItem';
 
 export type NitroSectionListProps<
   ItemT,
@@ -174,6 +176,7 @@ function createSectionListHandle<ItemT, SectionT extends NitroSectionBase<ItemT>
     reportContentInset: (insets) => base().reportContentInset(insets),
     scrollIndexIntoView: (params) => base().scrollIndexIntoView(params),
     scrollItemIntoView: (params) => base().scrollItemIntoView(params),
+    patchTemplateFields: (patches) => base().patchTemplateFields(patches),
     scrollToLocation({
       sectionIndex,
       itemIndex,

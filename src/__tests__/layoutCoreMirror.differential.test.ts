@@ -11,6 +11,8 @@ const CPP_DIR = path.resolve(__dirname, '..', '..', 'cpp');
 const SOURCES = [
   path.join(CPP_DIR, 'LayoutCore.hpp'),
   path.join(CPP_DIR, 'LayoutCore.cpp'),
+  path.join(CPP_DIR, 'SparseLayoutCore.hpp'),
+  path.join(CPP_DIR, 'SparseLayoutCore.cpp'),
   path.join(CPP_DIR, 'tests', 'LayoutCoreTests.cpp'),
 ];
 
@@ -46,6 +48,7 @@ function ensureReplayBinary(compiler: string): string {
         `-I${CPP_DIR}`,
         path.join(CPP_DIR, 'tests', 'LayoutCoreTests.cpp'),
         path.join(CPP_DIR, 'LayoutCore.cpp'),
+        path.join(CPP_DIR, 'SparseLayoutCore.cpp'),
         '-o',
         binary,
       ],

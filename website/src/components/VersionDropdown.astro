@@ -1,0 +1,110 @@
+---
+import {
+  DOC_VERSIONS,
+  getDocVersionForSlug,
+  resolveVersionHref,
+} from '../config/site';
+import { normalizeDocSlug } from '../utils/llms';
+
+interface Props {
+  align?: 'left' | 'right';
+}
+
+const { align = 'left' } = Astro.props;
+const cleanId = normalizeDocSlug(Astro.locals.starlightRoute.id);
+const activeVersion = getDocVersionForSlug(cleanId);
+const items = DOC_VERSIONS.map((v) => ({
+  ...v,
+  href: resolveVersionHref(cleanId, v.id),
+  active: v.id === activeVersion.id,
+}));
+---
+
+<div class="nl-version-dropdown print:hidden" data-nl-version-dropdown>
+  <button
+    type="button"
+    class="nl-version-trigger"
+    aria-haspopup="menu"
+    aria-expanded="false"
+    aria-label={`Documentation version ${activeVersion.label}`}
+    data-nl-version-trigger
+  >
+    <span class="nl-version-label">{activeVersion.label}</span>
+    <svg
+      class="nl-version-chevron"
+      width="12"
+      height="12"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.9"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 6l4 4 4-4" />
+    </svg>
+  </button>
+  <div
+    class:list={['nl-version-menu', align === 'right' && 'nl-version-menu-right']}
+    role="menu"
+    hidden
+    data-nl-version-menu
+  >
+    {
+      items.map((item) => (
+        <a
+          href={item.href}
+          class:list={['nl-version-option', item.active && 'is-active']}
+          role="menuitem"
+          aria-current={item.active ? 'page' : undefined}
+        >
+          <span>{item.label}</span>
+          {item.id === 'v3' && <span class="nl-version-tag">latest</span>}
+        </a>
+      ))
+    }
+  </div>
+</div>
+
+<script>
+  function bindVersionDropdowns() {
+    const roots = document.querySelectorAll<HTMLElement>('[data-nl-version-dropdown]');
+    const closeAll = (except?: HTMLElement) => {
+      for (const root of roots) {
+        if (root === except) continue;
+        const btn = root.querySelector<HTMLButtonElement>('[data-nl-version-trigger]');
+        const menu = root.querySelector<HTMLElement>('[data-nl-version-menu]');
+        if (btn) btn.setAttribute('aria-expanded', 'false');
+        if (menu) menu.hidden = true;
+      }
+    };
+
+    for (const root of roots) {
+      if (root.dataset.bound === 'true') continue;
+      root.dataset.bound = 'true';
+      const btn = root.querySelector<HTMLButtonElement>('[data-nl-version-trigger]');
+      const menu = root.querySelector<HTMLElement>('[data-nl-version-menu]');
+      if (!btn || !menu) continue;
+
+      btn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const willOpen = menu.hidden;
+        closeAll(root);
+        menu.hidden = !willOpen;
+        btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      });
+    }
+
+    if (!(window as any).__nlVersionDocListeners) {
+      (window as any).__nlVersionDocListeners = true;
+      document.addEventListener('click', () => closeAll());
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') closeAll();
+      });
+    }
+  }
+
+  bindVersionDropdowns();
+  document.addEventListener('astro:after-swap', bindVersionDropdowns);
+</script>

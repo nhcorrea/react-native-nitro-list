@@ -12,6 +12,12 @@ export function nativeUint16Array(length: number): Uint16Array<ArrayBuffer> {
   return array;
 }
 
+export function nativeInt32Array(length: number): Int32Array<ArrayBuffer> {
+  const array = new Int32Array(NitroModules.createNativeArrayBuffer(Math.max(1, length) * 4));
+  array.fill(0);
+  return array;
+}
+
 export function growNativeFloat64Array(
   array: Float64Array<ArrayBuffer>,
   minLength: number,

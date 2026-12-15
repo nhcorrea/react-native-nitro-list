@@ -1,0 +1,67 @@
+---
+title: Chat & Keyboard (/keyboard)
+description: Build production chat and AI streaming timelines using KeyboardAwareNitroList, maintainVisibleContentPosition, maintainScrollAtEnd, and anchoredEndSpace.
+section: Guides
+keywords:
+  - react native chat list
+  - KeyboardAwareNitroList
+  - anchoredEndSpace
+  - maintainVisibleContentPosition
+  - react-native-keyboard-controller
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+NitroList includes dedicated primitives for chat timelines, live message prepends, streaming AI responses, and interactive keyboard handling via the `@nhcorrea/react-native-nitro-list/keyboard` entry point.
+
+## Keyboard-aware chat (`/keyboard`)
+
+```tsx
+import {
+  KeyboardAwareNitroList,
+  useKeyboardScrollToEnd,
+} from '@nhcorrea/react-native-nitro-list/keyboard';
+
+<KeyboardAwareNitroList
+  data={messages}
+  renderItem={renderMessage}
+  estimatedItemSize={72}
+  keyExtractor={(m) => m.id}
+  anchoredEndSpace={{ anchorIndex: lastUserMessageIndex }}
+  keyboardLiftBehavior="whenAtEnd"
+/>;
+```
+
+Requires the optional peer dependency `react-native-keyboard-controller` (`>= 1.21.7`, plus `react-native-reanimated` for shared values). The wrapper renders through its `KeyboardChatScrollView`, feeds the `anchoredEndSpace` pad into the keyboard's blank-space floor — so opening the keyboard absorbs into the pad instead of shoving content — and routes content-inset changes into `reportContentInset`.
+
+<Aside type="note" title="Graceful fallback">
+  If `react-native-keyboard-controller` is not installed, `KeyboardAwareNitroList` warns once in dev mode and falls back to rendering a standard `NitroList`. You can check availability with `getKeyboardControllerModule()`.
+</Aside>
+
+### Keyboard props
+
+| Prop | Type | Description |
+| --- | --- | --- |
+| `keyboardOffset` | `number` | Extra offset above the keyboard in dp. |
+| `keyboardLiftBehavior` | `'always' \| 'whenAtEnd' \| 'persistent' \| 'never'` | Controls when the content lifts with the keyboard. |
+| `extraContentPadding` | `SharedValue<number>` | Additional padding driven from the UI thread (for example, a growing composer bar). |
+| `keyboardFreeze` | `boolean \| SharedValue<boolean>` | Temporarily freeze keyboard-driven adjustments. |
+
+Every [`NitroListProps`](/v2/reference/props/) prop is forwarded, and the `ref` exposes the full [`NitroListHandle`](/v2/reference/imperative-handle/).
+
+### Helpers exported by `/keyboard`
+
+- **`useKeyboardScrollToEnd(ref)`** — returns a callback that dismisses the keyboard and scrolls the list to the end in parallel.
+- **`getKeyboardControllerModule()`** — returns the `react-native-keyboard-controller` module or `null`, letting you branch cleanly without a bare `require`.
+
+## Chat anchoring props on `NitroList`
+
+Even without `/keyboard`, `NitroList` provides UI-thread scroll anchoring tailored to feeds and chat threads:
+
+| Prop | Type | Description |
+| --- | --- | --- |
+| `maintainVisibleContentPosition` | `boolean \| { data?, size?, shouldRestorePosition? }` | Keeps what you are looking at stable. **`size` defaults to on** (position stays stable while content above the viewport re-measures). `data` (prepend anchoring, requires `keyExtractor`) is opt-in. `true` enables both; `false` disables both. `shouldRestorePosition(item, index)` vetoes anchor candidates (e.g. an optimistic message about to be replaced). |
+| `alignItemsAtEnd` | `boolean` | Chat-style alignment: content shorter than the viewport sticks to the bottom. |
+| `maintainScrollAtEnd` | `boolean \| { threshold?, animated? }` | Auto-sticks to new content while the user is at the end. Footer growth re-sticks, user drag cancels, and growth during a stick coalesces. |
+| `anchoredEndSpace` | `{ anchorIndex, anchorOffset?, anchorMaxSize?, onSizeChanged?, onReady? }` | Pads the tail so an anchor message can pin near the top while a response streams. Takes precedence over `maintainScrollAtEnd`. The entire tail from the anchor is mounted for measurement; pick a recent anchor to keep that cost bounded. |
+| `alwaysRender` | `{ top?, bottom?, indices?, keys? }` | Keeps specific cells mounted outside the visible window (chat anchors, focused inputs, accessibility targets). Viewability remains geometric so off-screen pinned cells are not reported as viewable. |

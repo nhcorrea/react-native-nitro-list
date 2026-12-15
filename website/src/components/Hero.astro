@@ -1,0 +1,158 @@
+---
+import { INSTALL_COMMANDS } from '../config/site';
+import HeroStage from './HeroStage.astro';
+
+const { data } = Astro.locals.starlightRoute.entry;
+const { title = data.title, tagline, actions = [] } = data.hero || {};
+const defaultInstall = INSTALL_COMMANDS[0];
+---
+
+<section class="nl-hero-cinema">
+  <HeroStage />
+
+  <div class="nl-hero-overlay">
+    <h1 id="_top" class="nl-hero-title" data-page-title set:html={title} />
+
+    {tagline && <p class="nl-hero-tagline" set:html={tagline} />}
+
+    <div class="nl-hero-cta-row">
+      <div class="nl-install-pill" data-install-widget>
+        <div class="nl-pkg-tabs" role="group" aria-label="Package manager">
+          {
+            INSTALL_COMMANDS.map((item, index) => (
+              <button
+                type="button"
+                class="nl-pkg-tab"
+                data-pkg-id={item.id}
+                data-pkg-cmd={item.command}
+                aria-pressed={index === 0 ? 'true' : 'false'}
+              >
+                {item.label}
+              </button>
+            ))
+          }
+        </div>
+
+        <code class="nl-install-code">
+          <span class="nl-install-prefix" aria-hidden="true">$</span>
+          <span data-install-cmd>{defaultInstall.command}</span>
+        </code>
+
+        <button type="button" class="nl-copy-btn" data-copy-text={defaultInstall.command}>
+          Copy
+        </button>
+      </div>
+
+      {
+        actions.length > 0 && (
+          <div class="nl-hero-actions">
+            {actions.map(({ link: href, text, variant }) => (
+              <a
+                href={href}
+                class={variant === 'primary' ? 'nl-btn-primary' : 'nl-btn-secondary'}
+              >
+                {text}
+              </a>
+            ))}
+          </div>
+        )
+      }
+    </div>
+  </div>
+</section>
+
+<script>
+  const PKG_STORAGE_KEY = 'nl-pkg-manager';
+
+  function bindInstallWidgets() {
+    const widgets = document.querySelectorAll<HTMLElement>('[data-install-widget]');
+    for (const widget of widgets) {
+      if (widget.dataset.bound === 'true') continue;
+      widget.dataset.bound = 'true';
+
+      const tabs = Array.from(widget.querySelectorAll<HTMLButtonElement>('[data-pkg-id]'));
+      const cmdEl = widget.querySelector<HTMLElement>('[data-install-cmd]');
+      const copyBtn = widget.querySelector<HTMLButtonElement>('[data-copy-text]');
+      if (!tabs.length || !cmdEl || !copyBtn) continue;
+
+      const selectTab = (target: HTMLButtonElement, persist: boolean) => {
+        const command = target.dataset.pkgCmd;
+        const pkgId = target.dataset.pkgId;
+        if (!command || !pkgId) return;
+
+        for (const tab of tabs) {
+          tab.setAttribute('aria-pressed', tab === target ? 'true' : 'false');
+        }
+        cmdEl.textContent = command;
+        copyBtn.dataset.copyText = command;
+
+        const timerId = Number(copyBtn.dataset.copyTimer || 0);
+        if (timerId) {
+          window.clearTimeout(timerId);
+          delete copyBtn.dataset.copyTimer;
+        }
+        delete copyBtn.dataset.copied;
+        copyBtn.textContent = 'Copy';
+
+        if (persist) {
+          try {
+            localStorage.setItem(PKG_STORAGE_KEY, pkgId);
+          } catch {
+          }
+        }
+      };
+
+      for (const tab of tabs) {
+        tab.addEventListener('click', () => selectTab(tab, true));
+      }
+
+      try {
+        const savedId = localStorage.getItem(PKG_STORAGE_KEY);
+        if (savedId) {
+          const match = tabs.find((tab) => tab.dataset.pkgId === savedId);
+          if (match) selectTab(match, false);
+        }
+      } catch {
+      }
+    }
+  }
+
+  function bindHeroCopyButtons() {
+    const buttons = document.querySelectorAll<HTMLButtonElement>('[data-copy-text]');
+    for (const button of buttons) {
+      if (button.dataset.bound === 'true') continue;
+      button.dataset.bound = 'true';
+      button.addEventListener('click', async () => {
+        const value = button.dataset.copyText;
+        if (!value) return;
+
+        const prevTimer = Number(button.dataset.copyTimer || 0);
+        if (prevTimer) window.clearTimeout(prevTimer);
+
+        try {
+          await navigator.clipboard.writeText(value);
+          button.dataset.copied = 'true';
+          button.textContent = 'Copied!';
+        } catch {
+          delete button.dataset.copied;
+          button.textContent = 'Failed';
+        }
+
+        const nextTimer = window.setTimeout(() => {
+          delete button.dataset.copied;
+          delete button.dataset.copyTimer;
+          button.textContent = 'Copy';
+        }, 1800);
+        button.dataset.copyTimer = String(nextTimer);
+      });
+    }
+  }
+
+  function initHeroInstall() {
+    bindInstallWidgets();
+    bindHeroCopyButtons();
+  }
+
+  initHeroInstall();
+  document.addEventListener('astro:after-swap', initHeroInstall);
+</script>

@@ -1,0 +1,65 @@
+---
+title: Section List (/section-list)
+description: Render sectioned lists with sticky headers, typed flattened rows, per-section viewability tokens, and Promise-based scrollToLocation using NitroSectionList.
+section: Guides
+keywords:
+  - NitroSectionList
+  - react native sectionlist replacement
+  - scrollToLocation
+  - flattenSections
+---
+
+The `@nhcorrea/react-native-nitro-list/section-list` entry point wraps `NitroList` with `SectionList`-compatible semantics powered by the same C++ layout engine and native UI-thread host.
+
+## Usage
+
+```tsx
+import { NitroSectionList } from '@nhcorrea/react-native-nitro-list/section-list';
+
+const keyExtractor = (item: Item) => item.id;
+const renderItem = ({ item }: { item: Item }) => <Row item={item} />;
+const renderSectionHeader = ({ section }: { section: Section }) => <Header title={section.title} />;
+
+<NitroSectionList
+  sections={sections}
+  estimatedItemSize={64}
+  keyExtractor={keyExtractor}
+  renderItem={renderItem}
+  renderSectionHeader={renderSectionHeader}
+/>;
+```
+
+Sections are flattened into a typed row union (`'header' | 'item' | 'separator' | 'footer'`) over a single `NitroList`, so each row kind gets its own native size statistics automatically.
+
+## Props
+
+| Prop | Description |
+| --- | --- |
+| `sections` | `ReadonlyArray<{ data, key? }>`. The section `key` falls back to its index. |
+| `renderItem` | `({ item, index, section }) => ReactElement \| null` — `index` is the index **within the section**. |
+| `renderSectionHeader` | Rendered once per section. Omitting it removes header rows entirely. |
+| `renderSectionFooter` | Rendered after the last item of each section. |
+| `ItemSeparatorComponent` | Inserted between items of the same section (never after the last one). |
+| `stickySectionHeadersEnabled` | Defaults to `true`. |
+| `keyExtractor` / `getItemType` | Operate on your items, not on the flattened rows. |
+| `onViewableItemsChanged` | Tokens carry `section` and `sectionIndex` alongside `item`, `key`, `index`, `isViewable`, and `timestamp`. |
+
+Everything else from [`NitroListProps`](/reference/props/) (excluding flat-only grid/column props like `numColumns`, `overrideItemLayout`, `columnWrapperStyle`, and `stickyHeaderIndices`) is forwarded directly.
+
+## Imperative handle (`scrollToLocation`)
+
+The ref exposes the full [`NitroListHandle`](/reference/imperative-handle/) plus `scrollToLocation`:
+
+```tsx
+await ref.current?.scrollToLocation({
+  sectionIndex: 3,
+  itemIndex: 0,
+  animated: true,
+});
+```
+
+`itemIndex: 0` targets the section header (when headers are rendered), matching React Native's `SectionList`. Accepts optional `animated`, `viewOffset`, and `viewPosition`.
+
+## Flattening helpers
+
+`flattenSections` and `flatIndexForLocation` are also exported from `@nhcorrea/react-native-nitro-list/section-list` if you need to map between `{ sectionIndex, itemIndex }` locations and flat list indices yourself.

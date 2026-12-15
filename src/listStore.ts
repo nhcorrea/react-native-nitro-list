@@ -14,6 +14,7 @@ export interface ListStoreState {
   containerSize: number;
   autoFixedTypes: ReadonlyMap<string | number, number> | null;
   renderMode: 'normal' | 'fast';
+  alignPad: number;
   endSpace: number;
   mvcpAdjust: number;
   dataItems: ReadonlyArray<unknown> | null;

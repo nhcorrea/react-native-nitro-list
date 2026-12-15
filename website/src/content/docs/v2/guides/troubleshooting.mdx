@@ -1,0 +1,49 @@
+---
+title: Troubleshooting & Warnings
+description: Diagnose blank screens, scroll jumps, overlap gaps, re-renders, and understand all [nitro-list] development warnings and Android text layout tips.
+section: Guides
+keywords:
+  - nitrolist troubleshooting
+  - nothing renders nitrolist
+  - scroll position jumps
+  - development warnings nitrolist
+faq:
+  - question: "Why does NitroList render nothing?"
+    answer: "Usually the list viewport measures 0 height (or 0 width when horizontal). Give NitroList a bounded height using flex: 1 inside a flex parent or an explicit height."
+  - question: "Why does scroll position jump after prepending or updating data?"
+    answer: "Make sure you pass a stable keyExtractor. Without keyExtractor, data updates reset measured sizes back to estimates. For prepends, enable maintainVisibleContentPosition={{ data: true }}."
+  - question: "How can I reduce frame drops on Android when many text cells mount at once?"
+    answer: "Turn on recycleItems, and consider enabling React Native's prepared text layout flags (enablePreparedTextLayout with enableAndroidTextMeasurementOptimizations on RN 0.86–0.88), which move text layout off the mount path."
+---
+
+## Common symptoms & fixes
+
+| Symptom | Likely cause |
+| --- | --- |
+| **Nothing renders** | The viewport measures `0` — give the list a bounded height (`flex: 1` inside a flex parent, or an explicit height). |
+| **Blank space during fast scrolls** | Raise `drawDistance` (default `250`), turn on `recycleItems`, enable opt-in `preventBlanking` + `hideItemsUntilMeasured` for JSX lists, use `nativeTemplate` for data-driven cells, or simplify off-idle cells with `adaptiveRenderMode`. |
+| **Stale scroll position when switching chats/tabs** | Pass `dataKey={conversationId}` (or active tab ID) to reset scroll position, measurements, and sticky state cleanly without remounting the `ScrollView`. |
+| **Scroll position jumps after data updates** | Add a `keyExtractor`; for prepends, enable `maintainVisibleContentPosition={{ data: true }}`. |
+| **Items overlap or leave gaps** | `getFixedItemSize` disagrees with the real rendered cell layout — check the `[nitro-list]` dev warning. |
+| **Rows re-render on every data update** | Pass a stable `itemsAreEqual`, and keep `renderItem` referentially stable (`useCallback` or module scope). |
+| **`maintainVisibleContentPosition` does nothing** | A custom `renderScrollComponent` is not forwarding `maintainVisibleContentPosition`, or has `removeClippedSubviews` turned on. |
+| **Animations stutter while scrolling** | Check the Reanimated app-side static feature flags documented in [UI-thread scroll mode](/v2/features/ui-thread-scroll/). |
+| **Frames drop on Android when many text cells mount at once** | Text layout is running on the UI thread. Turn on `recycleItems`, and consider React Native's prepared text layout (`enablePreparedTextLayout` with `enableAndroidTextMeasurementOptimizations`), which moves text layout off the mount. NitroList works with these flags; they are app-wide React Native feature flags in 0.86–0.88 and already on by default in React Native's main branch. |
+
+## Development warnings (`[nitro-list]`)
+
+Dev builds print a one-time `[nitro-list]` warning — along with the suggested fix — when they detect:
+
+1. **`data` changing without a `keyExtractor`** — every update drops measured sizes back to estimates.
+2. **A duplicate key in the rendered window** — React reuses the wrong cell and corrupts size measurements.
+3. **A list with data whose viewport still measures `0`** — the list needs a bounded height.
+4. **`estimatedItemSize` off by more than 40%** from the measured mean (after 8 samples) — prints the measured average to use instead.
+5. **`getFixedItemSize` mismatch** — the returned value does not match what the cell actually measured; the fixed value wins, so following items can overlap or gap.
+6. **`maintainVisibleContentPosition` with a custom `renderScrollComponent`** that may not be forwarding the prop.
+7. **`numColumns` combined with `horizontal`** (grid columns are ignored in horizontal mode).
+8. **A plain JS `onScroll` callback under `experimentalUiThreadScroll`** — prefer `onScrollWorklet`.
+9. **`renderItem` changing identity on 10 consecutive renders** — every mounted cell re-renders each time.
+10. **`recycleItems` left unset** on a list that has mounted 100 new cells after its first window — every entering item creates native views from scratch. Set `recycleItems`, or explicitly pass `recycleItems={false}` to keep fresh cells and silence the warning.
+11. **Slow JS render exceeding the 120 Hz frame budget (`> 8.333 ms`)** — sampled cleanly in `__DEV__` to surface heavy cell renders early.
+
+Hidden `0×0` list containers (for example inactive tabs or `display: 'none'`) automatically preserve existing measured sizes and type means instead of corrupting estimates with `0 dp` samples.

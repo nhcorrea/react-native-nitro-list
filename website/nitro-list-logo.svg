@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1159 605" width="1159" height="605" fill="none">
+  <title>NitroList Logo</title>
+  <defs>
+    <clipPath id="nl-nose-clip">
+      <path d="M432,136 Q555.5,122 679,136 L679,328 L555.5,515 L432,328 Z" />
+    </clipPath>
+  </defs>
+
+  <g transform="translate(24, 24)">
+    <!-- Rear wing -->
+    <g id="rear-wing">
+      <path fill="#080A0C" d="M374,29 H393 V144 H374 Z M718,29 H737 V144 H718 Z" />
+      <path fill="#D01920" d="M393,29 H718 V69 H393 Z" />
+      <path fill="#080A0C" d="M393,69 H718 V88 H393 Z" />
+    </g>
+
+    <!-- Airbox & cockpit arch -->
+    <g id="airbox-cockpit">
+      <path
+        fill="#D01920"
+        d="M555.5,0 C575,0 587,14 593,41 L604,90 C608,104 622,110 648,116 L678,138 H433 L463,116 C489,110 503,104 507,90 L518,41 C524,14 536,0 555.5,0 Z"
+      />
+      <path fill="#94191A" d="M503,106 L463,116 L433,138 H492 L508,118 Z" />
+      <path
+        fill="#080A0C"
+        d="M555.5,14 C567,14 573,24 576,42 L594,104 C602,109 616,115 628,132 H483 C495,115 509,109 517,104 L535,42 C538,24 544,14 555.5,14 Z"
+      />
+    </g>
+
+    <!-- Sculpted symmetrical sidepods & black air intakes -->
+    <g id="sidepods">
+      <path
+        fill="#94191A"
+        d="M432,138 L304,152 C282,155 271,173 271,200 V248 L302,315 H432 Z"
+      />
+      <path
+        fill="#D01920"
+        d="M679,138 L807,152 C829,155 840,173 840,200 V248 L809,315 H679 Z"
+      />
+      <path
+        fill="#080A0C"
+        d="M305,178 H432 V272 L350,238 C319,228 305,212 305,194 Z"
+      />
+      <path
+        fill="#080A0C"
+        d="M806,178 H679 V272 L761,238 C792,228 806,212 806,194 Z"
+      />
+    </g>
+
+    <!-- Front slick tires & multi-link X-suspension -->
+    <g id="tires-and-suspension" fill="#080A0C">
+      <rect x="69" y="169" width="176" height="235" rx="28" />
+      <rect x="866" y="169" width="176" height="235" rx="28" />
+      <!-- Left wishbones -->
+      <path d="M242,243 H432 V257 H242 Z" />
+      <path d="M242,290 L352,226 L362,238 L248,305 Z" />
+      <path d="M292,244 L434,302 L428,316 L284,257 Z" />
+      <path d="M242,316 H432 V331 H242 Z" />
+      <!-- Right wishbones -->
+      <path d="M869,243 H679 V257 H869 Z" />
+      <path d="M869,290 L759,226 L749,238 L863,305 Z" />
+      <path d="M819,244 L677,302 L683,316 L827,257 Z" />
+      <path d="M869,316 H679 V331 H869 Z" />
+    </g>
+
+    <!-- Twin-element front wing & continuous V-splitter -->
+    <g id="front-wing">
+      <path
+        fill="#080A0C"
+        d="M69,375 L96,385 L60,428 V454 L44,482 L120,492 L362,502 L555.5,552 L749,502 L991,492 L1067,482 L1051,454 V428 L1015,385 L1042,375 L1110,420 V536 H1070 L1048,514 H990 L724,522 L555.5,556 L387,522 L121,514 H63 L41,536 H1 V420 Z"
+      />
+      <path fill="#D01920" d="M100,382 H352 L436,466 H410 L344,428 H64 Z" />
+      <path fill="#D01920" d="M1011,382 H759 L675,466 H701 L767,428 H1047 Z" />
+      <path
+        fill="#94191A"
+        d="M82,452 H353 L472,498 L555.5,522 L639,498 L758,452 H1029 L1068,484 L749,510 L555.5,554 L362,510 L43,484 Z"
+      />
+      <path
+        fill="#D01920"
+        d="M82,452 H353 L472,494 L555.5,514 L639,494 L758,452 H1029 L1061,478 L749,502 L555.5,548 L362,502 L50,478 Z"
+      />
+    </g>
+
+    <!-- Faceted central V-nose cone + intake side tabs -->
+    <g id="nose-cone" clip-path="url(#nl-nose-clip)">
+      <rect x="430" y="120" width="252" height="400" fill="#D01920" />
+      <polygon fill="#94191A" points="432,128 432,330 555.5,515" />
+      <polygon fill="#D01920" points="680,128 680,330 555.5,515" />
+      <polygon fill="#F17268" points="555.5,122 680,128 555.5,515" />
+      <polygon fill="#FFFFFF" points="586,124 644,130 555.5,442 555.5,240" />
+    </g>
+    <rect x="430" y="230" width="18" height="14" rx="2" fill="#080A0C" />
+    <rect x="663" y="230" width="18" height="14" rx="2" fill="#080A0C" />
+  </g>
+</svg>

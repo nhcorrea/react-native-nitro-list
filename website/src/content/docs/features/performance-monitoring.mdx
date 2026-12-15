@@ -1,0 +1,52 @@
+---
+title: Performance Monitoring (/dev)
+description: Measure blank area, range latency tails, mount bursts, JSI traffic, and scrollToIndex convergence using NitroListPerfMonitor and /dev diagnostics.
+section: API Reference
+keywords:
+  - NitroListPerfMonitor
+  - NitroListPerfSnapshot
+  - NitroListBenchmarkScreen
+  - NitroListDevFlags
+---
+
+## `NitroListPerfMonitor`
+
+```ts
+import { NitroListPerfMonitor } from '@nhcorrea/react-native-nitro-list';
+
+NitroListPerfMonitor.enable(); // also resets the counters
+// ... interact with the list ...
+console.log(NitroListPerfMonitor.getSnapshot());
+NitroListPerfMonitor.disable();
+```
+
+`getSnapshot()` returns a `NitroListPerfSnapshot` covering:
+
+| Group | Fields | Reads as |
+| --- | --- | --- |
+| **Blank area** | `scrollSamples`, `blankSamples`, `blankPxMax`, `blankPxSum` | Empty pixels visible during scroll. `blankSamples: 0` means the rendered window always stayed ahead of the finger. |
+| **Range** | `rangeEvents`, `rangeLatencySamples`, `rangeLatencySumMs`, `rangeLatencyMaxMs`, `rangeLatencyTail` | Time from scroll dispatch to a new engaged range. `rangeLatencyTail` reports `{ count, max, p50, p95, p99 }`. |
+| **Mounting** | `itemMounts`, `itemUnmounts`, `itemRenders`, `itemContentRenders`, `mountBurst` | Mount churn and burst sizes (how many cells mount in a single burst). |
+| **Native traffic** | `jsiCalls`, `batchFlushes`, `batchPairsSum`, `batchPairsMax`, `layoutVersionBumps` | Crossings into C++ — measurement pairs batched per flush and how often the layout version bumped. |
+| **Startup** | `firstRangeLatencyMs` | Time from mount to the first rendered range. |
+| **`scrollToIndex`** | `scrollToIndexStarts`, `scrollToIndexCompletions`, `lastScrollToIndex` | Convergence telemetry: `{ durationMs, prewarmRestarts, correctionPasses, animated }`. |
+| **Fling prewarm** | `flingPrewarmOutcomes`, `flingPrewarmMisses` | How often a projected fling landing zone was already mounted. |
+
+## Release-build instrumentation switches
+
+Instrumentation is compiled only when:
+
+- `__DEV__` is enabled, OR
+- `EXPO_PUBLIC_NITRO_BENCH=1`, OR
+- `globalThis.__NITRO_LIST_PERF__ === true` (set this global before importing the library to profile a release build).
+
+In production builds without those switches, the counters compile out cleanly.
+
+## `/dev` entry point
+
+Import `@nhcorrea/react-native-nitro-list/dev` for benchmark harness and runtime diagnostics utilities:
+
+- **`NitroListBenchmarkScreen`** — ready-made benchmark screen harness you can mount on a dev route to run scripted scroll tests and print snapshots.
+- **`NITRO_LIST_PERF_COMPILED`** — boolean indicating whether instrumentation is active in the current bundle.
+- **`NitroListDevFlags` / `NITRO_LIST_DEV_FLAG_KEYS`** — runtime switches for internal debugging. Keep default flag values in production.
+- **`setNativeTransitionDiagnostics` / `markTransition` / `transitionFlags`** — transition telemetry helpers for low-level debugging.
