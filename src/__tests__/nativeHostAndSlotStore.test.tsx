@@ -280,6 +280,39 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     jest.restoreAllMocks();
   });
 
+  it('keeps an instant jump when a stale Android slot range lands before the destination', async () => {
+    const mounted = renderNitroList({
+      data: makeItems(100),
+      recycleItems: true,
+      estimatedItemSize: 80,
+      keyExtractor: itemKey,
+      renderItem: ({item}) => <Text>{item}</Text>,
+    });
+    harness = mounted;
+    mounted.layout(360, 640);
+    await mounted.settle(50);
+    const [session] = getMockNativeHostSessionsForTests().values();
+    const rebind = (start: number) =>
+      session.onSlotRebinds(0, start, start + 15, 1, 8000, -1, 0, packDeltas([]));
+    await act(async () => {
+      mounted.handle.scrollToOffset({offset: 4200, animated: false});
+      rebind(0);
+      rebind(48);
+    });
+    expect(mounted.lastScrollTop()).toBe(4200);
+    await act(async () => {
+      mounted.handle.scrollToOffset({offset: 0, animated: false});
+      rebind(48);
+      rebind(0);
+    });
+    expect(mounted.lastScrollTop()).toBe(0);
+    await act(async () => {
+      jest.advanceTimersByTime(400);
+      rebind(48);
+    });
+    expect(mounted.lastScrollTop()).toBeGreaterThan(3000);
+  });
+
   it('mounts zero-parent-rerender delta slots with 1 View per cell and silences JS scroll when no onScroll prop', async () => {
     const renderCalls = new Map<number, number>();
     const items = makeItems(100);

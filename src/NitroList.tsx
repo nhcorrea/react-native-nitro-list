@@ -1,6 +1,7 @@
 import {analyzeData} from './dataAnalysis';
 import {
   createDataSourceArrayView,
+  detectFastArraySplice,
   packMutationOps,
   SPARSE_LAYOUT_MIN_ITEMS,
   transformIndexThroughOps,
@@ -292,6 +293,12 @@ const ADAPTIVE_ENTER_DP_S = 3000;
 const ADAPTIVE_EXIT_DP_S = 1000;
 const ADAPTIVE_EXIT_DELAY_MS = 250;
 const ENGINE_MEMORY_REPORT_MIN_ITEMS = 4096;
+
+// The smaller native store fits 32 packets. Keep only the latest contiguous window:
+// replacing an overlapping packet can discard its entire range on the native side.
+const TEMPLATE_WINDOW_PACKETS = 32;
+const TEMPLATE_JUMP_MARGIN = 48;
+type PackedTemplateWindow = {start: number; end: number; packets: number};
 
 function releaseNativeEagerMount(): void {
   setNativeEagerMount(false);
@@ -2376,6 +2383,15 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         lastInPlaceFixedUpdateRef.current = false;
         nativeCarriedInPlaceRef.current = null;
       } else {
+        if (
+          reset && invalidateFrom >= 0 && dataAnalysis.keysChanged && itemCount > 0 &&
+          !mvcpEnabled && !nativeTemplateActiveRef.current
+        ) {
+          // SlotPool.reset() invalidated every binding. Without an anchor to
+          // preserve, wait for the new generations instead of rendering the
+          // replacement data at the old indices before the native rebind.
+          slotStoreRef.current?.applyMutations([{type: 'reset'}], itemCount);
+        }
         lastDataRemappedRef.current = false;
         lastInPlaceFixedUpdateRef.current = isInPlaceFixedUpdate;
         nativeCarriedInPlaceRef.current =
@@ -3299,13 +3315,25 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         await waitForLayoutPass();
         return;
       }
-      await waitForLayoutPass();
+      // A later scroll can supersede this one, and unmount disposes the Nitro object
+      // synchronously. Never read the captured engine after either transition.
+      const commandId = scrollCommandIdRef.current;
+      const isCurrent = () =>
+        engineRef.current === engine && scrollCommandIdRef.current === commandId;
+      // A native template measures its own cells without a React row commit.
+      // Wait for missing measurements below and for Fabric only when the
+      // container changes. A new append can arrive in less than two frames.
+      const nativeTail =
+        Platform.OS === 'ios' && nativeTemplateActiveRef.current &&
+        prewarmFocusRef.current?.targetIndex === itemCountRef.current - 1;
+      const waitForContainer = nativeTail ? waitForNextFrame : waitForLayoutPass;
+      if (!nativeTail) await waitForLayoutPass();
       const deadline = Date.now() + 260;
-      while (Date.now() < deadline && engineRef.current === engine) {
+      while (Date.now() < deadline && isCurrent()) {
         const total = engine.getTotalSize();
         if (Math.abs(total - store.get('containerSize')) > 0.5) {
           store.set('containerSize', total);
-          await waitForLayoutPass();
+          await waitForContainer();
           continue;
         }
         const r = latestRangeRef.current;
@@ -3318,14 +3346,22 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
             done = true;
             resolve();
           };
-          nativeMeasureWaitersRef.current.push(finish);
-          requestAnimationFrame(finish);
+          const waiters = nativeMeasureWaitersRef.current;
+          waiters.push(finish);
+          requestAnimationFrame(() => {
+            if (done) return;
+            const index = waiters.indexOf(finish);
+            if (index >= 0) waiters.splice(index, 1);
+            finish();
+          });
         });
       }
+      if (!isCurrent()) return;
       const totalAfter = engine.getTotalSize();
       if (Math.abs(totalAfter - store.get('containerSize')) > 0.5) {
         store.set('containerSize', totalAfter);
-        await waitForLayoutPass();
+        await waitForContainer();
+        if (!isCurrent()) return;
       }
       invalidateLayoutCache();
       rangePipeline.resyncPrewarmFromEngine();
@@ -3391,8 +3427,22 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
 
   const computeIndexScrollOffset = sti.computeIndexScrollOffset;
   const scrollToIndexPrecisely = sti.precisely;
-  const scrollToEndPrecisely = sti.toEnd;
   const followEnd = sti.followEnd;
+  const scrollToEndPrecisely = useStableCallback(stableCallbacks, (animated: boolean) => {
+    if (
+      Platform.OS === 'ios' && !animated && nativeTemplateActiveRef.current &&
+      nativeHostIdRef.current > 0 &&
+      mainViewportRef.current > 0 && itemCountRef.current > 0 && engineRef.current != null
+    ) {
+      // Native templates already have the new fields at commit time. Start
+      // measuring the tail now, before another append can cancel this jump.
+      // A measured window can use the same direct path as maintainScrollAtEnd.
+      dataJustChangedRef.current = false;
+      invalidateLayoutCache();
+      return followEnd(false);
+    }
+    return sti.toEnd(animated);
+  });
   useEffect(() => {
     scrollToEndForMaintainRef.current = followEnd;
   }, [followEnd]);
@@ -3828,15 +3878,30 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       if (sparseLayoutActiveRef.current && rangeEnd >= rangeStart) {
         materializeSparseWindowRef.current(rangeStart, rangeEnd);
       }
-      if (!userWantsJsScrollRef.current && rangeEnd >= rangeStart) {
-        const rangeStartOff = readItemOffset(rangeStart) + effectivePaddingStartRef.current;
+      if (
+        !userWantsJsScrollRef.current && rangeEnd >= rangeStart &&
+        !lastSyncedHostDataRef.current?.awaitingScroll
+      ) {
+        // A visible list header can legitimately put the viewport before
+        // item zero. Do not replace a known scroll position with an estimate.
+        const rangeStartOff =
+          rangeStart === 0 ? 0 : readItemOffset(rangeStart) + effectivePaddingStartRef.current;
         const rangeEndBottom =
           readItemOffset(rangeEnd) + readItemSize(rangeEnd) + effectivePaddingStartRef.current;
         if (lastScrollOffsetRef.current < rangeStartOff || lastScrollOffsetRef.current > rangeEndBottom) {
-          lastScrollOffsetRef.current =
-            rangeEnd === itemCount - 1 && velocityDpS >= 0
-              ? Math.max(0, effectivePaddingStartRef.current + totalSize - mainViewportRef.current)
-              : Math.max(0, (rangeStartOff + rangeEndBottom) * 0.5 - mainViewportRef.current * 0.5);
+          // Android can deliver the previous window after an instant jump.
+          // Its midpoint must not overwrite a known destination while the
+          // ScrollView is catching up. A drag clears the pending command.
+          const command = pendingScrollCommandRef.current;
+          const pendingJump = Platform.OS === 'android' && command != null &&
+            Math.abs(command.target - lastScrollOffsetRef.current) <= 0.5 &&
+            Date.now() - command.time <= SCROLL_COMMAND_ECHO_MAX_AGE_MS;
+          if (!pendingJump) {
+            lastScrollOffsetRef.current =
+              rangeEnd === itemCount - 1 && velocityDpS >= 0
+                ? Math.max(0, effectivePaddingStartRef.current + totalSize - mainViewportRef.current)
+                : Math.max(0, (rangeStartOff + rangeEndBottom) * 0.5 - mainViewportRef.current * 0.5);
+          }
         }
       }
       store.set(
@@ -4145,10 +4210,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     schema: string;
     hostId: number;
   } | null>(null);
-  const packedNativeRangeRef = useRef<{headEnd: number; tailStart: number}>({
-    headEnd: 0,
-    tailStart: Number.MAX_SAFE_INTEGER,
-  });
+  const packedNativeRangeRef = useRef<PackedTemplateWindow | null>(null);
   const nativeTemplatePressRef = useRef<{
     onPress?: (index: number, action: string) => void;
     onLongPress?: (index: number, action: string) => void;
@@ -4228,6 +4290,8 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       if (count <= 0) return;
       const buf = packNativeTemplateChunk(liveItems, start, count, compiled, nativeTemplate);
       setNativeTemplateData(hostId, start, count, liveCount, false, buf);
+      // A native miss is authoritative, even for a previously uploaded range.
+      packedNativeRangeRef.current = {start, end: start + count, packets: 1};
     },
   );
 
@@ -4250,17 +4314,23 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       const range = packedNativeRangeRef.current;
       if (
         dataSource == null &&
-        ((range.headEnd > 0 && centerIndex + 48 < range.headEnd) ||
-          (range.tailStart < liveCount && centerIndex - 48 >= range.tailStart))
+        range != null &&
+        range.start <= Math.max(0, centerIndex - TEMPLATE_JUMP_MARGIN) &&
+        range.end >= Math.min(liveCount, centerIndex + TEMPLATE_JUMP_MARGIN + 1)
       ) {
         return;
       }
-      const start = Math.max(0, centerIndex - 64);
+      // At the tail the host also looks 64 rows behind the first visible
+      // item (128 for large lists). Cover that lookbehind in this packet so
+      // a follow-up request cannot evict the freshly packed destination.
+      const tailWindow = liveCount > 2048 ? 192 : 128;
+      const start = Math.max(0, Math.min(centerIndex - 64, liveCount - tailWindow));
       const end = Math.min(liveCount, centerIndex + 192);
       const count = end - start;
       if (count <= 0) return;
       const buf = packNativeTemplateChunk(liveItems, start, count, compiled, nativeTemplate);
       setNativeTemplateData(hostId, start, count, liveCount, false, buf);
+      packedNativeRangeRef.current = {start, end, packets: 1};
     },
   );
   const packNativeTemplateAroundIndexRef = useRef(packNativeTemplateAroundIndex);
@@ -4286,7 +4356,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     },
   );
 
-  const syncNativeTemplateEffect = useStableCallback(stableCallbacks, () => {
+  const syncNativeTemplateBindings = useStableCallback(stableCallbacks, () => {
     const hostId = nativeHostIdRef.current;
     if (!nativeTemplateActive || compiledNativeTemplate == null || nativeTemplate == null) {
       if (lastTemplateSchemaRef.current != null && hostId > 0) {
@@ -4294,12 +4364,13 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       }
       lastTemplateSchemaRef.current = null;
       lastTemplateDataRef.current = null;
+      packedNativeRangeRef.current = null;
       return;
     }
     if (hostId <= 0) return;
 
     const schemaJson = compiledNativeTemplate.schemaJson;
-    if (lastTemplateSchemaRef.current !== schemaJson) {
+    if (lastTemplateSchemaRef.current !== schemaJson || lastTemplateDataRef.current?.hostId !== hostId) {
       setNativeTemplateSchema(hostId, schemaJson);
       lastTemplateSchemaRef.current = schemaJson;
     }
@@ -4316,7 +4387,14 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       setNativePressHandler(hostId, nativeTemplatePressForwarder);
     }
     setNativeDataRequestHandler(hostId, handleNativeDataRequest);
+  });
 
+  const syncNativeTemplateEffect = useStableCallback(stableCallbacks, () => {
+    const hostId = nativeHostIdRef.current;
+    if (hostId <= 0 || !nativeTemplateActive || compiledNativeTemplate == null || nativeTemplate == null) {
+      return;
+    }
+    const schemaJson = compiledNativeTemplate.schemaJson;
     const prev = lastTemplateDataRef.current;
     if (
       prev != null &&
@@ -4328,7 +4406,10 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       return;
     }
     lastTemplateDataRef.current = {items, dataVersion, schema: schemaJson, hostId};
-    if (itemCount <= 0) return;
+    if (itemCount <= 0) {
+      packedNativeRangeRef.current = null;
+      return;
+    }
 
     // Fast incremental paths for pure prepend / pure append: avoid re-packing the entire array
     // and avoid resetting DataStore / hiding visible slots during live chat prepends or streams!
@@ -4342,27 +4423,36 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     ) {
       const prevLen = prev.items.length;
       const delta = itemCount - prevLen;
-      if (items[delta] === prev.items[0] && items[itemCount - 1] === prev.items[prevLen - 1]) {
+      // Matching the boundary items alone misses edits inside the shifted
+      // window. Only move cached packets if the whole old sequence survived.
+      if (
+        dataSource == null &&
+        items[delta] === prev.items[0] &&
+        detectFastArraySplice(prev.items, items)?.index === 0
+      ) {
         // Pure prepend of `delta` items at index 0
         shiftNativeTemplateData(hostId, delta, itemCount);
         const packCount = Math.min(delta, 256);
         const buf = packNativeTemplateChunk(items, 0, packCount, compiledNativeTemplate, nativeTemplate);
         setNativeTemplateData(hostId, 0, packCount, itemCount, false, buf);
-        packedNativeRangeRef.current = {
-          headEnd:
-            packedNativeRangeRef.current.headEnd > 0
-              ? packedNativeRangeRef.current.headEnd + delta
-              : packCount,
-          tailStart:
-            packedNativeRangeRef.current.tailStart >= prevLen
-              ? itemCount
-              : packedNativeRangeRef.current.tailStart + delta,
-        };
+        const range = packedNativeRangeRef.current;
+        packedNativeRangeRef.current =
+          range != null && range.start === 0 && packCount === delta &&
+          range.packets < TEMPLATE_WINDOW_PACKETS
+            ? {start: 0, end: range.end + delta, packets: range.packets + 1}
+            : {start: 0, end: packCount, packets: 1};
         return;
       }
-      if (items[0] === prev.items[0] && items[prevLen - 1] === prev.items[prevLen - 1]) {
+      if (dataAnalysis.firstChanged >= prevLen && items[prevLen - 1] === prev.items[prevLen - 1]) {
         // Pure append of `delta` items at the end
-        const packStart = itemCount <= 256 ? prevLen : Math.max(prevLen, itemCount - 256);
+        const range = packedNativeRangeRef.current;
+        // Just beyond the initial slice, bridge a short gap instead of
+        // alternating overlapping head and tail uploads on every append.
+        const packStart =
+          range != null && range.end < prevLen && itemCount - range.end <= TEMPLATE_JUMP_MARGIN &&
+          range.packets < TEMPLATE_WINDOW_PACKETS
+            ? range.end
+            : Math.max(prevLen, itemCount - 256);
         const packCount = itemCount - packStart;
         if (packCount > 0) {
           const buf = packNativeTemplateChunk(
@@ -4374,14 +4464,10 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
           );
           setNativeTemplateData(hostId, packStart, packCount, itemCount, false, buf);
         }
-        if (itemCount <= 256) {
-          packedNativeRangeRef.current = {headEnd: itemCount, tailStart: itemCount};
-        } else {
-          packedNativeRangeRef.current = {
-            headEnd: packedNativeRangeRef.current.headEnd,
-            tailStart: Math.min(packedNativeRangeRef.current.tailStart, packStart),
-          };
-        }
+        packedNativeRangeRef.current =
+          range != null && range.end === packStart && range.packets < TEMPLATE_WINDOW_PACKETS
+            ? {start: range.start, end: itemCount, packets: range.packets + 1}
+            : {start: packStart, end: itemCount, packets: 1};
         return;
       }
     }
@@ -4390,7 +4476,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     if (itemCount <= WINDOW_SLICE) {
       const buf = packNativeTemplateChunk(items, 0, itemCount, compiledNativeTemplate, nativeTemplate);
       setNativeTemplateData(hostId, 0, itemCount, itemCount, true, buf);
-      packedNativeRangeRef.current = {headEnd: itemCount, tailStart: itemCount};
+      packedNativeRangeRef.current = {start: 0, end: itemCount, packets: 1};
       return;
     }
 
@@ -4409,7 +4495,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         nativeTemplate,
       );
       setNativeTemplateData(hostId, tailStart, tailCount, itemCount, true, tailBuf);
-      packedNativeRangeRef.current = {headEnd: 0, tailStart};
+      packedNativeRangeRef.current = {start: tailStart, end: itemCount, packets: 1};
       return;
     }
     if (initIdx != null && initIdx >= WINDOW_SLICE) {
@@ -4417,12 +4503,12 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       const count = Math.min(WINDOW_SLICE, itemCount - start);
       const initBuf = packNativeTemplateChunk(items, start, count, compiledNativeTemplate, nativeTemplate);
       setNativeTemplateData(hostId, start, count, itemCount, true, initBuf);
-      packedNativeRangeRef.current = {headEnd: start === 0 ? count : 0, tailStart: start + count >= itemCount ? start : itemCount};
+      packedNativeRangeRef.current = {start, end: start + count, packets: 1};
       return;
     }
     const headBuf = packNativeTemplateChunk(items, 0, WINDOW_SLICE, compiledNativeTemplate, nativeTemplate);
     setNativeTemplateData(hostId, 0, WINDOW_SLICE, itemCount, true, headBuf);
-    packedNativeRangeRef.current = {headEnd: WINDOW_SLICE, tailStart: itemCount};
+    packedNativeRangeRef.current = {start: 0, end: WINDOW_SLICE, packets: 1};
   });
 
   const userWantsJsScroll = userOnScroll != null || scrollOffsetSharedValue != null;
@@ -4439,6 +4525,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     paddingStart: number;
     mainAxisGap: number;
     drawDistance: number;
+    awaitingScroll?: boolean;
   } | null>(null);
 
   const syncNativeHostConfig = useStableCallback(stableCallbacks, () => {
@@ -4527,6 +4614,36 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         } else {
           lastInPlaceFixedUpdateRef.current = false;
           nativeCarriedInPlaceRef.current = null;
+          const command = pendingScrollCommandRef.current;
+          if (
+            Platform.OS === 'ios' && command != null && dataChanged && !geometryChanged &&
+            dataAnalysis.keysChanged && !dataAnalysis.versionChanged && !mvcpEnabled &&
+            !nativeTemplateActiveRef.current &&
+            itemCount > 0 && mainViewportRef.current > 0 &&
+            Date.now() - command.time <= SCROLL_COMMAND_ECHO_MAX_AGE_MS &&
+            Math.abs(command.target - lastScrollOffsetRef.current) <= 0.5
+          ) {
+            // UIKit can still report the previous position when a filter
+            // replaces data and scrolls in one event. Rebind at the requested
+            // position first, then check the actual offset after Fabric mounts.
+            const offset = command.target - currentPaddingStart;
+            engine.setScrollOffset(offset);
+            reconcilePrewarmSlotsSyncRef.current(indexAtOffset(Math.max(0, offset)));
+            const synced = lastSyncedHostDataRef.current;
+            // A queued update for the previous range may arrive before the
+            // new scroll settles. Its midpoint is not the requested offset.
+            synced.awaitingScroll = true;
+            void waitForLayoutPass().then(() => {
+              synced.awaitingScroll = false;
+              if (
+                nativeHostIdRef.current === hostId && engineRef.current === engine &&
+                lastSyncedHostDataRef.current === synced
+              ) {
+                notifyNativeHostDataCommit(hostId, currentPaddingStart, mainAxisGap);
+              }
+            });
+            return;
+          }
           notifyNativeHostDataCommit(hostId, currentPaddingStart, mainAxisGap);
           if (lastDataRemappedRef.current) {
             lastDataRemappedRef.current = false;
@@ -4546,6 +4663,13 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         }
       } else if (drawDistanceChanged) {
         if (!nativeTemplateActiveRef.current && effectiveDrawDistance > 0) {
+          // Expanding first-paint overscan can overlap an onLoad jump. Keep
+          // the destination pinned until the scroll view has reached it.
+          const target = prewarmFocusRef.current?.targetIndex;
+          if (isPrewarmingRangeRef.current && target != null) {
+            reconcilePrewarmSlotsSyncRef.current(target);
+            return;
+          }
           reconcileInitialSlotsSyncRef.current(engine, true);
         }
         syncNativeHostNow(hostId);
@@ -5056,16 +5180,28 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     handleNativeSlotRebinds,
     handleNativeContentSize,
   ]);
-  // Level 3: Sync opt-in native declarative template schema, container & binary data AFTER host attach!
+  // Attaching the container triggers a native layout. Register it and the
+  // stable handlers only when the host or configuration changes.
+  useLayoutEffect(syncNativeTemplateBindings, [
+    syncNativeTemplateBindings,
+    nativeHostEligible,
+    isHorizontal,
+    scrollDriverKey,
+    nativeTemplateActive,
+    compiledNativeTemplate,
+    resolvedColumns,
+    crossAxisGap,
+  ]);
   useLayoutEffect(syncNativeTemplateEffect, [
     syncNativeTemplateEffect,
+    nativeHostEligible,
+    isHorizontal,
+    scrollDriverKey,
     nativeTemplateActive,
     compiledNativeTemplate,
     items,
     dataVersion,
     itemCount,
-    resolvedColumns,
-    crossAxisGap,
   ]);
   useLayoutEffect(() => {
     const engine = engineRef.current;
