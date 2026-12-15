@@ -35,8 +35,6 @@ describe('hidden list 0x0 measurement protection', () => {
     expect(harness.handle.getItemSize(1)).toBe(140);
     const totalBeforeHide = harness.handle.getTotalSize();
 
-    // Capture the onLayout callbacks of mounted cells before the container collapses to 0x0,
-    // mirroring the native layout pass that delivers 0x0 to the scroller and mounted cells together.
     const cell0 = harness.cellInstances().get(0)!;
     const cell1 = harness.cellInstances().get(1)!;
     const onLayout0 = cell0.findAll((node) => node.type === View && node.props.onLayout != null)[0]
@@ -44,9 +42,7 @@ describe('hidden list 0x0 measurement protection', () => {
     const onLayout1 = cell1.findAll((node) => node.type === View && node.props.onLayout != null)[0]
       .props.onLayout;
 
-    // Hide the list (e.g. inactive tab / display: none -> 0x0 layout)
     harness.layout(0, 0);
-    // Cells report 0x0 while hidden; these must not overwrite known sizes
     act(() => {
       onLayout0({nativeEvent: {layout: {x: 0, y: 0, width: 0, height: 0}}});
       onLayout1({nativeEvent: {layout: {x: 0, y: 0, width: 0, height: 0}}});
@@ -57,7 +53,6 @@ describe('hidden list 0x0 measurement protection', () => {
     expect(harness.handle.getItemSize(1)).toBe(140);
     expect(harness.handle.getTotalSize()).toBe(totalBeforeHide);
 
-    // Reveal the list again and report updated measurements
     harness.layout(400, 600);
     harness.frame();
     harness.measureCell(0, 160);
@@ -79,7 +74,6 @@ describe('hidden list 0x0 measurement protection', () => {
     harness.measureCell(0, 0);
     harness.frame();
     expect(harness.handle.getItemSize(0)).toBe(0);
-    // Unmeasured rows stay at the positive estimate
     expect(harness.handle.getItemSize(20)).toBe(100);
   });
 
@@ -96,11 +90,9 @@ describe('hidden list 0x0 measurement protection', () => {
     harness.frame();
     expect(harness.handle.getItemSize(0)).toBe(150);
 
-    // Collapse while hidden, then reveal at a rotated cross-axis width (600 != 400)
     harness.layout(0, 0);
     harness.layout(600, 400);
     harness.frame();
-    // Cross-axis change invalidates old measurements back to estimate until remeasured
     expect(harness.handle.getItemSize(0)).toBe(100);
   });
 });

@@ -10,14 +10,14 @@ namespace {
 using margelo::nitro::nitrolist::EngineRegistry;
 using margelo::nitro::nitrolist::SlotDelta;
 
-} // namespace
+}
 
 extern "C" {
 
 JNIEXPORT jint JNICALL
 Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeOnScroll(
     JNIEnv* env,
-    jobject /* thiz */,
+    jobject,
     jlong engineId,
     jdouble absoluteOffsetDp,
     jdouble velocityDpS,
@@ -79,7 +79,7 @@ Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeOnScroll(
 JNIEXPORT jboolean JNICALL
 Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeApplySlotSizes(
     JNIEnv* env,
-    jobject /* thiz */,
+    jobject,
     jlong engineId,
     jintArray slotIds,
     jdoubleArray sizesDp,
@@ -136,7 +136,7 @@ Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeApplySlotSizes(
 JNIEXPORT jint JNICALL
 Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeReadTransforms(
     JNIEnv* env,
-    jobject /* thiz */,
+    jobject,
     jlong engineId,
     jdoubleArray outOffsetsDp,
     jintArray outMeta,
@@ -191,8 +191,8 @@ Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeReadTransforms(
 
 JNIEXPORT void JNICALL
 Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeSetSlotViewTag(
-    JNIEnv* /* env */,
-    jobject /* thiz */,
+    JNIEnv*,
+    jobject,
     jlong engineId,
     jint slotId,
     jint viewTag,
@@ -205,8 +205,8 @@ Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeSetSlotViewTag(
 
 JNIEXPORT void JNICALL
 Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeUnregisterSlotView(
-    JNIEnv* /* env */,
-    jobject /* thiz */,
+    JNIEnv*,
+    jobject,
     jlong engineId,
     jint slotId) {
   auto state = EngineRegistry::instance().find(static_cast<int64_t>(engineId));
@@ -217,8 +217,8 @@ Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeUnregisterSlotView(
 
 JNIEXPORT void JNICALL
 Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeSetSlotMeasures(
-    JNIEnv* /* env */,
-    jobject /* thiz */,
+    JNIEnv*,
+    jobject,
     jlong engineId,
     jint slotId,
     jboolean measures) {
@@ -230,8 +230,8 @@ Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeSetSlotMeasures(
 
 JNIEXPORT void JNICALL
 Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeSetMvcpEnabled(
-    JNIEnv* /* env */,
-    jobject /* thiz */,
+    JNIEnv*,
+    jobject,
     jlong engineId,
     jboolean enabled) {
   auto state = EngineRegistry::instance().find(static_cast<int64_t>(engineId));
@@ -242,8 +242,8 @@ Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeSetMvcpEnabled(
 
 JNIEXPORT void JNICALL
 Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeUpdateHostGeometry(
-    JNIEnv* /* env */,
-    jobject /* thiz */,
+    JNIEnv*,
+    jobject,
     jlong engineId,
     jdouble paddingStartDp,
     jdouble mainAxisGapDp) {
@@ -255,8 +255,8 @@ Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeUpdateHostGeometry(
 
 JNIEXPORT void JNICALL
 Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeOnMomentumEnd(
-    JNIEnv* /* env */,
-    jobject /* thiz */,
+    JNIEnv*,
+    jobject,
     jlong engineId,
     jdouble absoluteOffsetDp) {
   auto state = EngineRegistry::instance().find(static_cast<int64_t>(engineId));
@@ -267,8 +267,8 @@ Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeOnMomentumEnd(
 
 JNIEXPORT jboolean JNICALL
 Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeIsPrewarmActive(
-    JNIEnv* /* env */,
-    jobject /* thiz */,
+    JNIEnv*,
+    jobject,
     jlong engineId) {
   auto state = EngineRegistry::instance().find(static_cast<int64_t>(engineId));
   return (state != nullptr && state->isJsPrewarmActive()) ? JNI_TRUE : JNI_FALSE;
@@ -277,7 +277,7 @@ Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeIsPrewarmActive(
 JNIEXPORT jint JNICALL
 Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeReadTemplateSlots(
     JNIEnv* env,
-    jobject /* thiz */,
+    jobject,
     jlong engineId,
     jdoubleArray outOffsetsDp,
     jintArray outInfo,
@@ -323,4 +323,4 @@ Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeReadTemplateSlots(
   return static_cast<jint>(count);
 }
 
-} // extern "C"
+}

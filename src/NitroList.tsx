@@ -294,8 +294,6 @@ const ADAPTIVE_EXIT_DP_S = 1000;
 const ADAPTIVE_EXIT_DELAY_MS = 250;
 const ENGINE_MEMORY_REPORT_MIN_ITEMS = 4096;
 
-// The smaller native store fits 32 packets. Keep only the latest contiguous window:
-// replacing an overlapping packet can discard its entire range on the native side.
 const TEMPLATE_WINDOW_PACKETS = 32;
 const TEMPLATE_JUMP_MARGIN = 48;
 type PackedTemplateWindow = {start: number; end: number; packets: number};
@@ -749,8 +747,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   } | null>(null);
   const columnLayout = useMemo(() => {
     if (resolvedColumns <= 1 || itemCount === 0) return null;
-    // Regular multi-column grids in sparse mode compute col = i % cols and span = 1 in O(1)
-    // without allocating O(N) spans/colOf/rowStarts arrays.
     if (sparseLayoutActive && !hasItemLayoutOverride) return null;
     const cached = columnLayoutCacheRef.current;
     const reusable =
@@ -1716,8 +1712,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     scheduleIdleReserveRef.current();
     const hybrid = hybridRef.current;
     if (nativeHostEligible && nativeHostIdRef.current > 0) {
-      // C++ setEstimatesFrozen(false) computes & atomically queues the exact native MVCP shift
-      // under stateMutex using the true native scroll offset, preventing stale-offset jumps.
       releaseEstimateFreeze();
       flushDeferredSlotOffsetsRef.current();
       syncNativeHostNow(nativeHostIdRef.current);
@@ -2387,9 +2381,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
           reset && invalidateFrom >= 0 && dataAnalysis.keysChanged && itemCount > 0 &&
           !mvcpEnabled && !nativeTemplateActiveRef.current
         ) {
-          // SlotPool.reset() invalidated every binding. Without an anchor to
-          // preserve, wait for the new generations instead of rendering the
-          // replacement data at the old indices before the native rebind.
           slotStoreRef.current?.applyMutations([{type: 'reset'}], itemCount);
         }
         lastDataRemappedRef.current = false;
@@ -2959,7 +2950,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       }
       if (nativeHostEligible && nativeHostIdRef.current > 0) {
         if (lastDataRemappedRef.current) {
-          // C++ updateData(remap) already computed & atomically queued the exact MVCP shift under stateMutex.
           syncNativeHostNow(nativeHostIdRef.current);
         } else {
           applyNativeHostMvcpShift(nativeHostIdRef.current, executable);
@@ -3194,9 +3184,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
   const setEngineViewport = useStableCallback(stableCallbacks, (width: number, height: number) => {
     const cross = isHorizontalRef.current ? height : width;
     if (width <= 0 || height <= 0) {
-      // List is collapsed/hidden (e.g. inactive tab or display: 'none'). Keep previous
-      // cross-axis constraints and measured sizes intact so revealing at the same width
-      // does not wipe measurements; rotation while hidden is still detected on reveal.
       hybridRef.current?.setViewport(width, height);
       if (NITRO_LIST_PERF_COMPILED && hybridRef.current) NitroListPerfMonitor.recordJsiCall();
       return;
@@ -3315,14 +3302,9 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         await waitForLayoutPass();
         return;
       }
-      // A later scroll can supersede this one, and unmount disposes the Nitro object
-      // synchronously. Never read the captured engine after either transition.
       const commandId = scrollCommandIdRef.current;
       const isCurrent = () =>
         engineRef.current === engine && scrollCommandIdRef.current === commandId;
-      // A native template measures its own cells without a React row commit.
-      // Wait for missing measurements below and for Fabric only when the
-      // container changes. A new append can arrive in less than two frames.
       const nativeTail =
         Platform.OS === 'ios' && nativeTemplateActiveRef.current &&
         prewarmFocusRef.current?.targetIndex === itemCountRef.current - 1;
@@ -3434,9 +3416,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       nativeHostIdRef.current > 0 &&
       mainViewportRef.current > 0 && itemCountRef.current > 0 && engineRef.current != null
     ) {
-      // Native templates already have the new fields at commit time. Start
-      // measuring the tail now, before another append can cancel this jump.
-      // A measured window can use the same direct path as maintainScrollAtEnd.
       dataJustChangedRef.current = false;
       invalidateLayoutCache();
       return followEnd(false);
@@ -3567,8 +3546,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     const committed = committedRangeRef.current;
     if (committed.end < committed.start) return;
     if (nativeHostEligibleRef.current) {
-      // Wait two animation frames so Frame 1 mounts & presents ONLY the visible viewport
-      // before expanding drawDistance overscan on Frame 2 (avoids piling overscan onto Frame 1).
       expandDrawDistanceRafRef.current = requestAnimationFrame(() => {
         expandDrawDistanceRafRef.current = null;
         expandDrawDistanceRaf2Ref.current = requestAnimationFrame(() => {
@@ -3705,7 +3682,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     },
   );
 
-  // Level 1 + Level 2: Native Host + Delta SlotStore + Native Image Prefetch
   const slotStoreRef = useRef<SlotStore | null>(null);
   if (slotStoreRef.current == null) slotStoreRef.current = new SlotStore();
   const slotStore = slotStoreRef.current;
@@ -3765,8 +3741,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     if (pendingOffsetSyncRef.current) return;
     const hostId = nativeHostIdRef.current;
     if (hostId <= 0) return;
-    // On Android, slot view OnLayoutChangeListener already measures & repositions synchronously
-    // during performLayout(); skip extra JSI syncNow wakes while actively scrolling.
     if (Platform.OS === 'android' && isNativeActivelyScrolling()) return;
     pendingOffsetSyncRef.current = true;
     syncNativeHostNow(hostId);
@@ -3882,16 +3856,11 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         !userWantsJsScrollRef.current && rangeEnd >= rangeStart &&
         !lastSyncedHostDataRef.current?.awaitingScroll
       ) {
-        // A visible list header can legitimately put the viewport before
-        // item zero. Do not replace a known scroll position with an estimate.
         const rangeStartOff =
           rangeStart === 0 ? 0 : readItemOffset(rangeStart) + effectivePaddingStartRef.current;
         const rangeEndBottom =
           readItemOffset(rangeEnd) + readItemSize(rangeEnd) + effectivePaddingStartRef.current;
         if (lastScrollOffsetRef.current < rangeStartOff || lastScrollOffsetRef.current > rangeEndBottom) {
-          // Android can deliver the previous window after an instant jump.
-          // Its midpoint must not overwrite a known destination while the
-          // ScrollView is catching up. A drag clears the pending command.
           const command = pendingScrollCommandRef.current;
           const pendingJump = Platform.OS === 'android' && command != null &&
             Math.abs(command.target - lastScrollOffsetRef.current) <= 0.5 &&
@@ -4002,8 +3971,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       if (initialReconcileBufRef.current == null) {
         initialReconcileBufRef.current = new Int32Array(NitroModules.createNativeArrayBuffer(512 * 4));
       }
-      // For unmeasured dynamic lists before real layout, mount FIRST_PAINT_ITEMS (3) first so
-      // C++ learns the true measured item height on Frame 1 before admitting offscreen rows.
       const initialBudget =
         !hasMeasuredViewport &&
         getFixedItemSize == null &&
@@ -4196,7 +4163,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     },
   );
 
-  // Level 3: Opt-in zero-JS native declarative template compiler & chunked binary uploader
   const compiledNativeTemplate = useMemo<CompiledNativeTemplate | null>(
     () => (nativeTemplateActive && nativeTemplate != null ? compileNativeTemplate(nativeTemplate) : null),
     [nativeTemplateActive, nativeTemplate],
@@ -4290,7 +4256,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       if (count <= 0) return;
       const buf = packNativeTemplateChunk(liveItems, start, count, compiled, nativeTemplate);
       setNativeTemplateData(hostId, start, count, liveCount, false, buf);
-      // A native miss is authoritative, even for a previously uploaded range.
       packedNativeRangeRef.current = {start, end: start + count, packets: 1};
     },
   );
@@ -4320,9 +4285,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       ) {
         return;
       }
-      // At the tail the host also looks 64 rows behind the first visible
-      // item (128 for large lists). Cover that lookbehind in this packet so
-      // a follow-up request cannot evict the freshly packed destination.
       const tailWindow = liveCount > 2048 ? 192 : 128;
       const start = Math.max(0, Math.min(centerIndex - 64, liveCount - tailWindow));
       const end = Math.min(liveCount, centerIndex + 192);
@@ -4411,8 +4373,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       return;
     }
 
-    // Fast incremental paths for pure prepend / pure append: avoid re-packing the entire array
-    // and avoid resetting DataStore / hiding visible slots during live chat prepends or streams!
     if (
       prev != null &&
       !dataAnalysis.versionChanged &&
@@ -4423,14 +4383,11 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     ) {
       const prevLen = prev.items.length;
       const delta = itemCount - prevLen;
-      // Matching the boundary items alone misses edits inside the shifted
-      // window. Only move cached packets if the whole old sequence survived.
       if (
         dataSource == null &&
         items[delta] === prev.items[0] &&
         detectFastArraySplice(prev.items, items)?.index === 0
       ) {
-        // Pure prepend of `delta` items at index 0
         shiftNativeTemplateData(hostId, delta, itemCount);
         const packCount = Math.min(delta, 256);
         const buf = packNativeTemplateChunk(items, 0, packCount, compiledNativeTemplate, nativeTemplate);
@@ -4444,10 +4401,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         return;
       }
       if (dataAnalysis.firstChanged >= prevLen && items[prevLen - 1] === prev.items[prevLen - 1]) {
-        // Pure append of `delta` items at the end
         const range = packedNativeRangeRef.current;
-        // Just beyond the initial slice, bridge a short gap instead of
-        // alternating overlapping head and tail uploads on every append.
         const packStart =
           range != null && range.end < prevLen && itemCount - range.end <= TEMPLATE_JUMP_MARGIN &&
           range.packets < TEMPLATE_WINDOW_PACKETS
@@ -4480,8 +4434,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       return;
     }
 
-    // Windowed lazy packing: pack ONLY the active 256-item viewport window synchronously (~0.3ms);
-    // any other slice is pulled on-demand via `setNativeDataRequestHandler` or `packNativeTemplateAroundIndex`!
     const startAtEnd = Boolean(alignItemsAtEnd || initialScrollAtEnd || maintainScrollAtEnd);
     const initIdx = initialTargetRef.current?.index;
     if (startAtEnd) {
@@ -4577,21 +4529,15 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       );
       if (dataChanged || geometryChanged) {
         if (nativeTemplateActiveRef.current && dataChanged && !geometryChanged) {
-          // Defer UI-thread sync until syncNativeTemplateEffect (next layout effect in the same
-          // commit) shifts/uploads the updated DataStore chunks so C++ indices never race ahead!
           lastDataRemappedRef.current = false;
           lastInPlaceFixedUpdateRef.current = false;
           nativeCarriedInPlaceRef.current = null;
         } else if (lastDataRemappedRef.current && !geometryChanged) {
-          // Key-preserving remap (prepend/shift): untouched slots keep identical heights & items;
-          // syncNativeHostNow drains the atomic C++ MVCP shift without forcing full re-measurement!
           lastDataRemappedRef.current = false;
           lastInPlaceFixedUpdateRef.current = false;
           nativeCarriedInPlaceRef.current = null;
           syncNativeHostNow(hostId);
         } else if (lastInPlaceFixedUpdateRef.current && !geometryChanged) {
-          // Fixed-size in-place update or tail append: existing slots keep identical geometry &
-          // generations; refresh React content in-place without hiding onscreen views!
           lastInPlaceFixedUpdateRef.current = false;
           nativeCarriedInPlaceRef.current = null;
           slotStore.bumpAllActiveSlots(readItemOffset);
@@ -4601,9 +4547,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
           !nativeCarriedInPlaceRef.current.engineUpdated &&
           !geometryChanged
         ) {
-          // Dynamic in-place update of already-measured active slot(s) (e.g. streaming chat):
-          // preserve C++ measured state & kMeasuredUnstable protection, re-render ONLY the
-          // changed active slot(s), and let the slot view's native layout listener measure growth.
           const carried = nativeCarriedInPlaceRef.current;
           nativeCarriedInPlaceRef.current = null;
           lastInPlaceFixedUpdateRef.current = false;
@@ -4623,15 +4566,10 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
             Date.now() - command.time <= SCROLL_COMMAND_ECHO_MAX_AGE_MS &&
             Math.abs(command.target - lastScrollOffsetRef.current) <= 0.5
           ) {
-            // UIKit can still report the previous position when a filter
-            // replaces data and scrolls in one event. Rebind at the requested
-            // position first, then check the actual offset after Fabric mounts.
             const offset = command.target - currentPaddingStart;
             engine.setScrollOffset(offset);
             reconcilePrewarmSlotsSyncRef.current(indexAtOffset(Math.max(0, offset)));
             const synced = lastSyncedHostDataRef.current;
-            // A queued update for the previous range may arrive before the
-            // new scroll settles. Its midpoint is not the requested offset.
             synced.awaitingScroll = true;
             void waitForLayoutPass().then(() => {
               synced.awaitingScroll = false;
@@ -4663,8 +4601,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         }
       } else if (drawDistanceChanged) {
         if (!nativeTemplateActiveRef.current && effectiveDrawDistance > 0) {
-          // Expanding first-paint overscan can overlap an onLoad jump. Keep
-          // the destination pinned until the scroll view has reached it.
           const target = prewarmFocusRef.current?.targetIndex;
           if (isPrewarmingRangeRef.current && target != null) {
             reconcilePrewarmSlotsSyncRef.current(target);
@@ -4871,7 +4807,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     effectiveDrawDistance, isHorizontal, resolvedColumns, columnLayout,
     onDataMaybeChanged, itemTypes, rearmMountedCells]);
 
-  // Incremental O(log B) subscription for `dataSource` mutations without O(N) diffing.
   const applyDataSourceBatch = useStableCallback(
     stableCallbacks,
     (source: NitroListDataSource<T>, batch: DataSourceMutationBatch) => {
@@ -5022,7 +4957,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
               updStart <= vis.end + 16 &&
               updStart + updCount >= vis.start - 16;
             if (updCount > 0 && updCount <= 16 && inActiveWindow) {
-              // Fast live field-patch path (< 0.1ms, 0 chunk repacks, preserves layout when requested!)
               const patches: NativeTemplateFieldPatch[] = [];
               for (let k = 0; k < updCount; k++) {
                 const idx = updStart + k;
@@ -5084,7 +5018,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
           setDataSourceState({source, revision: nextRev, length: nextLen, view: nextView});
         }
       } else {
-        // JS path (NitroListCells): re-arm invalidated cell measurements and refresh visible window.
         for (const record of cellBridgeRef.current.cells) {
           if (validated.isReset) {
             record.rearm = true;
@@ -5132,7 +5065,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
 
   useEffect(() => {
     if (dataSource == null) return;
-    // Catch-up if source mutated between render and effect subscription.
     const liveRev = dataSource.getRevision();
     const liveLen = Math.max(0, Math.trunc(dataSource.getLength()));
     if (
@@ -5151,7 +5083,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       applyDataSourceBatch(dataSource, batch);
     });
   }, [dataSource, applyDataSourceBatch]);
-  // Sync slot/sticky/MVCP configuration AFTER engine creation & onDataMaybeChanged (remap/MVCP)!
   useLayoutEffect(syncNativeHostConfig, [
     syncNativeHostConfig,
     nativeHostEligible,
@@ -5171,7 +5102,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     resolvedPreventBlankingMaxHoldMs,
     slotStore,
   ]);
-  // Attach Native Host & synchronously reconcile initial first-viewport slots BEFORE first paint!
   useLayoutEffect(attachNativeHostEffect, [
     attachNativeHostEffect,
     nativeHostEligible,
@@ -5180,8 +5110,6 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     handleNativeSlotRebinds,
     handleNativeContentSize,
   ]);
-  // Attaching the container triggers a native layout. Register it and the
-  // stable handlers only when the host or configuration changes.
   useLayoutEffect(syncNativeTemplateBindings, [
     syncNativeTemplateBindings,
     nativeHostEligible,

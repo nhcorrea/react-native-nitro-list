@@ -56,4 +56,4 @@ public:
   void clearNativeTemplate(double hostId) override;
 };
 
-} // namespace margelo::nitro::nitrolist
+}

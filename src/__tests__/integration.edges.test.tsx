@@ -109,14 +109,12 @@ describe('edge callbacks integration', () => {
     await harness.settle(50);
     onStartReached.mockClear();
 
-    // Move into interior far from both edges (total=5000, viewport=600, thresholds=300 => safe band 300..4100).
     harness.scroll(500);
     harness.scroll(1500);
     harness.scroll(3500);
     expect(onEndReached).not.toHaveBeenCalled();
     expect(onStartReached).not.toHaveBeenCalled();
 
-    // Widening onEndReachedThreshold to 2.0 (1200dp => cutoff 3200) must fire immediately at scrollY=3500.
     harness.update({onEndReachedThreshold: 2.0});
     await harness.settle(50);
     expect(onEndReached).toHaveBeenCalledTimes(1);

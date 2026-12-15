@@ -44,16 +44,13 @@ function formatBlockquote(label: string, inner: string): string {
 function transformMdxProse(prose: string): string {
   let out = prose;
 
-  // Strip MDX ESM imports at top of prose blocks
   out = out.replace(/^\s*import\s+[\s\S]*?\s+from\s+['"][^'"]+['"];?\s*$/gm, '');
   out = out.replace(/^\s*import\s+['"][^'"]+['"];?\s*$/gm, '');
 
-  // Convert simple HTML formatting tags used inside MDX callouts to Markdown
   out = out.replace(/<(?:strong|b)>([\s\S]*?)<\/(?:strong|b)>/g, '**$1**');
   out = out.replace(/<(?:em|i)>([\s\S]*?)<\/(?:em|i)>/g, '*$1*');
   out = out.replace(/<code>([\s\S]*?)<\/code>/g, '`$1`');
 
-  // Convert <LinkCard ... /> (possibly multi-line)
   out = out.replace(/<LinkCard\b([\s\S]*?)\/>/g, (_match, attrs: string) => {
     const title = getAttr(attrs, 'title') ?? 'Documentation';
     const href = getAttr(attrs, 'href') ?? '/';
@@ -64,7 +61,6 @@ function transformMdxProse(prose: string): string {
       : `- [${title}](${resolvedHref})`;
   });
 
-  // Convert <Aside ...>...</Aside>
   out = out.replace(
     /<Aside\b([^>]*)>([\s\S]*?)<\/Aside>/g,
     (_match, attrs: string, inner: string) => {
@@ -75,7 +71,6 @@ function transformMdxProse(prose: string): string {
     }
   );
 
-  // Convert <TabItem label="...">...</TabItem> (dedent inner indented code fences cleanly)
   out = out.replace(
     /<TabItem\b([^>]*)>([\s\S]*?)<\/TabItem>/g,
     (_match, attrs: string, inner: string) => {
@@ -89,7 +84,6 @@ function transformMdxProse(prose: string): string {
     }
   );
 
-  // Convert <Card title="...">...</Card>
   out = out.replace(
     /<Card\b([^>]*)>([\s\S]*?)<\/Card>/g,
     (_match, attrs: string, inner: string) => {
@@ -98,10 +92,8 @@ function transformMdxProse(prose: string): string {
     }
   );
 
-  // Strip structural Starlight container tags while keeping inner content
   out = out.replace(/<\/?(?:Tabs|CardGrid|Steps|div|section|span)\b[^>]*>/g, '');
 
-  // Strip any leftover PascalCase MDX component tags outside fenced code blocks
   out = out.replace(/<\/?[A-Z][A-Za-z0-9]*(?:\s+[\s\S]*?)?\/?>/g, '');
 
   return out;
@@ -110,8 +102,6 @@ function transformMdxProse(prose: string): string {
 export function mdxToCleanMarkdown(rawBody: string | undefined): string {
   if (!rawBody) return '';
 
-  // Temporarily mask fenced code blocks and inline code spans so tags spanning across code blocks
-  // (like <Tabs>/<TabItem> and <Aside>) still transform cleanly while JSX inside code stays intact.
   const codeTokens: string[] = [];
   const masked = rawBody.replace(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g, (match) => {
     const token = `__NITRO_CODE_TOKEN_${codeTokens.length}__`;

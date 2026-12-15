@@ -67,7 +67,6 @@ export function createImagePrefetcher<T>(): ImagePrefetcher<T> {
 
     if (direction === 0) direction = 1;
 
-    // Cancel stale in-flight fetches immediately when scroll direction reverses!
     if (lastDirection !== 0 && direction !== lastDirection) {
       cancelNitroListImagePrefetch();
     }

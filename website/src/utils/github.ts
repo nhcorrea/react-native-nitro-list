@@ -2,7 +2,6 @@ import { GITHUB_REPO } from '../config/site';
 
 let cachedBuildStars: Promise<number | null> | null = null;
 
-/** Format a GitHub star count compactly (e.g. 950 -> "950", 1240 -> "1.2k"). */
 export function formatStarCount(count: number): string {
   const safe = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
   if (safe < 1000) return String(safe);
@@ -40,9 +39,6 @@ async function fetchBuildTimeStars(): Promise<number | null> {
   }
 }
 
-/**
- * Resolve repository stars once per build without failing offline/rate-limited builds.
- */
 export function getBuildTimeStars(): Promise<number | null> {
   if (!cachedBuildStars) {
     cachedBuildStars = fetchBuildTimeStars();

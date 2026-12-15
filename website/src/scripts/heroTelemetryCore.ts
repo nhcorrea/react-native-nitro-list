@@ -25,7 +25,6 @@ function hash2d(x: number, y: number, seed = 0): number {
   return n - Math.floor(n);
 }
 
-/** Constant-speed seamless loop telemetry state with a gentle 12-second periodic apex sway. */
 export function computeTelemetryState(timeSec: number): TelemetryState {
   const cycle = 12.0;
   const phase = ((timeSec % cycle) + cycle) % cycle;
@@ -44,12 +43,10 @@ export function computeTelemetryState(timeSec: number): TelemetryState {
 function estimateCarDepthZ(u: number, v: number, isWhiteBlade: boolean): number {
   const dxCenter = Math.abs(u - 0.5);
 
-  // Rear wing and upper airbox arch sit furthest back
   if (v < 0.27 && dxCenter < 0.24) {
     return -0.34 + 0.14 * (v / 0.27);
   }
 
-  // Central pointed V-nose cone projects strongly toward the camera
   if (dxCenter < 0.145 && v >= 0.23 && v <= 0.91) {
     const vProgress = clamp((v - 0.23) / (0.91 - 0.23), 0, 1);
     const wedge = 1.0 - clamp(dxCenter / 0.145, 0, 1);
@@ -57,24 +54,20 @@ function estimateCarDepthZ(u: number, v: number, isWhiteBlade: boolean): number 
     return isWhiteBlade ? Math.max(baseNose, 0.18 + 0.26 * vProgress) : baseNose;
   }
 
-  // Twin-element front wing sweeps forward near the center splitter
   if (v > 0.66) {
     const centerBias = 1.0 - clamp(dxCenter / 0.5, 0, 1);
     return 0.16 + 0.22 * centerBias;
   }
 
-  // Front slick tires curve outward near the leading tread
   if ((u < 0.23 || u > 0.77) && v >= 0.29 && v <= 0.72) {
     const tireMidU = u < 0.5 ? 0.14 : 0.86;
     const crown = 1.0 - clamp(Math.abs(u - tireMidU) / 0.09, 0, 1);
     return 0.05 + 0.14 * crown;
   }
 
-  // Sidepods, air intakes, and suspension arms
   return -0.06 + 0.12 * clamp(1.0 - dxCenter * 1.4, 0, 1);
 }
 
-/** Samples opaque silhouette pixels and Sobel contours from the F1 artwork into 3D particle buffers. */
 export function extractCarParticles(imageData: ImageData): ParticleBufferSet {
   const { width, height, data } = imageData;
   const lum = new Float32Array(width * height);
@@ -86,7 +79,6 @@ export function extractCarParticles(imageData: ImageData): ParticleBufferSet {
     lum[i] = luma * alpha + 0.18 * alpha;
   }
 
-  // Pre-allocate upper bound then trim to exact emitted particle count
   const maxParticles = Math.min(11500, width * height);
   const posSize = new Float32Array(maxParticles * 4);
   const colorAlpha = new Float32Array(maxParticles * 4);
@@ -106,7 +98,6 @@ export function extractCarParticles(imageData: ImageData): ParticleBufferSet {
       const b = data[off + 2]! / 255;
       const rawLuma = r * 0.299 + g * 0.587 + b * 0.114;
 
-      // 3x3 Sobel edge detection combining luminance and silhouette alpha
       const tl = lum[(y - 1) * width + (x - 1)]!;
       const t = lum[(y - 1) * width + x]!;
       const tr = lum[(y - 1) * width + (x + 1)]!;
@@ -133,7 +124,6 @@ export function extractCarParticles(imageData: ImageData): ParticleBufferSet {
       const rand = hash2d(x, y, 1);
       const rand2 = hash2d(x, y, 2);
 
-      // Keep crisp contours and white nose blade dense, thin interior carbon/red pixels
       let keepProb = 0.24;
       if (isWhiteBlade) keepProb = 0.85;
       else if (isEdge) keepProb = 0.92;
@@ -161,7 +151,6 @@ export function extractCarParticles(imageData: ImageData): ParticleBufferSet {
         cb = 0.97;
         calpha = 0.92;
       } else if (isEdge && (Math.abs(nx) > 0.58 || ny < -0.32 || v < 0.26) && hash2d(x, y, 3) < 0.16) {
-        // Detached wingtip & tire shoulder vortex trail sparks
         kind = 2;
         size = 2.0 + rand2 * 1.8;
         cr = isDarkCarbon ? 0.92 : 1.0;
@@ -169,7 +158,6 @@ export function extractCarParticles(imageData: ImageData): ParticleBufferSet {
         cb = isDarkCarbon ? 0.78 : 0.3;
         calpha = 0.88;
       } else if (isEdge && isDarkCarbon) {
-        // Crisp chrome-silver silhouette outline along carbon tires and endplates
         size = 2.1 + rand2 * 1.5;
         cr = 0.84;
         cg = 0.87;
@@ -188,7 +176,6 @@ export function extractCarParticles(imageData: ImageData): ParticleBufferSet {
         cb = 0.16 + 0.2 * coralMix;
         calpha = 0.55 + 0.25 * rand;
       } else {
-        // Dark carbon subtle gunmetal twinkle
         size = 1.5 + rand2 * 1.1;
         cr = 0.36;
         cg = 0.38;
@@ -224,7 +211,6 @@ export function extractCarParticles(imageData: ImageData): ParticleBufferSet {
   };
 }
 
-/** Generates ~4,800 Astra-style curved-horizon starlight and perspective slipstream particles. */
 export function createCosmosParticles(count = 4800): ParticleBufferSet {
   const safeCount = Math.max(500, Math.floor(count));
   const posSize = new Float32Array(safeCount * 4);
@@ -247,7 +233,6 @@ export function createCosmosParticles(count = 4800): ParticleBufferSet {
     let kind: number;
 
     if (!isSlipstream) {
-      // Kind 3: Astra curved galaxy horizon canopy + sparse high field stars
       kind = 3;
       x = (r1 * 2 - 1) * 1.18;
       const domeArc = -0.18 - 0.36 * x * x;
@@ -262,7 +247,6 @@ export function createCosmosParticles(count = 4800): ParticleBufferSet {
       size = inDenseBelt ? 1.3 + r5 * 2.4 : 1.1 + r5 * 2.0;
       alpha = inDenseBelt ? 0.32 + 0.52 * r3 : 0.16 + 0.4 * r4;
     } else {
-      // Kind 4: Forward perspective slipstream particles rushing from behind the car
       kind = 4;
       const angle = (r1 * 2 - 1) * Math.PI;
       const ringRadius = 0.24 + r2 * 0.95;
@@ -273,7 +257,6 @@ export function createCosmosParticles(count = 4800): ParticleBufferSet {
       alpha = 0.4 + 0.5 * r5;
     }
 
-    // Palette split: ~55% starlight white/pale silver, ~30% crimson/scarlet, ~15% warm amber-coral
     let cr: number;
     let cg: number;
     let cb: number;

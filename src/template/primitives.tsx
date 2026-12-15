@@ -202,18 +202,15 @@ export interface NitroListPathProps {
 }
 
 export interface NitroListDrawProps {
-  /** Compact base64 `'NLD1'` op stream produced by `NitroListDrawWriter` / `buildNitroListDrawOps`. */
   ops: string;
   cullOffscreen?: boolean;
   style?: StyleProp<NitroListBoxStyle>;
 }
 
 export interface NitroListIslandProps {
-  /** Unique identifier of this island within the row template. */
   id: string;
   hydrate?: NativeTemplateIslandHydrate;
   dragAxes?: NativeTemplateDragAxes;
-  /** Native-compilable fallback subtree painted at 60fps during fling / before hydration. */
   fallback?: React.ReactElement;
   style?: StyleProp<NitroListBoxStyle>;
   children?: React.ReactNode;

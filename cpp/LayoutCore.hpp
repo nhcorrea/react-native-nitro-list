@@ -33,7 +33,6 @@ public:
 
   void setSparseMode(bool enabled);
   bool isSparseMode();
-  // Applies packed 4-int mutation ops: [opCode, arg1, arg2, arg3]. Returns true if layout changed.
   bool applyMutations(const int32_t* ops, int32_t opCount);
 
   bool setEstimate(double value);
@@ -176,7 +175,6 @@ private:
   bool sparseMode_ = false;
   SparseRowLayout sparseLayout_;
   std::unordered_map<int32_t, uint16_t> sparseTypes_;
-  // Tracks kMeasuredResized (2) and kMeasuredUnstable (3) only; single measurements live in sparseLayout_.
   std::unordered_map<int32_t, uint8_t> sparseMeasuredState_;
 
   std::vector<float> sizes_;

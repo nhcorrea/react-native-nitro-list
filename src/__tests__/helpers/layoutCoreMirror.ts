@@ -201,7 +201,6 @@ export class LayoutCoreMirror {
     if (row <= 0 || rows <= 0) return 0;
     if (row >= rows) return this.totalSize;
     const est = this.estimateForType(0);
-    // Find number of sparseRowKeys < row
     let lo = 0;
     let hi = this.sparseRowKeys.length;
     while (lo < hi) {
@@ -335,7 +334,6 @@ export class LayoutCoreMirror {
       }
       return changed;
     }
-    // Dense fallback
     for (let k = 0; k < opCount; k++) {
       const code = ops[k * 4];
       const a = ops[k * 4 + 1];

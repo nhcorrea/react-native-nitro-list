@@ -1,17 +1,3 @@
-/**
- * `@nhcorrea/react-native-nitro-list/template`
- *
- * Strictly typed, native-compilable React Native primitives (`NitroList.View`, `NitroList.Text`,
- * `NitroList.Image`, `NitroList.Pressable`, `NitroList.Gradient`, `NitroList.Path`,
- * `NitroList.Draw`, `NitroList.Island` — also available as named exports `NitroListView`,
- * `NitroListText`, etc.) plus the zero-allocation `NitroListDrawWriter` binary DisplayList encoder.
- *
- * - With `@nhcorrea/react-native-nitro-list/babel`: compiles directly into zero-JS native HWUI
- *   `RenderNode` / iOS `NLTemplateCanvasCell` templates at build time.
- * - Without Babel (Jest, Web, Expo Go, fallback): renders standard React Native primitives with
- *   identical layout & props so your code works everywhere out of the box.
- */
-
 export {
   DRAW_MODE_CLOSE,
   DRAW_MODE_FILL,

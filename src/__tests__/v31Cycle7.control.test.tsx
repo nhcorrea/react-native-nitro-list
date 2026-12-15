@@ -99,16 +99,14 @@ describe('NitroList v3.1 Cycle 7 — Live Field Patching, Press Feedback & Zero-
     const dv = new DataView(packed!.buffer);
     expect(dv.getUint32(0, true)).toBe(NATIVE_TEMPLATE_PATCH_MAGIC);
     expect(dv.getUint32(4, true)).toBe(1);
-    expect(dv.getUint32(8, true)).toBe(1); // preserveLayout = true
+    expect(dv.getUint32(8, true)).toBe(1);
     const strPoolOffset = dv.getUint32(12, true);
     expect(strPoolOffset).toBeGreaterThan(16);
 
-    // Record header: itemIndex=42, numStr=2, numNum=2
     expect(dv.getInt32(16, true)).toBe(42);
     expect(dv.getUint16(20, true)).toBe(2);
     expect(dv.getUint16(22, true)).toBe(2);
 
-    // When any patch sets layout: 'invalidate', flags bit 0 clears to 0
     const invalidated = packNativeTemplatePatches(
       [{index: 7, fields: {likes: '9999'}, layout: 'invalidate'}],
       compiled,
@@ -175,22 +173,20 @@ describe('NitroList v3.1 Cycle 7 — Live Field Patching, Press Feedback & Zero-
     const before = session.templateChunks.length;
     const rendersBefore = renderCalls;
 
-    // Live patch via ref
     act(() => {
       harness!.ref.current!.patchTemplateFields([
         {index: 3, fields: {likes: '4', likedColor: '#ef4444'}, layout: 'preserve'},
       ]);
     });
 
-    expect(renderCalls).toBe(rendersBefore); // 0 React renders!
+    expect(renderCalls).toBe(rendersBefore);
     expect(session.templateChunks.length).toBe(before + 1);
     const pkt = session.templateChunks[session.templateChunks.length - 1]!;
     expect(pkt.startIndex).toBe(NATIVE_TEMPLATE_PATCH_SENTINEL);
     expect(pkt.count).toBe(1);
-    expect(pkt.totalCount).toBe(1); // preserveLayout = true
+    expect(pkt.totalCount).toBe(1);
     expect(pkt.reset).toBe(false);
 
-    // Prefix protocol routing for onPress / onLongPress / onPressIn / onPressOut
     session.onNativePress?.(3, '\u0001pi:open');
     session.onNativePress?.(3, '\u0001po:open');
     session.onNativePress?.(3, 'open');
@@ -252,7 +248,6 @@ describe('NitroList v3.1 Cycle 7 — Live Field Patching, Press Feedback & Zero-
 
     const session = Array.from(getMockNativeHostSessionsForTests().values())[0]!;
 
-    // 1. Update visible item #2 via DataSource.update -> live field-patch sentinel (-2)!
     const beforePatch = session.templateChunks.length;
     overrides.set(2, {
       id: 'id-2',
@@ -278,7 +273,6 @@ describe('NitroList v3.1 Cycle 7 — Live Field Patching, Press Feedback & Zero-
     expect(patchPkt.startIndex).toBe(NATIVE_TEMPLATE_PATCH_SENTINEL);
     expect(patchPkt.totalCount).toBe(1);
 
-    // 2. Jump via scrollToOffset to index ~5000 (y = 300,000) -> synchronously pre-packs chunk around 5000!
     const beforeJump = session.templateChunks.length;
     act(() => {
       void harness!.ref.current!.scrollToOffset({offset: 300_000, animated: false});

@@ -127,11 +127,6 @@ export interface NativeTemplateTextNode extends NativeTemplateBaseNode {
   colorField?: string;
   maxLines?: number;
   numericRoll?: boolean;
-  /**
-   * iOS-only single-line text renderer. When set to `'core-text'` alongside `maxLines: 1`,
-   * shapes and draws the line via CoreText (`CTLine`) in a lightweight `CALayer`, bypassing
-   * `UILabel`/TextKit overhead. Ignored on Android and when `maxLines !== 1`.
-   */
   iosRenderer?: NativeTemplateIosTextRenderer;
 }
 
@@ -153,11 +148,6 @@ export interface NativeTemplateImageNode extends NativeTemplateBaseNode {
   tintColor?: string;
   tintColorField?: string;
   resizeMode?: NativeTemplateResizeMode;
-  /**
-   * Android-only opt-in (API 29+, images >= 128px): copies decoded Fresco bitmaps into
-   * `Bitmap.Config.HARDWARE` GPU buffers to avoid duplicate Java/native heap backing stores.
-   * Ignored on iOS and below Android 10.
-   */
   androidHardwareBitmap?: boolean;
 }
 
@@ -228,36 +218,17 @@ export type NativeTemplateNode =
 export type NativeTemplateFieldValue = string | number | boolean | null | undefined;
 
 export interface NativeTemplateConfig<T> {
-  /**
-   * Opt-in toggle flag. Defaults to `true` when `nativeTemplate` is provided.
-   * Set to `false` to fall back cleanly to standard React `renderItem` rendering
-   * (useful for feature flags, A/B experiments, or gradual rollouts).
-   */
   enabled?: boolean;
-  /** Declarative native view tree per template key (defaults to 'default'). */
   templates: Record<string, NativeTemplateNode>;
-  /** Maps each item to a template key in `templates` (defaults to 'default'). */
   getTemplateKey?: (item: T, index: number) => string;
-  /** Extracts flat field values bound natively on the UI thread without invoking React. */
   extractFields: (item: T, index: number) => Record<string, NativeTemplateFieldValue>;
-  /** Optional static nativeID prefix (e.g. 'benchmark-row-') formatted as `${prefix}${index}` natively. */
   nativeIdPrefix?: string;
-  /** Optional dynamic nativeID per item (overrides `nativeIdPrefix` when set). */
   getNativeId?: (item: T, index: number) => string | undefined;
-  /** Optional testID per item. */
   getTestId?: (item: T, index: number) => string | undefined;
-  /** Optional press callback for template nodes that specify `pressAction`. */
   onPress?: (index: number, action: string) => void;
-  /** Optional long-press callback for template nodes that specify `longPressAction`. */
   onLongPress?: (index: number, action: string) => void;
-  /** Optional press-in callback for template nodes that specify `pressAction`. */
   onPressIn?: (index: number, action: string) => void;
-  /** Optional press-out callback for template nodes that specify `pressAction`. */
   onPressOut?: (index: number, action: string) => void;
-  /**
-   * Level 3 Hybrid Islands: renders live React subtrees inside `type: 'island'` cutouts embedded
-   * within a native canvas cell. Only called for hydrated islands (`immediate`, `onSettle`, or `onPress`).
-   */
   renderIsland?: (info: NativeTemplateIslandRenderInfo<T>) => React.ReactElement | null;
 }
 
@@ -267,7 +238,6 @@ export interface NativeTemplateIslandRenderInfo<T> {
   index: number;
   width: number;
   height: number;
-  /** Monotonically incremented whenever a recycled island slot binds to a different row/island. */
   generation: number;
 }
 
@@ -295,14 +265,8 @@ export interface NativeTemplateIslandPlacement {
 }
 
 export interface NativeTemplateFieldPatch {
-  /** Zero-based item index in the list. */
   index: number;
-  /** Partial map of field names (declared in template `*Field` bindings) to new values. */
   fields: Record<string, NativeTemplateFieldValue>;
-  /**
-   * `'preserve'` (default) skips re-layout and re-records ONLY the affected cell's DisplayList
-   * (`< 0.1 ms`). Pass `'invalidate'` when a patched text or visibility field changes cell height.
-   */
   layout?: 'preserve' | 'invalidate';
 }
 
@@ -564,10 +528,6 @@ function encodeResizeMode(value: NativeTemplateResizeMode | undefined): number |
 
 const resolvedUriCache = new Map<unknown, string>();
 
-/**
- * Resolves a React Native image source (`require(...)` asset ID or `{uri}`) into a URI string
- * compatible with native Fresco/UIKit image loading in both debug and release builds.
- */
 export function resolveNativeImageUri(source: ImageSourcePropType | string | null | undefined): string {
   if (source == null) return '';
   if (typeof source === 'string') return source;
@@ -893,7 +853,6 @@ function ensureScratchUtf8(needed: number): Uint8Array {
 
 function writeUtf8ToScratch(str: string, pos: number): number {
   const len = str.length;
-  // Worst-case UTF-8 expansion for UTF-16 code units is 3 bytes/unit (surrogate pairs are 2 units -> 4 bytes).
   const out = ensureScratchUtf8(pos + len * 3);
   let p = pos;
   for (let i = 0; i < len; i++) {
@@ -919,12 +878,6 @@ function writeUtf8ToScratch(str: string, pos: number): number {
   return p - pos;
 }
 
-/**
- * Packs a contiguous slice `[start, start + count)` of items into a single compact little-endian
- * binary `ArrayBuffer` for zero-JS UI-thread binding. Repeated short strings (image URIs, author
- * names, colors, alignments) are deduplicated in a single UTF-8 scratch pass so native code can
- * cache parsed `ImageRequest` / `Color` / `String` objects by byte offset in O(1).
- */
 export function packNativeTemplateChunk<T>(
   items: ReadonlyArray<T>,
   start: number,
@@ -939,7 +892,6 @@ export function packNativeTemplateChunk<T>(
   const strTableBytes = count * S * 8;
   const strPoolOffset = 16 + tmplAligned + numBytes + strTableBytes;
 
-  // Single-pass binary encoding into scratch UTF-8 pool (zero per-string wrapper allocations).
   const tmplIds = new Uint8Array(count);
   const numVals = F > 0 ? new Float32Array(count * F) : null;
   const strTable = S > 0 ? new Int32Array(count * S * 2) : null;
@@ -1064,7 +1016,6 @@ export function packNativeTemplateChunk<T>(
     u8.set(scratchUtf8Pool.subarray(0, poolCursor), strPoolOffset);
   }
 
-  // Keep long-lived scratch pool bounded to 256 KiB after unusually huge chunks.
   if (scratchUtf8Pool.length > 262144) {
     scratchUtf8Pool = new Uint8Array(65536);
   }
@@ -1072,21 +1023,8 @@ export function packNativeTemplateChunk<T>(
   return buffer;
 }
 
-/** Magic header for compact binary live field patches (`'NLPT'` little-endian). */
 export const NATIVE_TEMPLATE_PATCH_MAGIC = 0x54504c4e;
 
-/**
- * Encodes one or more per-item partial field patches into a tiny little-endian binary `ArrayBuffer`
- * so native UI thread updates affected cells in-place (`< 0.1 ms`, 0 chunk repacks, 0 React renders).
- *
- * Binary layout:
- * - Header (16 bytes): `[u32 magic('NLPT'), u32 patchCount, u32 flags(bit0=preserveLayout), u32 strPoolOffset]`
- * - For each patch:
- *   - `[i32 itemIndex, u16 numStrPatches, u16 numNumPatches]` (8 bytes)
- *   - `numStrPatches * [u16 fieldIdx, u16 0, i32 strPoolRelOff, i32 strPoolByteLen]` (12 bytes each)
- *   - `numNumPatches * [u16 fieldIdx, u16 0, f32 value]` (8 bytes each)
- * - Followed by UTF-8 string pool at `strPoolOffset`.
- */
 export function packNativeTemplatePatches(
   patches: ReadonlyArray<NativeTemplateFieldPatch>,
   compiled: CompiledNativeTemplate,

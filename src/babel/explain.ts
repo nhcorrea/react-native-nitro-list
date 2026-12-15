@@ -1,8 +1,3 @@
-/**
- * Human-readable diagnostic hints for `@nhcorrea/react-native-nitro-list/babel` bailouts
- * (inspired by Nitro UI `createTextRendererHint.ts` owner-attributed actionable diagnostics).
- */
-
 export interface NitroListExplainHint {
   code: string;
   suggestion: string;

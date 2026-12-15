@@ -34,7 +34,6 @@ export function analyzeData<T>(
     const fast = detectFastArraySplice(previous, items);
     if (fast != null) {
       if (fast.index === previous.length && fast.deleteCount === 0) {
-        // Pure tail append: keys of existing items did not change.
         return {
           firstChanged: previous.length,
           lastChanged: items.length - 1,
@@ -43,7 +42,6 @@ export function analyzeData<T>(
         };
       }
       if (fast.index === items.length && fast.insertCount === 0) {
-        // Pure tail trim: keys of surviving items did not change.
         return {
           firstChanged: items.length,
           lastChanged: Math.max(-1, items.length - 1),
@@ -51,7 +49,6 @@ export function analyzeData<T>(
           keysChanged: false,
         };
       }
-      // Pure head prepend or head delete: keys shifted structurally.
       return {
         firstChanged: 0,
         lastChanged: Math.max(-1, items.length - 1),

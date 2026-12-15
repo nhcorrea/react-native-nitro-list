@@ -54,7 +54,6 @@ describe('SlotStore delta subscriptions', () => {
       store.subscribeSlot(s, () => slotNotifies.set(s, (slotNotifies.get(s) ?? 0) + 1));
     }
 
-    // Initial mount: 4 slots created
     const initialFlags = SLOT_DELTA_FLAG_ACTIVE | SLOT_DELTA_FLAG_CREATED | SLOT_DELTA_FLAG_ITEM_CHANGED;
     const n1 = store.applyNativeDeltas(
       4,
@@ -69,7 +68,6 @@ describe('SlotStore delta subscriptions', () => {
     expect(n1).toBe(4);
     expect(store.getSlotCount()).toBe(4);
 
-    // Steady-state scroll: only slot 0 rebinds to item 4; slots 1..3 untouched
     countNotifies = 0;
     slotNotifies.forEach((_, k) => slotNotifies.set(k, 0));
     const n2 = store.applyNativeDeltas(
@@ -90,7 +88,6 @@ describe('SlotStore delta subscriptions', () => {
     expect(slotNotifies.get(2)).toBe(0);
     expect(slotNotifies.get(3)).toBe(0);
 
-    // Parking slot 1 (active=false, itemChanged=false): ZERO React notifications!
     const n3 = store.applyNativeDeltas(
       4,
       packDeltas([{slotId: 1, itemIndex: -1, generation: 2, flags: 0}]),
@@ -99,7 +96,7 @@ describe('SlotStore delta subscriptions', () => {
     expect(n3).toBe(0);
     expect(slotNotifies.get(1)).toBe(0);
     expect(store.getSlot(1).active).toBe(false);
-    expect(store.getSlot(1).itemIndex).toBe(1); // preserved for affinity
+    expect(store.getSlot(1).itemIndex).toBe(1);
   });
 
   it('tracks slot offsets across applyNativeDeltas, affinity reuse, syncActiveSlotOffsets, and remapIndices', () => {
@@ -128,8 +125,6 @@ describe('SlotStore delta subscriptions', () => {
     expect(store.getSlot(1).offset).toBe(80);
     expect(store.getSlot(2).offset).toBe(160);
 
-    // Park slot 1 (inactive), shift item 1's offset by +30dp, then reactivate by affinity
-    // (itemChanged === false): listener must fire because offset changed > 0.5dp.
     slotNotifies.forEach((_, k) => slotNotifies.set(k, 0));
     store.applyNativeDeltas(
       3,
@@ -152,7 +147,6 @@ describe('SlotStore delta subscriptions', () => {
     expect(slotNotifies.get(1)).toBe(1);
     expect(store.getSlot(1).offset).toBe(110);
 
-    // Reactivating a parked slot whose offset did NOT change emits zero notifications.
     slotNotifies.forEach((_, k) => slotNotifies.set(k, 0));
     store.applyNativeDeltas(
       3,
@@ -171,8 +165,6 @@ describe('SlotStore delta subscriptions', () => {
     expect(nAffinitySame).toBe(0);
     expect(slotNotifies.get(2)).toBe(0);
 
-    // Park slot 2 again and shift offsets[0] (active, +0.2dp <= 0.5dp), offsets[1] (active, +25dp),
-    // and offsets[2] (parked, +50dp). syncActiveSlotOffsets notifies ONLY slot 1.
     store.applyNativeDeltas(
       3,
       packDeltas([{slotId: 2, itemIndex: -1, generation: 3, flags: 0}]),
@@ -192,17 +184,14 @@ describe('SlotStore delta subscriptions', () => {
     expect(store.getSlot(1).offset).toBe(135);
     expect(store.syncActiveSlotOffsets(readOffset, offsets.length)).toBe(false);
 
-    // remapIndices updates both itemIndex and offset on prepend, and clears offset on unmapped slots.
     slotNotifies.forEach((_, k) => slotNotifies.set(k, 0));
     const prependedOffsets = [0, 80, 160, 295, 375, 455];
-    // Map old 0 -> new 2 (kept), old 1 unmapped (deactivated).
     store.remapIndices(new Float64Array([0, 2]), 1, prependedOffsets.length, (idx) => prependedOffsets[idx]);
     expect(store.getSlot(0)).toMatchObject({itemIndex: 2, active: true, offset: 160});
     expect(slotNotifies.get(0)).toBe(1);
     expect(store.getSlot(1).active).toBe(false);
     expect(Number.isNaN(store.getSlot(1).offset)).toBe(true);
 
-    // bumpAllActiveSlots refreshes offset when readItemOffset is provided.
     prependedOffsets[2] = 190;
     store.bumpAllActiveSlots((idx) => prependedOffsets[idx]);
     expect(store.getSlot(0).offset).toBe(190);
@@ -225,7 +214,6 @@ describe('ImagePrefetcher', () => {
     const prefetcher = createImagePrefetcher<string>();
     const getUris = (_item: string, index: number) => `https://cdn.example.com/img-${index}.jpg`;
 
-    // Scrolling down from range [0..5] -> prefetches [6..9]
     prefetcher.onRange(items, 0, 5, 500, getUris, {lookaheadItems: 4, width: 100, height: 100});
     expect(getMockPrefetchCallsForTests()).toHaveLength(1);
     expect(getMockPrefetchCallsForTests()[0].uris).toEqual([
@@ -236,7 +224,6 @@ describe('ImagePrefetcher', () => {
     ]);
     expect(getMockPrefetchCallsForTests()[0].widthPx).toBeGreaterThan(0);
 
-    // Advancing slightly [2..7] -> only new URIs [10..11] prefetched (8,9 deduplicated!)
     prefetcher.onRange(items, 2, 7, 500, getUris, {lookaheadItems: 4});
     expect(getMockPrefetchCallsForTests()).toHaveLength(2);
     expect(getMockPrefetchCallsForTests()[1].uris).toEqual([
@@ -245,7 +232,6 @@ describe('ImagePrefetcher', () => {
     ]);
     expect(getMockCancelPrefetchCountForTests()).toBe(0);
 
-    // Reversing direction (scrolling up) -> cancels in-flight fetches & prefetches behind!
     prefetcher.onRange(items, 5, 10, -600, getUris, {lookaheadItems: 3});
     expect(getMockCancelPrefetchCountForTests()).toBe(1);
     expect(getMockPrefetchCallsForTests()).toHaveLength(3);
@@ -338,7 +324,6 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     expect(session.detached).toBe(false);
     expect(session.userHasOnScroll).toBe(false);
 
-    // Emit initial 6 slots from native host
     const initFlags = SLOT_DELTA_FLAG_ACTIVE | SLOT_DELTA_FLAG_CREATED | SLOT_DELTA_FLAG_ITEM_CHANGED;
     await act(async () => {
       session.onSlotRebinds(
@@ -360,7 +345,6 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
       );
     });
 
-    // Verify 1 single host <View> per slot with nativeID="nl:<gen>" and NO onLayout prop!
     const slotViews = mounted.renderer.root.findAll(
       (node) =>
         (node.type as unknown) === 'View' &&
@@ -376,7 +360,6 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
       expect(flat.top).toBe(s * 80);
     }
 
-    // Now measure steady-state delta scroll: only 2 slots rebind (slot 0 -> item 6, slot 1 -> item 7)
     renderCalls.clear();
     NitroListPerfMonitor.enable();
     await act(async () => {
@@ -407,14 +390,12 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     const snap = NitroListPerfMonitor.getSnapshot();
     NitroListPerfMonitor.disable();
 
-    // KEY LEVEL 1 INVARIANT: ZERO parent container re-renders, ONLY 2 slot re-renders!
     expect(snap.cellsRenders).toBe(0);
     expect(snap.itemRenders).toBe(2);
     expect(renderCalls.size).toBe(2);
     expect(renderCalls.get(6)).toBe(1);
     expect(renderCalls.get(7)).toBe(1);
 
-    // Native contentSize update does NOT re-render NitroListSlots or any slot!
     NitroListPerfMonitor.enable();
     await act(async () => {
       session.onContentSize(8240, 2);
@@ -424,17 +405,14 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     expect(snapSize.cellsRenders).toBe(0);
     expect(snapSize.itemRenders).toBe(0);
 
-    // Level 2 image prefetch fired automatically ahead of range [2..7] -> [8, 9, 10]!
     expect(getMockPrefetchCallsForTests().some((call) => call.uris.includes('https://img/8.png'))).toBe(
       true,
     );
 
-    // Adding user onScroll flips userHasOnScroll -> true on native host
     mounted.update({onScroll: () => {}});
     await mounted.settle(20);
     expect(session.userHasOnScroll).toBe(true);
 
-    // Unmount detaches native host & cancels image prefetch cleanly
     mounted.unmount();
     harness = null;
     expect(session.detached).toBe(true);
@@ -534,7 +512,6 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
         node.props.nativeID.startsWith('nl:'),
     );
     expect(slotViews).toHaveLength(2);
-    // Outer slot has percentage width/left, inner View carries paddingLeft/paddingRight = 8
     const outerStyle = StyleSheet.flatten(slotViews[0].props.style) as Record<string, unknown>;
     expect(outerStyle.width).toBe('50%');
     expect(outerStyle.paddingLeft).toBeUndefined();
@@ -589,30 +566,28 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     ];
     const buf = packNativeTemplateChunk(rows, 0, rows.length, compiled, config);
     const dv = new DataView(buf);
-    expect(dv.getInt32(0, true)).toBe(2); // count
-    expect(dv.getInt32(4, true)).toBe(4); // S
-    expect(dv.getInt32(8, true)).toBe(2); // F
+    expect(dv.getInt32(0, true)).toBe(2);
+    expect(dv.getInt32(4, true)).toBe(4);
+    expect(dv.getInt32(8, true)).toBe(2);
     const strPoolOffset = dv.getInt32(12, true);
     expect(strPoolOffset).toBeGreaterThan(16);
 
     const u8 = new Uint8Array(buf);
-    expect(u8[16]).toBe(0); // post
-    expect(u8[17]).toBe(1); // photo
+    expect(u8[16]).toBe(0);
+    expect(u8[17]).toBe(1);
 
     const f32 = new Float32Array(buf, 20, 4);
-    expect(f32[0]).toBe(1); // row 0 showTitle = true
-    expect(Number.isNaN(f32[1])).toBe(true); // row 0 aspect = undefined -> NaN
-    expect(f32[2]).toBe(0); // row 1 showTitle = false
-    expect(f32[3]).toBeCloseTo(1.5, 5); // row 1 aspect
+    expect(f32[0]).toBe(1);
+    expect(Number.isNaN(f32[1])).toBe(true);
+    expect(f32[2]).toBe(0);
+    expect(f32[3]).toBeCloseTo(1.5, 5);
 
-    // Dedup check: row 0 & row 1 share identical byte offset for 'avatar' and 'title'
     const strTable = new Int32Array(buf, 20 + 16, 16);
-    expect(strTable[0]).toBe(strTable[8]); // avatar offset deduped
-    expect(strTable[2]).toBe(strTable[10]); // title offset deduped
-    expect(strTable[5]).toBe(-1); // row 0 photo is null -> len = -1
-    expect(strTable[13]).toBeGreaterThan(0); // row 1 photo present
+    expect(strTable[0]).toBe(strTable[8]);
+    expect(strTable[2]).toBe(strTable[10]);
+    expect(strTable[5]).toBe(-1);
+    expect(strTable[13]).toBeGreaterThan(0);
 
-    // resolveNativeImageUri handles strings & null cleanly
     expect(resolveNativeImageUri('https://cdn/x.png')).toBe('https://cdn/x.png');
     expect(resolveNativeImageUri(null)).toBe('');
   });
@@ -653,18 +628,14 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     const session = Array.from(getMockNativeHostSessionsForTests().values())[0];
     expect(session).toBeDefined();
     expect(session.templateSchemaJson).not.toBeNull();
-    // Zero React renderItem calls while nativeTemplate is active!
     expect(renderCalls).not.toHaveBeenCalled();
 
-    // Large dataset (6000 > 256): windowed lazy packing uploads only active head [0..256) synchronously!
     expect(session.templateChunks).toHaveLength(1);
     expect(session.templateChunks[0]).toMatchObject({startIndex: 0, count: 256, totalCount: 6000, reset: true});
 
-    // Advancing timers does NOT trigger eager background packing!
     await mounted.settle(500);
     expect(session.templateChunks).toHaveLength(1);
 
-    // Native on-demand request pulls exactly the requested middle chunk with reset=false!
     expect(session.onNativeDataRequest).not.toBeNull();
     await act(async () => {
       session.onNativeDataRequest?.(2048, 256);
@@ -672,11 +643,9 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     expect(session.templateChunks).toHaveLength(2);
     expect(session.templateChunks[1]).toMatchObject({startIndex: 2048, count: 256, totalCount: 6000, reset: false});
 
-    // Native press callback routes cleanly to JS onPress
     session.onNativePress?.(42, 'open');
     expect(onPress).toHaveBeenCalledWith(42, 'open');
 
-    // Toggling enabled=false clears native template and falls back cleanly to standard React slots!
     mounted.update({nativeTemplate: makeTemplate(false)});
     await mounted.settle(50);
     expect(session.templateClearCount).toBe(1);
@@ -764,7 +733,6 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
       tree.unmount();
     });
 
-    // Custom renderScrollComponent keeps scrollEventThrottle at 16 and forwards user onScroll
     const customOnScroll = jest.fn();
     const mounted = renderNitroList({
       data: items,
@@ -804,7 +772,6 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     expect(session.templateChunks).toHaveLength(1);
     expect(session.templateChunks[0]).toMatchObject({startIndex: 0, count: 200, reset: true});
 
-    // Pure prepend of 50 older items: shifts existing 200 items & packs ONLY the 50 new ones!
     const older = Array.from({length: 50}, (_, i) => `older-${i}`);
     const prepended = [...older, ...initial];
     mounted.update({data: prepended});
@@ -813,7 +780,6 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     expect(session.templateChunks).toHaveLength(2);
     expect(session.templateChunks[1]).toMatchObject({startIndex: 0, count: 50, totalCount: 250, reset: false});
 
-    // Pure append of 25 newer items: packs ONLY [250..275) with reset=false!
     const newer = Array.from({length: 25}, (_, i) => `newer-${i}`);
     mounted.update({data: [...prepended, ...newer]});
     await mounted.settle(50);
@@ -938,8 +904,6 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
       );
     });
 
-    // Simulate item 0 growing from 80dp -> 140dp on native UI thread (type-0 average propagates
-    // to unmeasured items 1..3 -> offsets become 0, 140, 280, 420).
     renderCalls.clear();
     const syncBefore = session.syncNowCount;
     mirror.core.setItemSize(0, 140);
@@ -963,9 +927,7 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     expect((StyleSheet.flatten(slotViews[2].props.style) as Record<string, unknown>).top).toBe(280);
     expect((StyleSheet.flatten(slotViews[3].props.style) as Record<string, unknown>).top).toBe(420);
 
-    // Multiple slot offset updates in the same commit coalesce into 1 syncNow call.
     expect(session.syncNowCount - syncBefore).toBe(1);
-    // NitroListCellContent memoization prevents user renderItem re-renders on pure offset shifts.
     expect(renderCalls.size).toBe(0);
   });
 
@@ -1011,7 +973,6 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     const commitsBefore = session.notifyDataCommitCount;
     const syncsBefore = session.syncNowCount;
 
-    // 1. In-place payload update with same keys & unchanged fixed sizes -> no notifyDataCommit!
     mounted.update({data: makeRows(10, 'b')});
     await mounted.settle(50);
     expect(session.notifyDataCommitCount).toBe(commitsBefore);
@@ -1021,14 +982,12 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     );
     expect(updatedTexts).toHaveLength(1);
 
-    // 2. Tail append with same existing keys & unchanged fixed sizes -> still no notifyDataCommit!
     const syncsBeforeAppend = session.syncNowCount;
     mounted.update({data: makeRows(14, 'c')});
     await mounted.settle(50);
     expect(session.notifyDataCommitCount).toBe(commitsBefore);
     expect(session.syncNowCount).toBeGreaterThan(syncsBeforeAppend);
 
-    // 3. Changing an existing item's fixed size exits the fast-path and calls notifyDataCommit.
     const resized = makeRows(14, 'd');
     resized[0] = {...resized[0], height: 120};
     mounted.update({data: resized});
@@ -1069,7 +1028,6 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     const mirror = getLastMirror()!;
     expect(session).toBeDefined();
 
-    // Simulate landing at the end with the last 12 items mounted & measured in native slots.
     const visibleStart = COUNT - 12;
     const initFlags = SLOT_DELTA_FLAG_ACTIVE | SLOT_DELTA_FLAG_CREATED | SLOT_DELTA_FLAG_ITEM_CHANGED;
     for (let i = visibleStart; i < COUNT; i++) {
@@ -1107,14 +1065,12 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     renderCounts.clear();
     NitroListPerfMonitor.enable();
 
-    // Stream 80 updates growing item 499 past 3x viewport height (78 dp -> 1,598 dp).
     for (let t = 1; t <= 80; t++) {
       const next = msgs.slice();
       const nextHeight = msgs[lastIndex].height + 19;
       next[lastIndex] = {...next[lastIndex], text: `stream-${t}`, height: nextHeight};
       msgs = next;
       mounted.update({data: msgs});
-      // Native slot view OnLayoutChangeListener measures new height and invokes onContentSize.
       mirror.core.setItemSize(lastIndex, nextHeight);
       await act(async () => {
         session.onContentSize(mirror.core.getTotalSize(), mirror.core.getLayoutVersion());
@@ -1127,19 +1083,15 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     const restAfter = mirror.getTotalSize() - mirror.getItemSize(lastIndex);
     const endGap = mirror.getTotalSize() - VIEWPORT_H - mounted.observedNativeOffset;
 
-    // 1. Zero notifyDataCommit storms and zero type-mean drift for unmeasured rows above.
     expect(session.notifyDataCommitCount).toBe(commitsBefore);
     expect(restAfter).toBe(restBefore);
-    // 2. Only the streaming tail slot re-rendered (not the other 11 visible slots).
     expect(renderCounts.get(lastIndex)).toBe(80);
     for (let i = visibleStart; i < lastIndex; i++) {
       expect(renderCounts.get(i) ?? 0).toBe(0);
     }
-    // 3. followEnd stayed on the O(1) fast path and kept the bottom pinned within 1 dp.
     expect(snapshot.scrollToIndexStarts).toBe(0);
     expect(Math.abs(endGap)).toBeLessThanOrEqual(1);
 
-    // 4. Updating an offscreen (unmounted) item still falls back to invalidation + notifyDataCommit.
     const offscreenNext = msgs.slice();
     offscreenNext[5] = {...offscreenNext[5], text: 'offscreen-changed', height: 240};
     mounted.update({data: offscreenNext});

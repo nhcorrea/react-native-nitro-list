@@ -67,18 +67,14 @@ struct EngineCoreState {
   int32_t committedStart = -1;
   int32_t committedEnd = -2;
 
-  // Type array mirror for fast O(1) type lookup inside SlotPool without extra LayoutCore locking.
   bool sparseMode = false;
   std::vector<uint16_t> itemTypes;
   std::unordered_map<int32_t, uint16_t> sparseItemTypes;
 
-  // Sticky header configuration (sorted indices)
   std::vector<int32_t> stickyIndices;
   double stickyOffsetDp = 0.0;
   double stickySizeDp = 0.0;
 
-  // The active header owns [start, end) until the layout or sticky config changes.
-  // Keep the geometry only. The push-off translation changes with every scroll.
   struct StickyInterval {
     int32_t version = -1;
     int32_t count = 0;
@@ -87,19 +83,13 @@ struct EngineCoreState {
     double end = std::numeric_limits<double>::infinity();
   } stickyInterval;
 
-  // Native MVCP anchor tracking
   bool mvcpEnabled = false;
   bool mvcpDataEnabled = true;
   int32_t mvcpAnchorIndex = -1;
   double mvcpAnchorOffsetDp = 0.0;
-  // Atomically queued MVCP shift (computed under stateMutex during updateData/setEstimatesFrozen)
-  // so UI thread's readSlotTransforms ALWAYS sees post-shift offsets paired with the exact shift!
   double pendingExternalMvcpShiftDp = 0.0;
-  // Set while JS scrollToIndex is prewarming slots at an offscreen target offset so syncNow()
-  // runs PreDraw measurement/positioning without clobbering scrollOffset with the old sv.scrollY.
   bool jsPrewarmActive = false;
 
-  // Reusable scratch buffers for zero-allocation UI-thread ticks
   std::vector<double> scratchSizePairs;
   std::vector<SlotDelta> scratchDeltas;
 
@@ -125,7 +115,6 @@ struct EngineCoreState {
       StickyInterval interval;
       interval.version = version;
       interval.count = itemCount;
-      // The upper-bound search also yields both offsets, including equal-offset rows.
       int32_t lo = 0;
       int32_t hi = static_cast<int32_t>(stickyIndices.size());
       while (lo < hi) {
@@ -181,8 +170,6 @@ struct EngineCoreState {
     if (disposed) return res;
     jsPrewarmActive = false;
 
-    // Include any not-yet-drained atomic MVCP shift so C++ engaged range tracks the EXACT
-    // visual viewport even if handleScrollChange runs before the next nativeReadTransforms!
     const double engineOffset = absoluteOffsetDp + pendingExternalMvcpShiftDp - paddingStart;
     if (std::isfinite(engineOffset)) {
       scrollOffset = engineOffset;
@@ -194,10 +181,6 @@ struct EngineCoreState {
     }
     const double total = core.getTotalSize();
 
-    // Hysteresis window ("lazy refill"): skip slotPool.reconcile & Fabric commits while
-    // the currently committed range still covers the visible viewport plus a velocity- and
-    // JS-latency-scaled safety margin. When JS is fast (<=22ms), cuts Fabric commits 2-3x;
-    // when JS is stalled (e.g. busy100), dynamically widens lookahead & refill runway!
     bool reusedCommitted = false;
     int32_t rangeStart = 0;
     int32_t rangeEnd = -1;
@@ -226,9 +209,6 @@ struct EngineCoreState {
         const double frameStep = std::min(drawDistance * 0.90, std::abs(velocityDpS) * 0.028);
         triggerMargin = std::min(drawDistance * 0.92, std::max(drawDistance * 0.40, frameStep));
       }
-      // During directional scrolling, require full lead runway on the leading edge while only
-      // requiring the trailing edge to cover the visible viewport (+ small reversal guard) so
-      // directional refills never immediately invalidate hysteresis on the next frame!
       const double trailingMargin = drawDistance * 0.10;
       const double topMargin = scrollDir > 0 ? trailingMargin : triggerMargin;
       const double botMargin = scrollDir < 0 ? trailingMargin : triggerMargin;
@@ -249,14 +229,8 @@ struct EngineCoreState {
                                  !nativeSync && !jsSlow && budgetSlots == 0;
       LayoutCore::EngagedRange range;
       if ((balancedOverscan || stickyReserve) && numColumns <= 1 && directionalJsx && !jsSlow) {
-        // A directional window drops trailing rows at every deceleration.
-        // Keep a symmetric runway for sticky JSX on both hosts.
         range = core.getEngagedRange(scrollOffset, vp, drawDistance * 1.25);
       } else if (directionalJsx && drawDistance > 0.0) {
-        // Shift the 2*drawDistance overscan window in the scroll direction so passed trailing
-        // rows are recycled into incoming leading rows WITHOUT inflating the slot pool (eliminates
-        // mid-fling Fabric CREATE storms that trigger SurfaceFlinger 2-buffer stuffing!).
-        // Keep behindBuf + aheadBuf == 2.00 * drawDistance even under jsSlow stalls!
         const double behindBuf = jsSlow ? drawDistance * 0.15 : drawDistance * 0.35;
         const double aheadBuf = jsSlow ? drawDistance * 1.85 : drawDistance * 1.65;
         const double topBuf = scrollDir >= 0 ? behindBuf : aheadBuf;
@@ -269,7 +243,6 @@ struct EngineCoreState {
       rangeEnd = range.end;
       layoutVersion = range.version;
 
-      // Only a paced refill uses the viewport center to prioritize pending slots.
       int32_t focusIndex = rangeStart;
       if (budgetSlots > 0 && rangeEnd >= rangeStart && vp > 0.0) {
         const auto centerRange = core.getEngagedRange(scrollOffset + vp * 0.5, 1.0, 0.0);
@@ -349,7 +322,6 @@ struct EngineCoreState {
       if (!slot.active || !slot.measures || slot.itemIndex < 0 || slot.itemIndex >= itemCount) {
         continue;
       }
-      // Critical race guard: never attribute stale pre-rebind height to a newly bound item.
       if (slot.committedGen != slot.generation) {
         continue;
       }
@@ -380,8 +352,6 @@ struct EngineCoreState {
     res.layoutVersion = core.getLayoutVersion();
     const double vp = mainViewportLocked();
     const bool idle = std::abs(lastScrollVelocityDpS) < 30.0;
-    // While JS is measuring a jump destination, the current native offset
-    // still describes the departure. Refilling there evicts the landing rows.
     if (idle && !jsPrewarmActive && res.changed && itemCount > 0 && vp > 0.0 &&
         committedEnd >= committedStart && committedStart >= 0 && committedEnd < itemCount) {
       const double visTop = std::max(0.0, scrollOffset);
@@ -406,11 +376,6 @@ struct EngineCoreState {
     return res;
   }
 
-  // Writes per-slot transforms for PreDraw:
-  // outOffsetsDp[s] = item offset in dp
-  // outMeta[s * 3 + 0] = bit 0: active (1), bit 1: inPlaceUpdate (2) (0=inactive, 1=active, 3=active in-place)
-  // outMeta[s * 3 + 1] = expected generation
-  // outMeta[s * 3 + 2] = measures (1) / fixed (0)
   int32_t readSlotTransforms(double* outOffsetsDp,
                              int32_t* outMeta,
                              int32_t maxSlots,
@@ -452,14 +417,6 @@ struct EngineCoreState {
     return totalSlots;
   }
 
-  // Level 3: Writes per-slot transforms + item/grid metadata for pure-native template rendering:
-  // outOffsetsDp[s] = item offset in dp
-  // outInfo[s * 6 + 0] = active (1) / inactive (0)
-  // outInfo[s * 6 + 1] = itemIndex
-  // outInfo[s * 6 + 2] = generation
-  // outInfo[s * 6 + 3] = col (0..numColumns-1)
-  // outInfo[s * 6 + 4] = span (1..numColumns)
-  // outInfo[s * 6 + 5] = measures (1) / fixed (0)
   int32_t readTemplateSlots(double* outOffsetsDp,
                             int32_t* outInfo,
                             int32_t maxSlots,
@@ -580,8 +537,6 @@ struct EngineCoreState {
   void onNativeMomentumEnd(double absoluteOffsetDp) {
     std::lock_guard<std::mutex> guard(stateMutex);
     if (disposed) return;
-    // Include any not-yet-drained atomic MVCP shift so C++ engaged range tracks the EXACT
-    // visual viewport even if handleScrollChange runs before the next nativeReadTransforms!
     const double engineOffset = absoluteOffsetDp + pendingExternalMvcpShiftDp - paddingStart;
     if (std::isfinite(engineOffset)) {
       scrollOffset = engineOffset;
@@ -645,4 +600,4 @@ private:
   std::unordered_map<int64_t, std::weak_ptr<EngineCoreState>> entries_;
 };
 
-} // namespace margelo::nitro::nitrolist
+}

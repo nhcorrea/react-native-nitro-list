@@ -76,7 +76,6 @@ static BOOL findScrollHostAndView(UIView* root,
     *outScrollHost = [root respondsToSelector:@selector(addScrollListener:)] ? root : nil;
     return YES;
   }
-  // BFS through descendants so custom renderScrollComponent wrappers work seamlessly.
   NSMutableArray<UIView*>* queue = [NSMutableArray arrayWithArray:root.subviews];
   NSUInteger head = 0;
   while (head < queue.count) {
@@ -125,11 +124,6 @@ static inline double viewBaseOrigin(UIView* view, BOOL horizontal) {
   return layer.position.y - layer.bounds.size.height * layer.anchorPoint.y;
 }
 
-// Mark @"transform" as natively managed on RCTViewComponentView so Fabric's
-// -[RCTViewComponentView prepareForRecycle] synchronously resets layer.transform
-// to identity before returning the view to RCTComponentViewRegistry's recycle pool.
-// Without this, recycled <View> instances across the entire app inherit stale
-// translateY(+10000+) transforms and render offscreen / blank!
 static void markTransformManagedByNative(UIView* view) {
   if (view == nil) return;
   SEL getter = @selector(propKeysManagedByAnimated_DO_NOT_USE_THIS_IS_BROKEN);
@@ -249,7 +243,7 @@ struct IosSlotRecord {
   uint32_t appliedGen = 0;
   double appliedTargetPt = NAN;
   double appliedBaseOrigin = NAN;
-  int8_t appliedVisible = -1;  // -1 unknown, 0 hidden, 1 visible
+  int8_t appliedVisible = -1;
   uint8_t zeroMeasureFrames = 0;
   uint8_t hideWaitFrames = 0;
 };
@@ -260,7 +254,6 @@ struct IosSlotRecord {
   std::function<void(double, double)> _onContentSize;
   std::unordered_map<int32_t, IosSlotRecord> _slotViews;
   std::unordered_map<int32_t, __weak UIView*> _slotViewCache;
-  // Strong ref held ONLY during KVO fallback so dealloc can never fire KVO-still-registered crash.
   UIScrollView* _kvoObservedScrollView;
   __weak id _attachedSplitter;
   int32_t _attachFrameRetries;
@@ -694,8 +687,6 @@ struct IosSlotRecord {
   [self foldMomentumMvcpShift];
   if (auto state = EngineRegistry::instance().find(_engineId)) {
     const double offset = _horizontal ? sv.contentOffset.x : sv.contentOffset.y;
-    // Cancelling a deceleration can deliver didEndDecelerating at the old
-    // offset just before UIKit applies a non-animated scroll command.
     if (std::abs(offset - _lastHandledOffset) <= 2.0 &&
         state->isJsPrewarmActiveAtOffset(offset)) return;
     state->onNativeMomentumEnd(offset);
@@ -772,11 +763,6 @@ struct IosSlotRecord {
       ((nowMomentum && std::abs(_lastVelocity) < 200.0) ||
        std::abs(offsetPt - _lastHandledOffset) <= 2.0) &&
       state->isJsPrewarmActiveAtOffset(offsetPt)) return;
-  // A layout sync can repeat the current offset between two scroll events.
-  // Treating it as movement collapses the directional window, then inflates
-  // the next velocity by dividing by only a fraction of the frame interval.
-  // The same callbacks also occur during programmatic scrolling, when
-  // neither isDragging nor isDecelerating is set.
   const BOOL repeatDuringScroll =
       _lastScrollTime >= 0.0 && stepPt < 0.05 && now - _lastScrollTime < 0.050;
   if (!_suppressVelocity && !repeatDuringScroll) {
@@ -806,9 +792,6 @@ struct IosSlotRecord {
     return;
   }
 
-  // Opt-in UI-thread soft boundary pacing (`preventBlanking`): softly hold momentum at the
-  // committed visual edge for at most `_preventBlankingMaxHoldMs` while awaiting Fabric commit.
-  // Never blocks the UI thread; releases cleanly after `maxHoldMs` to guarantee zero deadlocks.
   double curPt = sv != nil ? (_horizontal ? sv.contentOffset.x : sv.contentOffset.y) : offsetPt;
   const double requestedLookaheadPt = curPt;
   if (!force && !_inBlankPaceClamp && !_templateEngine.isActive &&
@@ -857,7 +840,7 @@ struct IosSlotRecord {
   std::vector<SlotDelta> deltas;
   const auto res =
       state->onNativeScroll(effectiveOffsetPt, _lastVelocity, budget, !_inMomentum,
-                            deltas, jsLatency, /* balancedOverscan */ true);
+                            deltas, jsLatency, true);
 
   [self ensureBufferCapacity:static_cast<size_t>(std::max(0, res.slotCount)) + 16];
   if (res.deltaCount > 0 || res.changed) {
@@ -959,7 +942,6 @@ struct IosSlotRecord {
                                ? std::max(0.0, sv.contentSize.width - sv.bounds.size.width)
                                : std::max(0.0, sv.contentSize.height - sv.bounds.size.height);
   if (shift > 0.0 && desired > maxScroll + 0.5) {
-    // Wait for Fabric to grow contentSize before folding a positive prepend shift.
     return;
   }
   _mvcpMomentumShift = 0.0;
@@ -1258,7 +1240,6 @@ struct IosSlotRecord {
             if (strongSelf.detached || strongSelf->_inMomentum || std::abs(strongSelf->_lastVelocity) >= 30.0) return;
             UIScrollView* curSv = strongSelf.scrollView;
             if (curSv != nil && !curSv.isDragging && !curSv.isDecelerating) {
-              // A jump may have started since this idle refill was queued.
               [strongSelf markDirtyAndSyncNow];
             }
           });
@@ -1402,7 +1383,6 @@ struct IosSlotRecord {
           awaitingCount++;
           continue;
         }
-        // Keep already-offscreen awaiting slots untouched; hide onscreen or newly created ones.
         const double prevPt = it->second.appliedTargetPt;
         const double prevSize = _horizontal ? view.bounds.size.width : view.bounds.size.height;
         const bool alreadyOffscreen = !std::isnan(prevPt) && prevSize > 0.0 && vpPt > 0.0 &&
@@ -1525,7 +1505,7 @@ NLHostSessionObjC* findIosHost(int32_t hostId) {
   return it == gIosHosts.end() ? nil : it->second;
 }
 
-} // namespace
+}
 
 namespace margelo::nitro::nitrolist {
 
@@ -1703,7 +1683,7 @@ void HybridNitroListNativeHost::syncNow(double hostId) {
 }
 
 void HybridNitroListNativeHost::prefetchImages(const std::vector<std::string>& uris,
-                                               double /* widthPx */, double /* heightPx */) {
+                                               double, double) {
   if (uris.empty()) return;
   std::lock_guard<std::mutex> guard(gIosPrefetchMutex);
   if (gPrefetchTasks == nil) gPrefetchTasks = [NSMutableArray array];
@@ -1825,8 +1805,6 @@ void HybridNitroListNativeHost::setNativeTemplateData(
   if (s < 0 || c <= 0 || t <= 0 || len < 16) return;
   NLHostSessionObjC* session = findIosHost(static_cast<int32_t>(hostId));
   if (session == nil) return;
-  // Copy bytes synchronously on JSI thread AND enqueue directly into templateEngine so a
-  // simultaneous scrollTo jump sees the chunk on Frame 0!
   NSData* copy = [NSData dataWithBytes:packedData->data() length:len];
   [session.templateEngine enqueuePendingChunkStart:s count:c totalCount:t reset:reset ? YES : NO data:copy];
   dispatch_async(dispatch_get_main_queue(), ^{
@@ -1896,4 +1874,4 @@ void HybridNitroListNativeHost::clearNativeTemplate(double hostId) {
   });
 }
 
-} // namespace margelo::nitro::nitrolist
+}

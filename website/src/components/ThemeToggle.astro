@@ -77,7 +77,6 @@
     try {
       localStorage.setItem(STORAGE_KEY, theme);
     } catch {
-      // Ignore storage failures in restricted browsing modes.
     }
     syncAllToggles(theme);
   }

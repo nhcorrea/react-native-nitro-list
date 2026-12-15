@@ -54,10 +54,6 @@ public:
   void setSlotMeasures(int32_t slotId, bool measures);
   void markSlotCommitted(int32_t slotId, uint32_t generation);
 
-  // Reconciles the pool against [rangeStart..rangeEnd] union extraIndices.
-  // If budgetSlots > 0, caps newly assigned slots per frame to budgetSlots,
-  // prioritizing items closest to focusIndex, and sets hasMorePending() = true.
-  // Returns number of deltas written to outDeltas.
   int32_t reconcile(int32_t itemCount,
                     int32_t rangeStart,
                     int32_t rangeEnd,
@@ -96,4 +92,4 @@ private:
   bool hasMorePending_ = false;
 };
 
-} // namespace margelo::nitro::nitrolist
+}

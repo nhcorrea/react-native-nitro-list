@@ -49,13 +49,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/**
- * Level 3: Pure-Native Declarative Cell Template Renderer.
- *
- * Binds recycled native Android Views (`NitroTemplateBox`, `TextView`, Fresco `GenericDraweeView`)
- * directly from compact binary chunks on the UI thread without invoking React, Fiber, Yoga, or
- * Fabric during scroll — achieving 0 JS calls and 0.0% blank frames even under 100ms JS stalls.
- */
 internal class NativeTemplateEngine {
 
   companion object {
@@ -70,7 +63,7 @@ internal class NativeTemplateEngine {
     const val JUSTIFY_SPACE_BETWEEN = 3
     const val JUSTIFY_SPACE_AROUND = 4
     const val JUSTIFY_SPACE_EVENLY = 5
-    const val PATCH_MAGIC = 0x54504C4E // 'NLPT' little-endian
+    const val PATCH_MAGIC = 0x54504C4E
 
     private const val MAX_DIRECT_TRANSLATION_PX = 2_000_000.0
     private const val SEGMENT_SHIFT_PX = 1_000_000.0
@@ -142,7 +135,6 @@ internal class NativeTemplateEngine {
     }
   }
 
-  // ---- Compiled Schema AST ----
 
   internal class SpanSpec(
     val staticText: String?,
@@ -200,7 +192,6 @@ internal class NativeTemplateEngine {
     val resizeMode: Int,
     val androidHardwareBitmap: Boolean,
     val children: Array<NodeSpec>,
-    // v3.1 Pillar 1-6 additive fields (zero breaking change for v3.0 schemas)
     val marginLeftDp: Float = 0f,
     val marginRightDp: Float = 0f,
     val minWidthDp: Float = -1f,
@@ -292,7 +283,6 @@ internal class NativeTemplateEngine {
     }
   }
 
-  // ---- Compact Binary Data Store (supports chunked 100k+ datasets with O(1) lookup) ----
 
   internal class DataChunk(
     val chunkId: Int,
@@ -308,7 +298,6 @@ internal class NativeTemplateEngine {
     private val strTableBase = numBase + count * numNumFields * 4
     private val bb: ByteBuffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
 
-    // Dedup caches keyed by strPool relative byte offset -> 0 allocations on repeated URIs/names/colors!
     private val stringCache = SparseArray<String>(64)
     private val colorCache = SparseArray<Int>(16)
     private val alignCache = SparseArray<Int>(8)
@@ -399,8 +388,6 @@ internal class NativeTemplateEngine {
     ): ImageRequest? {
       val off = getStringOffset(localIdx, fieldIdx)
       if (off < 0) return null
-      // Quantize to a square bounding box by max dimension so aspect-ratio variations of the same
-      // image share ONE Fresco bitmap-cache key (zero redundant bitmap decodes!).
       val maxDim = max(resizeW, resizeH)
       val bucket = if (maxDim > 0) ((maxDim + 63) and 63.inv()) else 0
       val useHw = hardwareBitmap && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && bucket >= 128
@@ -424,7 +411,6 @@ internal class NativeTemplateEngine {
     @Suppress("DEPRECATION")
     private fun resolveUri(context: Context, raw: String): Uri? {
       return if (raw.indexOf(':') < 0) {
-        // React Native release bundled Android drawable resource name (e.g. "benchmark_assets_card0")
         ResourceDrawableIdHelper.instance.getResourceDrawableUri(context, raw)
       } else {
         Uri.parse(raw)
@@ -491,7 +477,6 @@ internal class NativeTemplateEngine {
         strPoolOffset = strPoolOff,
         bytes = copy,
       )
-      // Remove any existing overlapping or out-of-bounds chunks cleanly
       val endIndex = startIndex + pktCount
       var i = chunks.size - 1
       while (i >= 0) {
@@ -502,7 +487,6 @@ internal class NativeTemplateEngine {
         i--
       }
       chunks.add(chunk)
-      // Bound native memory on 100k+ datasets by evicting the chunk farthest from the latest upload.
       while (chunks.size > MAX_CHUNKS) {
         var farIdx = -1
         var farDist = -1
@@ -548,7 +532,6 @@ internal class NativeTemplateEngine {
     }
   }
 
-  // ---- Ultra-Fast Single-Pass Native Views ----
 
   internal class NitroTemplateBox(
     context: Context,
@@ -776,7 +759,6 @@ internal class NativeTemplateEngine {
         if (child.fixedWidthPx > 0) return MeasureSpec.makeMeasureSpec(child.fixedWidthPx, MeasureSpec.EXACTLY)
         return MeasureSpec.makeMeasureSpec(innerW, MeasureSpec.EXACTLY)
       }
-      // TextView inside wrap-content bubble (maxWidthPercent > 0f) uses AT_MOST so bubble hugs text!
       val mode = if (maxWidthPercent > 0f) MeasureSpec.AT_MOST else MeasureSpec.EXACTLY
       return MeasureSpec.makeMeasureSpec(innerW, mode)
     }
@@ -921,7 +903,6 @@ internal class NativeTemplateEngine {
     }
   }
 
-  // ---- Flat Per-Cell Binding Array (Zero Tree Traversal During Scroll!) ----
 
   internal sealed class NodeBinding {
     class TextBind(val view: NitroTemplateTextView, val textField: Int, val colorField: Int) : NodeBinding()
@@ -953,7 +934,6 @@ internal class NativeTemplateEngine {
     var currentPressItemIndex = -1
   }
 
-  // ---- Engine Instance State (Owned by HostSession on UI Thread) ----
 
   private var schema: TemplateSchema? = null
   private val useCanvasRenderer: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
@@ -983,7 +963,6 @@ internal class NativeTemplateEngine {
   private val pendingChunks = ConcurrentLinkedQueue<PendingDataChunk>()
   private val patchStore = SparseArray<ItemFieldPatch>(16)
 
-  // Per-slot active cells + recycled pool by templateIdx
   private var slotCells = arrayOfNulls<PooledCell>(64)
   private var maxSlotIndex = -1
   private val freePools = SparseArray<ArrayList<PooledCell>>(4)
@@ -1056,10 +1035,6 @@ internal class NativeTemplateEngine {
     dataStore.putChunk(startIndex, count, totalCount, reset, packedData)
   }
 
-  /**
-   * Applies compact `'NLPT'` live field patches directly on UI thread (`< 0.1 ms`, 0 chunk repacks).
-   * Returns `true` only when layout was invalidated and a slot re-measure pass is needed.
-   */
   fun applyFieldPatches(bytes: ByteArray, preserveLayout: Boolean): Boolean {
     if (bytes.size < 16) return false
     val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -1107,7 +1082,6 @@ internal class NativeTemplateEngine {
         deltaPatch.numOverrides.put(fieldIdx, numVal)
       }
 
-      // Fast-path: update ONLY currently active slot cell(s) bound to this exact itemIndex!
       for (slotIdx in 0..maxSlotIndex) {
         val cell = slotCells[slotIdx] ?: continue
         if (cell.boundItemIndex != itemIndex) continue
@@ -1222,12 +1196,6 @@ internal class NativeTemplateEngine {
     slotCells = slotCells.copyOf(next)
   }
 
-  /**
-   * Synchronously binds, measures, lays out, updates C++ `LayoutCore` + native MVCP, and positions
-   * every active native template cell on the UI thread BEFORE `performDraw` — 0 JS calls!
-   *
-   * Returns `true` if layout/sizes changed (outHeader holds [changed, mvcpDeltaDp, totalSizeDp, layoutVersion, ...]).
-   */
   fun syncAndPositionSlots(
     engineId: Long,
     sv: View,
@@ -1280,7 +1248,6 @@ internal class NativeTemplateEngine {
     var missingMin = Int.MAX_VALUE
     var missingMax = -1
 
-    // Step 1: Bind, measure & layout every active slot whose itemIndex/generation/data changed.
     for (s in 0 until slotCount) {
       val base = s * 6
       val active = infoBuf[base] != 0
@@ -1385,7 +1352,6 @@ internal class NativeTemplateEngine {
       }
     }
 
-    // Step 2: Feed newly measured heights into C++ LayoutCore & execute native MVCP synchronously!
     var totalSizeDp = transHeader[0]
     var layoutVersion = -1
     var layoutChanged = false
@@ -1407,7 +1373,6 @@ internal class NativeTemplateEngine {
         if (mvcpEnabled && abs(mvcpDeltaDp) > 0.1) {
           currentMomentumShiftPx = onApplyMvcpDelta(mvcpDeltaDp)
         }
-        // Re-read freshly shifted positions from C++ (~80ns)
         slotCount = NativeHostBridge.nativeReadTemplateSlots(
           engineId = engineId,
           outOffsetsDp = offsetsBuf,
@@ -1420,7 +1385,6 @@ internal class NativeTemplateEngine {
       }
     }
 
-    // Step 3: Position every active native cell BEFORE performDraw of this exact frame!
     for (s in 0 until slotCount) {
       val base = s * 6
       val active = infoBuf[base] != 0
@@ -1465,7 +1429,6 @@ internal class NativeTemplateEngine {
       }
     }
 
-    // Step 4: On-demand chunk pull for windowed datasets (>256 items) + proactive boundary prefetch
     if (!suppressDataRequest && dataStore.totalCount > 0 && dataRequestHandler != null) {
       if (missingMin <= missingMax) {
         requestMissingChunk(missingMin, missingMax)
@@ -1481,7 +1444,6 @@ internal class NativeTemplateEngine {
       }
     }
 
-    // Step 5: Native UI-thread bitmap-cache prefetch for lookahead items (0 JS calls!)
     if (curSchema.imageFieldIndices.isNotEmpty() && maxActiveItem >= minActiveItem) {
       if (useCanvasRenderer && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         NitroTemplateBitmapCache.updateViewportWindow(minActiveItem, maxActiveItem)
@@ -1607,7 +1569,6 @@ internal class NativeTemplateEngine {
   ) {
     cell.currentPressItemIndex = itemIndex
 
-    // Tags for React Native nativeID / testID / accessibility / benchmark probe parity
     val nativeId = if (curSchema.nativeIdFieldIdx >= 0) {
       chunk.getString(localIdx, curSchema.nativeIdFieldIdx)
     } else if (curSchema.nativeIdPrefix.isNotEmpty()) {
@@ -1654,7 +1615,6 @@ internal class NativeTemplateEngine {
           if (b.textField >= 0) {
             val off = chunk.getStringOffset(localIdx, b.textField)
             val len = chunk.getStringLength(localIdx, b.textField)
-            // Skip setText only when the exact cached short string offset matches
             if (len > 160 || tv.boundChunkId != chunk.chunkId || tv.boundTextOffset != off) {
               tv.text = chunk.getString(localIdx, b.textField) ?: ""
               tv.boundChunkId = chunk.chunkId
@@ -1709,8 +1669,6 @@ internal class NativeTemplateEngine {
                   val prevController = if (inMemCache) {
                     iv.controller
                   } else {
-                    // Immediately clear stale recycled bitmap before kicking off async decode/fetch
-                    // so the recycled cell shows its placeholder/backgroundColor instead of the old image.
                     iv.controller = null
                     null
                   }

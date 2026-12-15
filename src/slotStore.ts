@@ -49,13 +49,6 @@ function notifyListeners(set: Set<Listener> | undefined): boolean {
   return true;
 }
 
-/**
- * Per-slot external store driven by C++ SlotPool deltas.
- *
- * - Parent container subscribes ONLY to `slotCount` (zero parent re-renders once warmed up).
- * - Each recycled slot subscribes ONLY to its own `slotId` (only the Δ entering/rebound
- *   slots re-render on scroll; unchanged and parked slots perform 0 React renders).
- */
 export class SlotStore {
   private slotCount = 0;
   private readonly slots: SlotSnapshot[] = [];
@@ -92,10 +85,6 @@ export class SlotStore {
     };
   }
 
-  /**
-   * Applies packed Int32 deltas `[slotId, itemIndex, generation, flags]` emitted by C++ SlotPool.
-   * Returns the number of individual slot listeners notified.
-   */
   applyNativeDeltas(
     nextSlotCount: number,
     deltasBuffer: ArrayBuffer,
@@ -111,7 +100,6 @@ export class SlotStore {
       deltaCountOverride != null
         ? Math.min(Math.max(0, Math.trunc(deltaCountOverride)), availableDeltas)
         : availableDeltas;
-    // Ignore stale async empty 0-slot wakes after synchronous mount.
     if (rawCount === 0 && deltaCount === 0 && this.slotCount > 0) {
       return 0;
     }
@@ -138,8 +126,6 @@ export class SlotStore {
       const itemChanged = (flags & (SLOT_DELTA_FLAG_CREATED | SLOT_DELTA_FLAG_ITEM_CHANGED)) !== 0;
 
       if (!active && !itemChanged) {
-        // Slot parked/hidden: native UI thread handles visibility; keep previous itemIndex
-        // intact so zero React re-render occurs on cell exit.
         if (prev.active) {
           this.slots[slotId] = {
             itemIndex: prev.itemIndex,
@@ -198,11 +184,6 @@ export class SlotStore {
     return notified;
   }
 
-  /**
-   * Remaps active slot indices in-place using the same `[oldIdx, newIdx]` pairs sent to C++
-   * `SlotPool::remapIndices`, keeping each slot bound to the exact same item across prepends/moves
-   * with zero wrong-item flashes.
-   */
   remapIndices(
     pairs: Float64Array,
     pairCount: number,
@@ -211,7 +192,6 @@ export class SlotStore {
   ): void {
     if (this.slotCount === 0 || pairCount <= 0) return;
 
-    // Fast-path contiguous shift (common prepend / remove-head case).
     let contiguous = true;
     const oldStart = pairs[0];
     const newStart = pairs[1];
@@ -288,10 +268,6 @@ export class SlotStore {
     }
   }
 
-  /**
-   * Transforms active slot indices directly from incremental `DataSourceOperation`s in O(activeSlots)
-   * without allocating or scanning an O(N) remap buffer.
-   */
   applyMutations(
     operations: readonly DataSourceOperation[],
     newItemCount: number,
@@ -405,10 +381,6 @@ export class SlotStore {
     return notified;
   }
 
-  /**
-   * Computes how much the visible anchor slot shifted in C++ since the last JS offset sync.
-   * Used when native MVCP shifts the ScrollView while JS scroll events are suppressed.
-   */
   measureAnchorShift(
     readItemOffset: (index: number) => number,
     itemCount: number,
@@ -435,10 +407,6 @@ export class SlotStore {
     return Number.isFinite(nextOff) ? nextOff - bestOld : 0;
   }
 
-  /**
-   * Syncs active slot Shadow Tree offsets after dynamic measurements shift item positions so
-   * Fabric `measure()` and `Pressability` hit-testing stay aligned with native transforms.
-   */
   syncActiveSlotOffsets(readItemOffset: (index: number) => number, itemCount: number): boolean {
     const toNotify: number[] = [];
     for (let slotId = 0; slotId < this.slotCount; slotId++) {
@@ -463,9 +431,6 @@ export class SlotStore {
     return toNotify.length > 0;
   }
 
-  /**
-   * Adds the `itemIndex` of every currently active slot within `[from..last]` into `out`.
-   */
   collectActiveItemIndicesInRange(from: number, last: number, out: Set<number>): void {
     for (let slotId = 0; slotId < this.slotCount; slotId++) {
       const s = this.slots[slotId];
@@ -475,11 +440,6 @@ export class SlotStore {
     }
   }
 
-  /**
-   * Bumps only active slots whose item index falls within `[firstIndex..lastIndex]` and whose
-   * backing item reference changed (or all active slots in range if `previous` is omitted).
-   * Returns the number of slots notified.
-   */
   bumpItemsInRange(
     firstIndex: number,
     lastIndex: number,
@@ -513,9 +473,6 @@ export class SlotStore {
     return notified;
   }
 
-  /**
-   * Forces active slots to re-read items/props after an in-place data update or dataVersion bump.
-   */
   bumpAllActiveSlots(readItemOffset?: (index: number) => number): void {
     for (let slotId = 0; slotId < this.slotCount; slotId++) {
       const prev = this.slots[slotId];

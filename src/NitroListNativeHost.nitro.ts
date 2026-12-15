@@ -36,11 +36,9 @@ export interface NitroListNativeHost extends HybridObject<{android: 'kotlin'; io
   notifyDataCommit(hostId: number, paddingStartDp: number, mainAxisGapDp: number): void;
   syncNow(hostId: number): void;
 
-  // Level 2: Native Image Prefetch
   prefetchImages(uris: string[], widthPx: number, heightPx: number): void;
   cancelImagePrefetch(): void;
 
-  // Level 3: Opt-in Zero-JS Native Declarative Cell Templates
   attachNativeSlotContainer(
     hostId: number,
     containerViewTag: number,

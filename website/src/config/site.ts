@@ -35,7 +35,6 @@ function readRootPackageJson(): RootPackageJson {
         };
       }
     } catch {
-      // Try next candidate
     }
   }
 
@@ -59,7 +58,6 @@ function normalizeUrl(raw: string | undefined): string | null {
 
 const rootPkg = readRootPackageJson();
 
-// Keep canonical links on the documentation domain, including on preview builds.
 export const SITE_URL: string =
   normalizeUrl(process.env.SITE_URL) ?? 'https://nitrolist.nhcorrea.com';
 

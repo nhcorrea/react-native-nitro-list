@@ -35,7 +35,7 @@ int32_t quantizeImageBucketPx(CGFloat widthPt, CGFloat screenScale);
 
 void prefetchThumbnailImage(NSString* _Nullable rawUri, int32_t bucketPx);
 
-} // namespace margelo::nitro::nitrolist::ios_canvas
+}
 
 @interface NLTemplateCanvasCell : UIView
 

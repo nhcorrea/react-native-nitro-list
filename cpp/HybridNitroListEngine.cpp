@@ -43,7 +43,7 @@ const int32_t* intsOf(const std::shared_ptr<ArrayBuffer>& buffer, int32_t& count
   return reinterpret_cast<const int32_t*>(buffer->data());
 }
 
-} // namespace
+}
 
 HybridNitroListEngine::HybridNitroListEngine()
     : HybridObject(TAG), state_(std::make_shared<EngineCoreState>()) {
@@ -207,7 +207,6 @@ void HybridNitroListEngine::updateData(const std::shared_ptr<ArrayBuffer>& confi
     state_->core.setMeasurementEpsilon(c[6]);
     state_->core.setEstimate(std::max(0.0, c[2]));
     const int32_t prevCount = state_->itemCount;
-    // Capture MVCP anchor atomically BEFORE remap so UI thread never sees shifted offsets without the matching MVCP shift!
     int32_t remapOldAnchor = -1;
     int32_t remapNewAnchor = -1;
     double remapOldOffset = 0.0;
@@ -223,7 +222,6 @@ void HybridNitroListEngine::updateData(const std::shared_ptr<ArrayBuffer>& confi
         }
       }
       if (remapOldAnchor >= 0) {
-        // Check O(1) contiguous shift fast-path first, then linear lookup in remap pairs.
         const int32_t p0Old = toIndex(r[0]);
         const int32_t guessIdx = remapOldAnchor - p0Old;
         if (guessIdx >= 0 && guessIdx < remapCount &&
@@ -684,8 +682,6 @@ void HybridNitroListEngine::setStickyConfig(const std::shared_ptr<ArrayBuffer>& 
   if (raw != nullptr && count > 0) {
     sorted.assign(raw, raw + count);
     std::sort(sorted.begin(), sorted.end());
-    // Only a trailing out-of-range index can stand for an infinite upper bound.
-    // Keep positive indices that may become valid when new items arrive.
     if (sorted.front() < 0) {
       sorted.erase(sorted.begin(), std::lower_bound(sorted.begin(), sorted.end(), 0));
     }
@@ -705,7 +701,6 @@ void HybridNitroListEngine::setMvcpConfig(bool enabled, double anchorIndex) {
     return;
   }
   const int32_t idx = std::isfinite(anchorIndex) ? toIndex(anchorIndex) : -1;
-  // Convention: anchorIndex == -2 means size-only MVCP (data remap auto-shift disabled).
   state_->mvcpDataEnabled = (idx != -2);
   if (idx >= 0 && idx < state_->itemCount) {
     state_->mvcpAnchorIndex = idx;
@@ -731,8 +726,6 @@ double HybridNitroListEngine::reconcileSlots(const std::shared_ptr<ArrayBuffer>&
   const double vp = state_->mainViewportLocked();
   const auto range = state_->core.getEngagedRange(state_->scrollOffset, vp, state_->drawDistance);
   int32_t focusIndex = range.start;
-  // When mounting at the top of the list (scrollOffset <= 0), prioritize from range.start
-  // (items 0, 1, 2...) so budgeted first-paint renders top-of-viewport rows first.
   if (range.end >= range.start && vp > 0.0 && state_->scrollOffset > 0.0) {
     const auto center = state_->core.getEngagedRange(state_->scrollOffset + vp * 0.5, 1.0, 0.0);
     if (center.start >= 0 && center.start < state_->itemCount) {
@@ -858,7 +851,6 @@ double HybridNitroListEngine::applyMutations(const std::shared_ptr<ArrayBuffer>&
       }
     }
 
-    // Track anchor index & transform sparse/dense itemTypes mirror through the batch.
     int32_t simLen = prevCount;
     auto moveIdx = [](int32_t idx, int32_t from, int32_t to, int32_t count) -> int32_t {
       if (count <= 0 || from == to) return idx;
@@ -940,7 +932,6 @@ double HybridNitroListEngine::applyMutations(const std::shared_ptr<ArrayBuffer>&
     int32_t poolCount = prevCount;
     state_->slotPool.applyMutations(opsPtr, opCount, poolCount);
 
-    // Reconcile length if caller's newLength differs slightly from simulated ops.
     if (simLen != expectedLen) {
       state_->core.setItemCount(expectedLen);
       if (!state_->sparseMode) {
@@ -1020,4 +1011,4 @@ size_t HybridNitroListEngine::getExternalMemorySize() noexcept {
   }
 }
 
-} // namespace margelo::nitro::nitrolist
+}

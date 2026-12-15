@@ -36,7 +36,6 @@ function transformWithPlugin(
 }
 
 function evalHoistedConfig<T>(code: string, extraScope: Record<string, unknown> = {}): NativeTemplateConfig<T> {
-  // Compile JSX away so we can execute the module and inspect the injected nativeTemplate prop
   const compiled = transformSync(code, {
     filename: 'EvalScreen.tsx',
     babelrc: false,
@@ -140,10 +139,8 @@ describe('@nhcorrea/react-native-nitro-list/babel', () => {
     const {code, reports} = transformWithPlugin(src);
     expect(reports).toHaveLength(1);
     expect(reports[0]).toMatchObject({compiled: true, templateKeys: ['default'], fieldCount: 3});
-    // Hoisted to module top-level for zero per-render allocations
     expect(code).toContain('const _nitroTemplate =');
     expect(code).toContain('nativeTemplate={_nitroTemplate}');
-    // Original renderItem is preserved intact as fallback
     expect(code).toContain('renderItem={({');
 
     type FeedItem = {id: string; avatar: string; name: string; text: string};
@@ -164,12 +161,11 @@ describe('@nhcorrea/react-native-nitro-list/babel', () => {
       borderBottomColor: '#e3e8ee',
     });
 
-    // End-to-end runtime compatibility check with compileNativeTemplate + packNativeTemplateChunk!
     const compiled = compileNativeTemplate(tpl);
     const buf = packNativeTemplateChunk(sampleItems, 0, sampleItems.length, compiled, tpl);
     const dv = new DataView(buf);
     expect(dv.getInt32(0, true)).toBe(2);
-    expect(compiled.stringFields.length).toBeGreaterThanOrEqual(4); // avatar, name, text, testId
+    expect(compiled.stringFields.length).toBeGreaterThanOrEqual(4);
   });
 
   it('lowers conditional chat bubble styles (backgroundColorField, alignSelfField, maxWidthPercent)', () => {
@@ -878,12 +874,10 @@ describe('@nhcorrea/react-native-nitro-list/babel', () => {
       }
     `;
 
-    // Default autoIslands: false bails out cleanly
     const defaultRes = transformWithPlugin(src);
     expect(defaultRes.reports[0]?.compiled).toBe(false);
     expect(defaultRes.reports[0]?.reason).toMatch(/unsupported-component:SparklineChart/);
 
-    // Opt-in autoIslands: true wraps SparklineChart into a React Island
     const autoRes = transformWithPlugin(src, {autoIslands: true});
     expect(autoRes.reports[0]?.compiled).toBe(true);
     expect(autoRes.code).toContain('renderIsland');
@@ -900,7 +894,6 @@ describe('@nhcorrea/react-native-nitro-list/babel', () => {
     expect(autoIsland.height).toBe(48);
     expect(autoIsland.islandId).toMatch(/^auto_/);
 
-    // Without static height, autoIslands still safely bails out so native layout never reflows
     const unsizedSrc = src.replace('height={48} ', '');
     const unsizedRes = transformWithPlugin(unsizedSrc, {autoIslands: true});
     expect(unsizedRes.reports[0]?.compiled).toBe(false);

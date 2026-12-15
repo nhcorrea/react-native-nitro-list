@@ -162,10 +162,6 @@ export function setNativeTemplateData(
   getNativeHost()?.setNativeTemplateData(hostId, startIndex, count, totalCount, reset, packedData);
 }
 
-/**
- * Sentinel `startIndex = -2` routes a compact `'NLPT'` live field-patch packet over the existing
- * zero-copy JSI `ArrayBuffer` channel with zero Nitrogen ABI changes.
- */
 export const NATIVE_TEMPLATE_PATCH_SENTINEL = -2;
 
 export function patchNativeTemplateFields(

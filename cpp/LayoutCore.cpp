@@ -112,7 +112,6 @@ void LayoutCore::enterSparseModeLocked() {
       }
     }
   }
-  // Free dense storage completely.
   std::vector<float>().swap(sizes_);
   std::vector<double>().swap(offsets_);
   std::vector<uint8_t>().swap(measured_);
@@ -153,7 +152,7 @@ void LayoutCore::exitSparseModeLocked() {
     if (kv.first >= 0 && kv.first < n) types_[kv.first] = kv.second;
   }
   if (n > 0) {
-    sparseLayout_.forEachRange(0, n - 1, [&](int32_t idx, double /*off*/, float sz) {
+    sparseLayout_.forEachRange(0, n - 1, [&](int32_t idx, double, float sz) {
       sizes_[idx] = sz;
       if (sparseLayout_.isMeasured(idx)) {
         const auto st = sparseMeasuredState_.find(idx);
@@ -199,21 +198,13 @@ void LayoutCore::refreshSparseEstimatesLocked() {
 void LayoutCore::rebuildSparseTypeObservationsLocked() {
   if (!typeAverages_) return;
   resetTypeObservationsLocked(false);
-  // Only re-observe measured items. For default type 0 with no frozen/non-zero types,
-  // we can inspect sparseLayout_ via known entries; for mixed/small known counts, iterate known ranges.
   if (sparseTypes_.empty() && frozen_.empty() && columnCount_ == 1) {
     const auto stats = sparseLayout_.getTreeStats();
     if (stats.positiveMeasuredCount > 0) {
       if (typeStats_.empty()) typeStats_.resize(1);
-      // Note: SparseRowLayout tracks exact positive measured sum inside SparseSequenceTree.
-      // When all items are type 0 and none are frozen, rebuild exact type 0 stats in O(1)!
-      // (Fall back below if any frozen items exist or numColumns > 1.)
     }
   }
   if (itemCount_ <= 0) return;
-  // Walk only measured items by checking sparseLayout_ / frozen_: for moderate measured counts,
-  // avoid scanning all N items! When sparseTypes_ & frozen_ are empty and columnCount_ == 1,
-  // SparseSequenceTree already aggregates positiveMeasuredCount and measuredSizeTotal in O(1)!
   if (sparseTypes_.empty() && frozen_.empty() && columnCount_ == 1) {
     const auto st = sparseLayout_.getTreeStats();
     if (st.positiveMeasuredCount > 0) {
@@ -225,13 +216,11 @@ void LayoutCore::rebuildSparseTypeObservationsLocked() {
     }
     return;
   }
-  // When sparseTypes_ / frozen_ / grid are present, only visit indices that are known in sparseLayout_.
   for (const auto& kv : frozen_) {
     if (kv.first >= 0 && kv.first < itemCount_) {
       updateTypeMeanLocked(kv.first, false, 0.0f, kv.second);
     }
   }
-  // For non-frozen measured items of non-zero types, visit sparseTypes_ directly (O(K), not O(N)).
   for (const auto& kv : sparseTypes_) {
     const int32_t idx = kv.first;
     if (idx < 0 || idx >= itemCount_) continue;
@@ -262,7 +251,6 @@ bool LayoutCore::setItemSizeSparseLocked(int32_t index, float rounded) {
     } else {
       updateTypeMeanLocked(index, wasMeasured, previousSize, rounded);
       if (state == 0) {
-        // kMeasuredOnce is represented implicitly by sparseLayout_.isMeasured(index).
         sparseMeasuredState_.erase(index);
       } else {
         sparseMeasuredState_[index] = kMeasuredResized;
@@ -922,7 +910,6 @@ bool LayoutCore::remapItemSizes(const double* pairs, int32_t pairCount) {
   std::lock_guard<std::mutex> guard(mutex_);
   if (sparseMode_) {
     if (pairs == nullptr || pairCount <= 0 || itemCount_ == 0) return false;
-    // Fast-path contiguous shift (e.g. prepend or head removal) in O(log B)!
     int32_t oldStart = 0, newStart = 0;
     bool contiguous = pairCount <= itemCount_ && pairs[0] >= 0.0 && pairs[1] >= 0.0 &&
                       pairs[0] == std::floor(pairs[0]) && pairs[1] == std::floor(pairs[1]);
@@ -937,8 +924,6 @@ bool LayoutCore::remapItemSizes(const double* pairs, int32_t pairCount) {
       }
     }
     if (contiguous && oldStart == 0 && newStart > 0 && newStart + pairCount == itemCount_) {
-      // Pure prepend of `newStart` items; setItemCount(newCount) may have already grown itemCount_.
-      // Shift [0..pairCount) to [newStart..newStart+pairCount) by removing tail growth & prepending!
       sparseLayout_.splice(pairCount, itemCount_ - pairCount, 0);
       sparseLayout_.splice(0, 0, newStart);
       transformSparseMapsForSpliceLocked(pairCount, itemCount_ - pairCount, 0);
@@ -961,7 +946,6 @@ bool LayoutCore::remapItemSizes(const double* pairs, int32_t pairCount) {
       hasRangeWindow_ = false;
       return true;
     }
-    // General sparse remap: extract only measured pairs!
     std::vector<std::pair<int32_t, float>> remapped;
     std::unordered_map<int32_t, uint8_t> nextStates;
     for (int32_t p = 0; p < pairCount; ++p) {
@@ -1482,7 +1466,7 @@ int32_t LayoutCore::readLayout(int32_t start, int32_t count, double* out, int32_
   if (sparseMode_) {
     if (available > 0) {
       sparseLayout_.forEachRange(first, first + available - 1,
-                                 [&](int32_t /*idx*/, double off, float sz) {
+                                 [&](int32_t, double off, float sz) {
                                    *cursor++ = off;
                                    *cursor++ = static_cast<double>(sz);
                                  });
@@ -1534,7 +1518,7 @@ int32_t LayoutCore::fillLayoutSlab(double* out, int32_t capacityDoubles, double 
   if (sparseMode_) {
     if (count > 0) {
       sparseLayout_.forEachRange(range.start, range.start + count - 1,
-                                 [&](int32_t /*idx*/, double off, float sz) {
+                                 [&](int32_t, double off, float sz) {
                                    *cursor++ = off * outputScale;
                                    *cursor++ = static_cast<double>(sz) * outputScale;
                                  });
@@ -1566,7 +1550,7 @@ LayoutCore::SlabResult LayoutCore::fillSnapshotSlab(
       if (sparseMode_) {
         if (count > 0) {
           sparseLayout_.forEachRange(range.start, range.start + count - 1,
-                                     [&](int32_t /*idx*/, double off, float sz) {
+                                     [&](int32_t, double off, float sz) {
                                        *cursor++ = off * outputScale;
                                        *cursor++ = static_cast<double>(sz) * outputScale;
                                      });
@@ -1587,7 +1571,7 @@ LayoutCore::SlabResult LayoutCore::fillSnapshotSlab(
     double* cursor = bodyOut;
     if (sparseMode_) {
       sparseLayout_.forEachRange(range.start, range.start + count - 1,
-                                 [&](int32_t /*idx*/, double off, float sz) {
+                                 [&](int32_t, double off, float sz) {
                                    *cursor++ = off * outputScale;
                                    *cursor++ = static_cast<double>(sz) * outputScale;
                                  });
@@ -2284,8 +2268,6 @@ bool LayoutCore::applyTypeMeansLocked() {
     return false;
   }
   if (lazyTypeMeans_ && columnCount_ == 1) {
-    // Bring already-queued dirty blocks up to pre-drift estimates so rebuildBlockLocked
-    // detects exact geometry diffs when the new mean is applied.
     if (hasDirtyItemBlocks_) {
       const int32_t wideFromPre =
           wideDirtyIndex_ != INT32_MAX

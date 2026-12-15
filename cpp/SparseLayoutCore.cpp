@@ -25,11 +25,8 @@ inline int32_t transformMoveIndex(int32_t index, int32_t from, int32_t to, int32
   return afterRemoval >= to ? afterRemoval + count : afterRemoval;
 }
 
-} // namespace
+}
 
-// ============================================================================
-// SparseSequenceTree
-// ============================================================================
 
 float SparseSequenceTree::roundToOctave(double value) {
   return static_cast<float>(std::round(value * 8.0) / 8.0);
@@ -67,7 +64,6 @@ SparseSequenceTree& SparseSequenceTree::operator=(SparseSequenceTree&& other) no
 }
 
 uint32_t SparseSequenceTree::nextPriority() {
-  // xorshift32 + SplitMix finalizer — deterministic, fast, uniform treap balance.
   uint32_t x = rngState_;
   x ^= x << 13;
   x ^= x >> 17;
@@ -382,7 +378,6 @@ SparseSequenceTree::Node* SparseSequenceTree::join(Node* left, Node* right) {
   Node* lastLeft = rightmostNode(left);
   Node* firstRight = leftmostNode(right);
   if (!lastLeft->isKnown && !firstRight->isKnown) {
-    // Coalesce adjacent UnknownRuns into one node.
     Node* poppedR = nullptr;
     right = popLeftmost(right, poppedR);
     Node* poppedL = nullptr;
@@ -394,7 +389,6 @@ SparseSequenceTree::Node* SparseSequenceTree::join(Node* left, Node* right) {
   }
   if (lastLeft->isKnown && firstRight->isKnown &&
       lastLeft->pieceCount + firstRight->pieceCount <= kBlockCapacity) {
-    // Coalesce adjacent small KnownBlocks to prevent fragmentation.
     Node* poppedR = nullptr;
     right = popLeftmost(right, poppedR);
     Node* poppedL = nullptr;
@@ -435,8 +429,7 @@ std::pair<SparseSequenceTree::Node*, SparseSequenceTree::Node*> SparseSequenceTr
     return {node, rr};
   }
 
-  // Split right in the middle of this node's piece.
-  const int32_t cut = leftCount - leftSub;  // 0 < cut < node->pieceCount
+  const int32_t cut = leftCount - leftSub;
   const int32_t rightPartCount = node->pieceCount - cut;
   Node* origLeft = node->left;
   Node* origRight = node->right;
@@ -516,8 +509,6 @@ bool SparseSequenceTree::setSize(int32_t index, float size, SizeKind kind) {
   if (tryUpdateInPlace(root_, index, rounded, kind, changed)) {
     return changed;
   }
-  // Index currently sits inside an UnknownRun: split out the 1 item and replace with a KnownBlock
-  // (join() automatically coalesces into any adjacent KnownBlock with capacity < 128!).
   const bool geometryChanged = static_cast<double>(rounded) != estimatedSize_;
   auto [before, fromIdx] = split(root_, index);
   auto [target, after] = split(fromIdx, 1);
@@ -583,8 +574,6 @@ int32_t SparseSequenceTree::lastIndexAtOrBelow(double value) const {
   if (length_ <= 0 || !std::isfinite(value) || value < 0.0) return 0;
   if (value >= getTotalSize()) return length_ - 1;
 
-  // Find the smallest index k in [1, length_] with offset(k) > value, then return k - 1.
-  // Invariant: prefix <= value, and best holds an upper bound on k.
   const Node* node = root_;
   int32_t logicalIndex = 0;
   double prefix = 0.0;
@@ -637,8 +626,6 @@ int32_t SparseSequenceTree::lastIndexBelow(double value) const {
   if (length_ <= 0 || !std::isfinite(value) || value <= 0.0) return -1;
   if (value > getTotalSize()) return length_ - 1;
 
-  // Find the smallest index k in [1, length_] with offset(k) >= value, then return k - 1.
-  // Invariant: prefix < value, and best holds an upper bound on k.
   const Node* node = root_;
   int32_t logicalIndex = 0;
   double prefix = 0.0;
@@ -840,9 +827,6 @@ size_t SparseSequenceTree::getMemoryFootprint() const {
   return getDebugStats().memoryBytes;
 }
 
-// ============================================================================
-// SparseRowLayout (single-column & regular multi-column grids)
-// ============================================================================
 
 SparseRowLayout::SparseRowLayout(int32_t itemCount, int32_t numColumns, double estimatedSize) {
   reset(itemCount, numColumns, estimatedSize);
@@ -869,7 +853,6 @@ void SparseRowLayout::setEstimatedSize(double value) {
   const double prev = rowTree_.estimatedSize();
   rowTree_.setEstimatedSize(value);
   if (numColumns_ > 1 && rowTree_.estimatedSize() != prev && !knownItems_.empty()) {
-    // Recompute only rows that have at least one known item mixed with unknown peers.
     std::unordered_set<int32_t> dirtyRows;
     dirtyRows.reserve(knownItems_.size());
     for (const auto& kv : knownItems_) {
@@ -997,7 +980,6 @@ void SparseRowLayout::splice(int32_t index, int32_t deleteCount, int32_t insertC
   itemCount_ += delta;
   const int32_t newRowCount = rowCount();
 
-  // Transform only the sparse known items map (O(K), NOT O(N)).
   std::unordered_map<int32_t, KnownEntry> nextKnown;
   nextKnown.reserve(knownItems_.size());
   const int32_t delEnd = clampedIdx + clampedDel;
@@ -1010,18 +992,15 @@ void SparseRowLayout::splice(int32_t index, int32_t deleteCount, int32_t insertC
   }
   knownItems_.swap(nextKnown);
 
-  // Modulo-preserving full-row splice fast path (e.g. prepending/inserting a multiple of numColumns).
   if (clampedIdx % numColumns_ == 0 && clampedDel % numColumns_ == 0 &&
       clampedIns % numColumns_ == 0) {
     rowTree_.splice(clampedIdx / numColumns_, clampedDel / numColumns_, clampedIns / numColumns_);
-    // Reconcile the tail row if the last row changed completeness.
     if (newRowCount > 0 && (clampedIdx == itemCount_ - delta || oldRowCount != newRowCount)) {
       recomputeRow(newRowCount - 1);
     }
     return;
   }
 
-  // General case: downstream modulo grouping shifted; rebuild only sparse rows in O(K log B).
   rebuildGridRowsFromKnown();
 }
 
@@ -1151,7 +1130,7 @@ void SparseRowLayout::forEachRange(
   const int32_t startRow = a / numColumns_;
   const int32_t endRow = b / numColumns_;
   const float est = static_cast<float>(rowTree_.estimatedSize());
-  rowTree_.forEachRange(startRow, endRow, [&](int32_t row, double rowOffset, float /*rowSize*/) {
+  rowTree_.forEachRange(startRow, endRow, [&](int32_t row, double rowOffset, float) {
     const int32_t first = std::max(a, row * numColumns_);
     const int32_t last = std::min(b, (row + 1) * numColumns_ - 1);
     for (int32_t i = first; i <= last; ++i) {
@@ -1167,4 +1146,4 @@ size_t SparseRowLayout::getMemoryFootprint() const {
          knownItems_.bucket_count() * sizeof(void*);
 }
 
-} // namespace margelo::nitro::nitrolist
+}

@@ -2,7 +2,6 @@
   --sl-font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --sl-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Carbon Black & Racing Red — Dark Mode (Default) */
   --sl-color-bg: #09090b;
   --sl-color-bg-nav: #0c0c0f;
   --sl-color-bg-sidebar: #0b0b0e;
@@ -110,7 +109,6 @@ h4,
   }
 }
 
-/* Tables with crisp telemetry alignment */
 .sl-markdown-content table {
   font-variant-numeric: tabular-nums;
 }
@@ -121,7 +119,6 @@ h4,
   color: var(--sl-color-white);
 }
 
-/* Minimalist Landing Page Header (Print 2 style) */
 :root:not([data-has-sidebar]) {
   --sl-nav-height: 3.75rem;
 }
@@ -265,7 +262,6 @@ h4,
   background: #18181b;
 }
 
-/* Mobile Docs Top Bar & Menu Button (< 50rem) */
 .nl-mobile-docs-header {
   display: flex;
   align-items: center;
@@ -318,7 +314,6 @@ starlight-menu-button[aria-expanded='true'] button,
   border-color: var(--nl-border-strong);
 }
 
-/* Desktop Sidebar-Only Docs Shell (>= 50rem, Print 3 style) */
 @media (min-width: 50rem) {
   :root[data-has-sidebar] {
     --sl-nav-height: 0rem;
@@ -354,7 +349,6 @@ starlight-menu-button[aria-expanded='true'] button,
   }
 }
 
-/* Custom Three-Zone Sidebar */
 #starlight__sidebar.sidebar-pane {
   background-color: var(--sl-color-bg-sidebar);
 }
@@ -429,7 +423,6 @@ starlight-menu-button[aria-expanded='true'] button,
   border-radius: 0.25rem;
 }
 
-/* Ensure Search modal renders cleanly when triggered while mobile drawer is hidden */
 site-search dialog[open],
 site-search dialog[open]::backdrop {
   visibility: visible;
@@ -501,7 +494,6 @@ site-search dialog[open]::backdrop {
   font-weight: 550;
 }
 
-/* Sticky Pinned Sidebar Footer & Theme Pill */
 .nl-sidebar-footer {
   position: sticky;
   bottom: 0;
@@ -620,7 +612,6 @@ site-search dialog[open]::backdrop {
     inset 0 0 0 1px var(--nl-border);
 }
 
-/* Docs Page Title & Clean Right TOC (Print 3 polish) */
 :root[data-has-sidebar] h1#_top {
   font-size: clamp(1.85rem, 2.5vw, 2.25rem);
   font-weight: 600;
@@ -645,7 +636,6 @@ starlight-toc a[aria-current='true'] {
   color: var(--sl-color-accent-high);
 }
 
-/* Streamlined per-page Markdown toolbar */
 .nl-doc-actions {
   display: flex;
   flex-wrap: wrap;
@@ -689,7 +679,6 @@ starlight-toc a[aria-current='true'] {
   background: var(--nl-red-soft);
 }
 
-/* Full-Width WebGL Cinema Hero */
 :root[data-has-hero] .content-panel .sl-container {
   margin-inline: auto;
 }
@@ -981,7 +970,6 @@ starlight-toc a[aria-current='true'] {
   background: rgba(24, 24, 32, 0.88);
 }
 
-/* 2x2 Minimalist Editorial Grid (hairline separated, zero decorative bloat) */
 .nl-editorial-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1044,7 +1032,6 @@ starlight-toc a[aria-current='true'] {
   color: var(--sl-color-accent-high);
 }
 
-/* Compact AI / LLM hairline bar on Home */
 .nl-ai-strip {
   display: flex;
   flex-wrap: wrap;
@@ -1074,7 +1061,6 @@ starlight-toc a[aria-current='true'] {
   gap: 0.5rem;
 }
 
-/* Version Switcher Dropdown (React Navigation / Print 1 style) */
 .nl-version-dropdown {
   position: relative;
   display: inline-flex;
@@ -1195,7 +1181,6 @@ starlight-toc a[aria-current='true'] {
   color: var(--sl-color-accent-high);
 }
 
-/* Archived 2.x notice banner */
 .nl-version-banner {
   display: flex;
   flex-wrap: wrap;

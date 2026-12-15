@@ -1,21 +1,3 @@
-/**
- * `@nhcorrea/react-native-nitro-list/babel`
- *
- * Opt-in, zero-dependency Babel AST compiler plugin for NitroList v3.1.
- *
- * Lowers declarative `<View>` / `<Text>` / `<Image>` / `<Pressable>` / `<TouchableOpacity>`,
- * `<NitroList.*>` primitives (directly on `NitroList` or via `@nhcorrea/react-native-nitro-list/template`), `<LinearGradient>`,
- * nested `<Text>` spans, SVG `<NitroList.Path>`, programmatic `<NitroList.Draw>`, and hybrid
- * `<NitroList.Island>` cutouts inside `<NitroList />` into a zero-JS `nativeTemplate` prop at build
- * time while keeping `renderItem` intact as an automatic runtime fallback.
- *
- * Strict automatic bailout with actionable `explain` hints (`buildBailoutHint`): any unsupported
- * hook, spread prop, ref, or dynamic non-declarative child bails out cleanly with zero behavioral
- * divergence.
- */
-
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 import {buildBailoutHint} from './explain';
 
 export {buildBailoutHint} from './explain';
@@ -24,7 +6,6 @@ export interface NitroListBabelCompileReport {
   filename?: string;
   compiled: boolean;
   reason?: string;
-  /** Actionable human-readable suggestion when `compiled === false`. */
   hint?: string;
   templateKeys?: string[];
   fieldCount?: number;
@@ -32,20 +13,11 @@ export interface NitroListBabelCompileReport {
 }
 
 export interface NitroListBabelPluginOptions {
-  /** Enable or disable template lowering (default: `true`). */
   enabled?: boolean;
-  /** Log compilation and bailout diagnostics during bundling (default: `false`). */
   debug?: boolean;
-  /**
-   * Opt-in: automatically wrap unsupported child components with explicit static `height`
-   * as `<NitroList.Island hydrate="onSettle">` instead of bailing out the entire row (default: `false`).
-   */
   autoIslands?: boolean;
-  /** Package specifiers recognized as NitroList exports (default: `['@nhcorrea/react-native-nitro-list']`). */
   importSources?: string[];
-  /** Package specifiers recognized as `NitroListTemplate` / `NitroList*` template primitive exports. */
   templateImportSources?: string[];
-  /** Optional hook invoked for every analyzed `<NitroList />` element. */
   onReport?: (report: NitroListBabelCompileReport) => void;
 }
 
@@ -614,7 +586,6 @@ function rewriteItemAndIndex(
   return visit(rawNode);
 }
 
-/** Rewrites item/index references inside arbitrary JSX subtree (e.g., `<NitroList.Island>` children). */
 function rewriteJsxSubtree(rawNode: BabelNode, ctx: LoweringContext): BabelNode {
   const t = ctx.t;
   function visit(node: BabelNode): BabelNode {
@@ -1086,7 +1057,6 @@ function applyStylesToTemplateNode(
       continue;
     }
 
-    // All remaining keys are numeric dp/sp dimensions
     const num = evalStaticNumber(val, toks);
     if (num == null) {
       bail(`unsupported-dynamic-style:${key}`);
@@ -1264,7 +1234,6 @@ function lowerJsxElement(node: BabelNode, isRoot: boolean, ctx: LoweringContext)
   const {primitive, tagLabel} = resolveJsxPrimitiveTag(opening, ctx);
 
   if (!primitive) {
-    // Opt-in `autoIslands`: wrap an unsupported non-root component with static width/height as an Island!
     if (!isRoot && ctx.autoIslands) {
       const attrs: BabelNode[] = opening.attributes ?? [];
       let w: number | null = null;
@@ -1284,7 +1253,6 @@ function lowerJsxElement(node: BabelNode, isRoot: boolean, ctx: LoweringContext)
           if (w == null && sm.has('width')) w = evalStaticNumber(sm.get('width'), ctx.staticTokens);
           if (h == null && sm.has('height')) h = evalStaticNumber(sm.get('height'), ctx.staticTokens);
         } catch {
-          // ignore unresolvable style on auto-island
         }
       }
       if (h != null && h > 0) {
@@ -1371,7 +1339,6 @@ function lowerJsxElement(node: BabelNode, isRoot: boolean, ctx: LoweringContext)
     });
 
     if (hasNestedText) {
-      // Rich inline spans[] lowering (Pillar 1)!
       const spans: Array<Record<string, any>> = [];
       for (const child of rawChildren) {
         if (child.type === 'JSXText') {
@@ -1606,7 +1573,6 @@ function lowerJsxElement(node: BabelNode, isRoot: boolean, ctx: LoweringContext)
       }
     }
 
-    // Capture live React JSX children to auto-generate `renderIsland`!
     const liveChildren = (node.children ?? []).filter(
       (c: BabelNode) => c.type !== 'JSXText' || c.value.trim().length > 0,
     );
@@ -1628,7 +1594,6 @@ function lowerJsxElement(node: BabelNode, isRoot: boolean, ctx: LoweringContext)
     return out;
   }
 
-  // Container: View / Pressable / TouchableOpacity / Gradient
   const out: Record<string, any> = {
     type: primitive === 'Gradient' ? 'gradient' : 'column',
   };
@@ -1761,7 +1726,6 @@ function lowerJsxElement(node: BabelNode, isRoot: boolean, ctx: LoweringContext)
     }
   }
 
-  // Lower container children
   const loweredChildren: Array<Record<string, any>> = [];
   for (const child of node.children ?? []) {
     if (child.type === 'JSXText') {
@@ -2080,7 +2044,6 @@ export function nitroListBabelPlugin(
             }
           }
 
-          // Collect top-level StyleSheet.create(...) AND static theme/token consts!
           for (const stmt of body) {
             const decl =
               stmt.type === 'VariableDeclaration'
@@ -2166,7 +2129,6 @@ export function nitroListBabelPlugin(
           };
           if (ns.opts.onReport) ns.opts.onReport(full);
           if (ns.opts.debug) {
-            // eslint-disable-next-line no-console
             console.log(
               `[nitro-list/babel] ${filename ?? '<anon>'}: ${
                 full.compiled
@@ -2222,7 +2184,6 @@ export function nitroListBabelPlugin(
           let {itemVar, indexVar, infoVar} = extractRenderItemParams(activeFn);
           let rootExpr = extractSingleReturnExpression(activeFn);
 
-          // Optional 1-level pure leaf component inlining
           if (
             rootExpr.type === 'JSXElement' &&
             rootExpr.openingElement?.name?.type === 'JSXIdentifier' &&

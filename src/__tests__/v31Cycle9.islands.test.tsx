@@ -87,7 +87,6 @@ describe('NitroList v3.1 Cycle 9 — Hybrid Canvas + React Islands (<NitroList.I
       [1, 1, 2],
     ]);
 
-    // Steady geometry update on item 1 + recycle item 0's slot into item 2
     const next = reconcileIslandSlots(
       initial,
       [
@@ -99,9 +98,9 @@ describe('NitroList v3.1 Cycle 9 — Hybrid Canvas + React Islands (<NitroList.I
     const slot1 = next.find((s) => s.itemIndex === 1)!;
     const slot2 = next.find((s) => s.itemIndex === 2)!;
     expect(slot1.slotId).toBe(1);
-    expect(slot1.generation).toBe(2); // unchanged -> no remount!
-    expect(slot2.slotId).toBe(0); // recycled slot 0!
-    expect(slot2.generation).toBe(3); // monotonically incremented -> clean React state reset!
+    expect(slot1.generation).toBe(2);
+    expect(slot2.slotId).toBe(0);
+    expect(slot2.generation).toBe(3);
   });
 
   test('compileNativeTemplate extracts island metadata & fallback wire tree; zero overhead when absent', () => {
@@ -193,14 +192,12 @@ describe('NitroList v3.1 Cycle 9 — Hybrid Canvas + React Islands (<NitroList.I
 
     const session = Array.from(getMockNativeHostSessionsForTests().values())[0]!;
 
-    // Simulate fast fling (1500 dp/s > 40 dp/s threshold): 0 onSettle islands should hydrate!
     renderIsland.mockClear();
     act(() => {
       session.onSlotRebinds(4, 10, 13, 1, 12000, -1, 1500, new ArrayBuffer(0));
     });
     expect(renderIsland).not.toHaveBeenCalled();
 
-    // Advance past settle debounce -> onSettle islands hydrate automatically!
     act(() => {
       jest.advanceTimersByTime(ISLAND_SETTLE_DEBOUNCE_MS + 20);
     });
@@ -254,13 +251,11 @@ describe('NitroList v3.1 Cycle 9 — Hybrid Canvas + React Islands (<NitroList.I
 
     const session = Array.from(getMockNativeHostSessionsForTests().values())[0]!;
 
-    // Visible range arrives at rest -> still 0 hydrated onPress islands!
     act(() => {
       session.onSlotRebinds(4, 0, 3, 1, 2000, -1, 0, new ArrayBuffer(0));
     });
     expect(renderIsland).not.toHaveBeenCalled();
 
-    // Native emits exact island rect (\u0001il:) and user taps island on row 2 (\u0001ih:)
     act(() => {
       session.onNativePress?.(2, '\u0001il:composer,16,40,340,44,2,0');
       session.onNativePress?.(2, '\u0001ih:composer');

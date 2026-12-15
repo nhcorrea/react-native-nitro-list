@@ -91,7 +91,6 @@ if (!existsSync(distDir)) {
   process.exit(1);
 }
 
-// 1. Verify root build outputs
 const homeHtml = readNonEmptyText('index.html');
 const notFoundHtml = readNonEmptyText('404.html');
 const sitemapXml = readNonEmptyText('sitemap-index.xml');
@@ -187,7 +186,6 @@ if (homeHtml) {
   }
 }
 
-// Verify built CSS & JS bundles under dist/_astro/
 const astroDir = join(distDir, '_astro');
 let heroScriptBundle = null;
 let heroScriptBytes = 0;
@@ -218,7 +216,6 @@ if (!heroScriptBundle) {
   fail(`dist/index.html does not reference HeroStage chunk ${heroScriptBundle}`);
 }
 
-// Ensure zero trademarked names exist anywhere in website/src or built dist HTML/JS
 const ipTerms = ['senna', 'ayrton', 'mclaren', 'marlboro', 'interlagos'];
 function scanForForbiddenTerms(dir) {
   for (const entry of readdirSync(dir)) {
@@ -277,7 +274,6 @@ function countOccurrences(haystack, needle) {
   return haystack.split(needle).length - 1;
 }
 
-// 2. Verify every doc page HTML, .md, and OG PNG
 for (const slug of docSlugs) {
   const htmlRel = `${slug}/index.html`;
   const html = readNonEmptyText(htmlRel);

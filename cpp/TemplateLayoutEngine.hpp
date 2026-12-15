@@ -6,19 +6,6 @@
 
 namespace margelo::nitro::nitrolist {
 
-/**
- * Shared, zero-allocation C++ flat Flexbox layout solver for NitroList `nativeTemplate` v3.1.
- *
- * Guarantees pixel-identical layout math across Android (`NitroTemplateCanvasCell`) and iOS
- * (`NLTemplateCanvasCell`), supporting 90%+ of real-world React Native card layouts:
- * - `column`, `row`, `box`, `text`, `image`, `gradient`, `path`, `draw`, `island`
- * - `justifyContent` (`flex-start`, `center`, `flex-end`, `space-between`, `space-around`, `space-evenly`)
- * - `alignItems` / `alignSelf` (`stretch`, `flex-start`, `center`, `flex-end`)
- * - `position: 'absolute'` with `top`/`right`/`bottom`/`left` insets + `zIndex`
- * - Asymmetric padding (`padL/T/R/B`), asymmetric margins (`marginL/T/R/B`), `gap`
- * - `width`/`height`, `minWidth`/`minHeight`/`maxWidth`/`maxHeight`, `maxWidthPercent`
- * - `flex`, `flexShrink`, and `aspectRatio` on images AND containers
- */
 struct TemplateLayoutNode {
   static constexpr int32_t kKindColumn = 0;
   static constexpr int32_t kKindRow = 1;
@@ -42,7 +29,7 @@ struct TemplateLayoutNode {
   static constexpr int32_t kJustifySpaceEvenly = 5;
 
   int32_t kind = kKindColumn;
-  int32_t childStart = 0;  // index into TemplateLayoutTree::childIndices
+  int32_t childStart = 0;
   int32_t childCount = 0;
 
   float padL = 0.0f;
@@ -104,14 +91,6 @@ using TemplateMeasureCallback = void (*)(int32_t nodeIdx,
 
 class TemplateLayoutEngine {
  public:
-  /**
-   * Computes exact cell-local bounding rects for every node in `tree` into caller-owned
-   * scratch arrays (`outMeasuredW`, `outMeasuredH`, `outLeft`, `outTop`, `outRight`, `outBottom`),
-   * all of length >= `tree.nodes.size()`. Zero heap allocations!
-   *
-   * Optional per-instance overrides (`nodeVisible`, `nodeAlignSelf`, `nodeAspectRatio`,
-   * `nodeFixedW`, `nodeFixedH`) may be nullptr to use node defaults.
-   */
   static TemplateLayoutResult layout(const TemplateLayoutTree& tree,
                                      float slotWidth,
                                      const uint8_t* nodeVisible,
@@ -127,4 +106,4 @@ class TemplateLayoutEngine {
                                      float* outBottom);
 };
 
-}  // namespace margelo::nitro::nitrolist
+}

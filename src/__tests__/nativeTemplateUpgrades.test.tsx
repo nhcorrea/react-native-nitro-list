@@ -86,7 +86,6 @@ describe('Phase 4: nativeTemplate upgrades', () => {
                   textField: 'badge',
                   fontSize: 12,
                   maxLines: 2,
-                  // Ignored when maxLines !== 1
                   iosRenderer: 'core-text',
                 },
               ],
@@ -177,9 +176,9 @@ describe('Phase 4: nativeTemplate upgrades', () => {
     const view = createDataSourceArrayView(source, 5, 1);
     const buf = packNativeTemplateChunk(view, 0, 5, compiled, config);
     const dv = new DataView(buf);
-    expect(dv.getInt32(0, true)).toBe(5); // count
-    expect(dv.getInt32(4, true)).toBe(2); // string fields (title, photo)
-    expect(dv.getInt32(8, true)).toBe(1); // number fields (ar)
+    expect(dv.getInt32(0, true)).toBe(5);
+    expect(dv.getInt32(4, true)).toBe(2);
+    expect(dv.getInt32(8, true)).toBe(1);
 
     const tmplAligned = (5 + 3) & ~3;
     const numBase = 16 + tmplAligned;
@@ -192,10 +191,8 @@ describe('Phase 4: nativeTemplate upgrades', () => {
 
     const strTableBase = numBase + 5 * 4;
     const i32 = new Int32Array(buf, strTableBase, 5 * 2 * 2);
-    // Unloaded index 1 has len === -1 for both string fields
     expect(i32[1 * 4 + 1]).toBe(-1);
     expect(i32[1 * 4 + 3]).toBe(-1);
-    // Loaded index 0 and 2 share the exact same deduplicated photo URI offset
     expect(i32[0 * 4 + 2]).toBe(i32[2 * 4 + 2]);
     expect(i32[0 * 4 + 3]).toBeGreaterThan(0);
   });
@@ -260,7 +257,6 @@ describe('Phase 4: nativeTemplate upgrades', () => {
     const session = sessions[0]!;
     expect(session.templateSchemaJson).toBeTruthy();
 
-    // 1. Surgical update at index 500,000 packs ONLY index 500,000 with reset=false!
     const chunksBeforeUpdate = session.templateChunks.length;
     overrides.set(500_000, {
       id: 'id-500000',
@@ -289,8 +285,6 @@ describe('Phase 4: nativeTemplate upgrades', () => {
     expect(updateChunk.totalCount).toBe(1_000_000);
     expect(updateChunk.reset).toBe(false);
 
-    // 2. Prepend 50 items via dataSource (0 parent re-renders) and trigger native onRequestData
-    // near the new tail (1_000_000..1_000_050) -> must use live itemCountRef (1_000_050), not stale 1_000_000!
     const lenBeforePrepend = length;
     length += 50;
     revision++;

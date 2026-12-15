@@ -142,7 +142,6 @@ describe('v3 Cycle 2 control: windowed lazy nativeTemplate packing & single-pass
       reset: true,
     });
 
-    // Verify on-demand chunk pull packs only the requested 256-item window
     await act(async () => {
       session.onNativeDataRequest?.(5120, 256);
     });

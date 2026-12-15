@@ -76,7 +76,6 @@ describe('NitroList v3 Cycle 1 Control Gates', () => {
     expect(store.getSlotCount()).toBe(7);
     expect(countListener).toHaveBeenCalledTimes(1);
 
-    // Stale async empty 0-slot wake (from pre-layout viewport 0x0) must NOT wipe mounted slots
     const emptyBuf = new ArrayBuffer(4);
     const notified = store.applyNativeDeltas(0, emptyBuf, 0, 0);
     expect(notified).toBe(0);
@@ -134,8 +133,6 @@ describe('NitroList v3 Cycle 1 Control Gates', () => {
 
     expect(readSlotTops()).toEqual([0, 80, 160, 240]);
 
-    // Simulate dynamic height growth during an active 1800 dp/s scroll:
-    // ShadowTree top styles must NOT cascade across unchanged slots mid-scroll!
     mirror.core.setItemSize(0, 140);
     await act(async () => {
       session.onSlotRebinds(
@@ -151,7 +148,6 @@ describe('NitroList v3 Cycle 1 Control Gates', () => {
     });
     expect(readSlotTops()).toEqual([0, 80, 160, 240]);
 
-    // Once scrolling settles (idle settle timer), ShadowTree tops sync in one coalesced pass!
     await mounted.settle(200);
     expect(readSlotTops()).toEqual([
       mirror.core.getOffset(0),

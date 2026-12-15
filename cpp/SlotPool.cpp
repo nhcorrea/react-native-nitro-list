@@ -152,7 +152,6 @@ void SlotPool::remapIndices(const double* pairs, int32_t pairCount, int32_t newI
     return;
   }
 
-  // Detect contiguous shift fast-path (common prepend/remove-head case).
   bool contiguous = true;
   int32_t oldStart = static_cast<int32_t>(pairs[0]);
   int32_t newStart = static_cast<int32_t>(pairs[1]);
@@ -272,7 +271,6 @@ int32_t SlotPool::pickBestFreeSlot(const std::vector<int32_t>& freeSlots,
   outAffinityReused = false;
   if (freeSlots.empty()) return -1;
 
-  // Priority 1: Exact item affinity on same type (and not invalidated).
   for (int32_t pos = 0; pos < static_cast<int32_t>(freeSlots.size()); ++pos) {
     const int32_t slotId = freeSlots[pos];
     const auto& slot = slots_[slotId];
@@ -282,10 +280,8 @@ int32_t SlotPool::pickBestFreeSlot(const std::vector<int32_t>& freeSlots,
     }
   }
 
-  // Priority 2: Same-type slot farthest from current range.
   int32_t bestSameTypePos = -1;
   int32_t bestSameTypeDist = -1;
-  // Priority 3: Any free slot farthest from current range.
   int32_t bestAnyPos = -1;
   int32_t bestAnyDist = -1;
 
@@ -293,8 +289,6 @@ int32_t SlotPool::pickBestFreeSlot(const std::vector<int32_t>& freeSlots,
     const int32_t slotId = freeSlots[pos];
     const auto& slot = slots_[slotId];
     const int32_t dist = distanceToRange(slot.lastItemIndex, rangeLow, rangeHigh);
-    // Do not evict a recent committed row to satisfy a different request.
-    // An exact match was already returned by the first pass.
     if (keepBehind != 0 && !slot.invalidated && slot.generation > 0 &&
         slot.committedGen == slot.generation &&
         ((keepBehind > 0 && slot.lastItemIndex <= rangeHigh && dist <= keepBehind) ||
@@ -357,7 +351,6 @@ int32_t SlotPool::reconcile(int32_t itemCount,
   const int32_t rangeLow = scratchDesired_.empty() ? 0 : scratchDesired_.front();
   const int32_t rangeHigh = scratchDesired_.empty() ? -1 : scratchDesired_.back();
 
-  // Track which existing slots are retained in place.
   scratchDesiredFlag_.assign(slots_.size(), 0);
   for (const int32_t idx : scratchDesired_) {
     const auto it = activeByIndex_.find(idx);
@@ -386,14 +379,12 @@ int32_t SlotPool::reconcile(int32_t itemCount,
     }
   }
 
-  // Collect all slots not retained in place as free candidates.
   for (int32_t s = 0; s < static_cast<int32_t>(slots_.size()); ++s) {
     if (scratchDesiredFlag_[s] == 0) {
       scratchFree_.push_back(s);
     }
   }
 
-  // Frame-budgeted pacing: prioritize items nearest focusIndex so viewport fills before overscan.
   int32_t assignLimit = static_cast<int32_t>(scratchPending_.size());
   if (budgetSlots > 0 && assignLimit > budgetSlots) {
     const int32_t anchor = focusIndex >= 0 ? focusIndex : (rangeLow + rangeHigh) / 2;
@@ -405,10 +396,8 @@ int32_t SlotPool::reconcile(int32_t itemCount,
     hasMorePending_ = true;
   }
 
-  // Keep only the trailing edge. Never pre-render a row to populate the reserve.
   const int32_t keepBehind = scrollDirection *
       std::min(maxParked_ / 2, static_cast<int32_t>(scratchDesired_.size()) / 2);
-  // Assign pending items to free slots (affinity -> same type farthest -> any farthest -> create).
   for (int32_t k = 0; k < assignLimit; ++k) {
     const int32_t idx = scratchPending_[k];
     const uint16_t wantType = typeOf ? typeOf(idx) : 0;
@@ -459,9 +448,7 @@ int32_t SlotPool::reconcile(int32_t itemCount,
     }
   }
 
-  // Deactivate any remaining previously-active slots and enforce maxParked_ reserve cap.
   int32_t parkedCount = 0;
-  // Sort remaining free slots by closeness to range so closest ones stay parked for fast back-scroll.
   if (static_cast<int32_t>(scratchFree_.size()) > maxParked_) {
     std::sort(scratchFree_.begin(), scratchFree_.end(), [&](int32_t a, int32_t b) {
       return distanceToRange(slots_[a].lastItemIndex, rangeLow, rangeHigh) <
@@ -486,7 +473,6 @@ int32_t SlotPool::reconcile(int32_t itemCount,
       slot.measuredSize = -1.0;
     }
     if (wasActive) {
-      // Inactive delta (kFlagItemChanged == 0): native hides the view, JS does NOT re-render!
       outDeltas.push_back(SlotDelta{slotId, -1, slot.generation, 0});
     }
   }
@@ -505,4 +491,4 @@ size_t SlotPool::getMemoryFootprint() const {
          scratchDesiredFlag_.capacity() * sizeof(uint8_t);
 }
 
-} // namespace margelo::nitro::nitrolist
+}

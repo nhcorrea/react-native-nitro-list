@@ -67,7 +67,7 @@ describe('v3.1 Cycle 11: native <NitroList.Draw> (NLD1) & Custom Node Registry c
 
     expect(rootChildren[1].t).toBe('draw');
     expect(rootChildren[1].drawF).toBe(compiled.stringFieldMap.get('sparklineOps'));
-    expect(rootChildren[1].cull).toBeUndefined(); // defaults true -> omitted
+    expect(rootChildren[1].cull).toBeUndefined();
 
     expect(rootChildren[2].t).toBe('custom');
     expect(rootChildren[2].cType).toBe('radial-gauge');
@@ -93,7 +93,6 @@ describe('v3.1 Cycle 11: native <NitroList.Draw> (NLD1) & Custom Node Registry c
     const chunk = packNativeTemplateChunk(rows, 0, 1, compiled, config);
     expect(chunk.byteLength).toBeGreaterThan(32);
 
-    // Live <0.1ms field patch updating BOTH sparklineOps and gaugeProps!
     const nextOps = new NitroListDrawWriter()
       .stroke('#EF4444', 2)
       .polyline([0, 10, 40, 22, 80, 28, 120, 32], DRAW_MODE_STROKE)
@@ -119,8 +118,8 @@ describe('v3.1 Cycle 11: native <NitroList.Draw> (NLD1) & Custom Node Registry c
     expect(packedPatch!.patchCount).toBe(1);
     expect(packedPatch!.preserveLayout).toBe(true);
     const dv = new DataView(packedPatch!.buffer);
-    expect(dv.getUint32(0, true)).toBe(0x54504c4e); // 'NLPT'
-    expect(dv.getUint32(4, true)).toBe(1); // 1 patched row
+    expect(dv.getUint32(0, true)).toBe(0x54504c4e);
+    expect(dv.getUint32(4, true)).toBe(1);
   });
 
   it('encodes cullOffscreen=false explicitly on draw nodes when requested', () => {

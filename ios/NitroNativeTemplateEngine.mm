@@ -20,7 +20,7 @@ constexpr int32_t kAlignStretch = 0;
 constexpr int32_t kAlignStart = 1;
 constexpr int32_t kAlignCenter = 2;
 constexpr int32_t kAlignEnd = 3;
-constexpr uint32_t kPatchMagic = 0x54504C4Eu; // 'NLPT' little-endian
+constexpr uint32_t kPatchMagic = 0x54504C4Eu;
 constexpr size_t kMaxChunks = 256;
 
 inline uint16_t readUInt16LE(const uint8_t* ptr, size_t offset) {
@@ -112,7 +112,6 @@ UIImage* decodeImageOffThread(UIImage* img) {
   return img;
 }
 
-// ---- Shared iOS UIImage Memory Cache + Background Loader/Prefetcher ----
 
 NSCache<NSString*, UIImage*>* sharedTemplateImageCache() {
   static NSCache<NSString*, UIImage*>* cache = nil;
@@ -206,7 +205,6 @@ void fetchTemplateImage(NSString* rawUri, void (^completion)(UIImage* _Nullable 
     return;
   }
 
-  // Coalesce concurrent requests (prefetch + multiple visible cells) for the same URI.
   bool shouldStart = false;
   UIImage* raceHit = nil;
   {
@@ -252,7 +250,7 @@ void fetchTemplateImage(NSString* rawUri, void (^completion)(UIImage* _Nullable 
   NSURLSessionDataTask* task =
       [[NSURLSession sharedSession]
           dataTaskWithRequest:req
-            completionHandler:^(NSData* data, NSURLResponse* /* response */, NSError* error) {
+            completionHandler:^(NSData* data, NSURLResponse*, NSError* error) {
               UIImage* decoded = nil;
               if (error == nil && data != nil && data.length > 0) {
                 UIImage* raw = [UIImage imageWithData:data];
@@ -263,7 +261,6 @@ void fetchTemplateImage(NSString* rawUri, void (^completion)(UIImage* _Nullable 
   [task resume];
 }
 
-// ---- Compiled Schema AST ----
 
 struct NodeSpec {
   std::string type;
@@ -428,7 +425,6 @@ std::shared_ptr<TemplateSchema> parseTemplateSchema(NSString* jsonStr) {
   return schema;
 }
 
-// ---- Compact Binary Data Store ----
 
 struct DataChunk {
   int32_t chunkId = 0;
@@ -588,7 +584,6 @@ public:
         if (chunks_[static_cast<size_t>(k)].get() == chunk.get()) continue;
         const auto& cand = chunks_[static_cast<size_t>(k)];
         const int32_t candEnd = cand->startIndex + cand->count;
-        // Prefer keeping chunks whose item range is near the newly inserted slice
         const int32_t dist = (candEnd <= startIndex)
                                  ? (startIndex - candEnd)
                                  : (cand->startIndex >= endIndex ? (cand->startIndex - endIndex) : 0);
@@ -638,9 +633,8 @@ private:
   int32_t nextChunkId_ = 1;
 };
 
-} // namespace
+}
 
-// ---- Single-Pass Native UIKit Layout Views ----
 
 @protocol NLTemplateLayoutNode <NSObject>
 @property(nonatomic, assign) CGFloat nlMarginTop;
@@ -754,7 +748,6 @@ static NSParagraphStyle* cachedParagraphStyle(CGFloat lineHeight, BOOL truncates
 
 @end
 
-// ---- Single-Line CoreText Layer Renderer (opt-in via iosRenderer: 'core-text') ----
 
 @interface NLTemplateTextLineLayer : CALayer
 @property(nonatomic, assign) CGFloat ascent;
@@ -804,7 +797,6 @@ static NSParagraphStyle* cachedParagraphStyle(CGFloat lineHeight, BOOL truncates
 
 @end
 
-// Bounded CTLine cache (256 entries) for repeated single-line CoreText strings (authors, badges, timestamps).
 @interface NLTemplateCachedCTLine : NSObject
 @property(nonatomic, assign) CGFloat ascent;
 @property(nonatomic, assign) CGFloat descent;
@@ -1245,7 +1237,6 @@ static uint32_t rgbaPackColor(UIColor* color) {
       const CGFloat totalGap = visibleCount > 1 ? _gap * static_cast<CGFloat>(visibleCount - 1) : 0.0;
       const CGFloat availNoGap = std::max<CGFloat>(0.0, innerW - totalGap);
       CGFloat nonFlexW = 0.0;
-      // Pass 1: measure non-flex children first so flex/shrink children receive exact remaining width.
       for (UIView* child in subs) {
         if (child.hidden || ![child conformsToProtocol:@protocol(NLTemplateLayoutNode)]) continue;
         id<NLTemplateLayoutNode> node = (id<NLTemplateLayoutNode>)child;
@@ -1425,7 +1416,6 @@ static uint32_t rgbaPackColor(UIColor* color) {
 
 @end
 
-// ---- Flat Per-Cell Bindings & Pool ----
 
 namespace {
 
@@ -1468,7 +1458,7 @@ struct ItemFieldPatchRecord {
   std::unordered_map<int32_t, float> numOverrides;
 };
 
-} // namespace
+}
 
 @implementation NLNativeTemplateEngine {
   std::shared_ptr<TemplateSchema> _schema;
@@ -1659,7 +1649,6 @@ struct ItemFieldPatchRecord {
         }
         continue;
       }
-      // Apply overrides directly onto bound views (and on Cycle 8 NLTemplateCanvasCell in-place!)
       for (const auto& b : cell->bindings) {
         if (b.kind == BindingKind::Text) {
           if (b.fieldA >= 0) {

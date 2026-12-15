@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-/**
- * `npx nitro-list-explain <path>` (or `node bin/nitro-list-explain.mjs <dir-or-file>`)
- *
- * Scans TSX/JSX files with `@nhcorrea/react-native-nitro-list/babel` in dry-run analysis mode
- * and prints per-list native compilation coverage, compiled fields/islands, and actionable
- * bailout fix hints.
- */
 
 import {readdirSync, readFileSync, statSync} from 'node:fs';
 import {extname, join, relative, resolve} from 'node:path';

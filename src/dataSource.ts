@@ -5,11 +5,6 @@ export const MUTATION_OP_MOVE = 2;
 export const MUTATION_OP_UPDATE = 3;
 export const MUTATION_OP_RESET = 4;
 
-/**
- * Threshold above which plain array `data` automatically switches to C++ SparseLayoutCore
- * and lazy callback evaluation (when `overrideItemLayout` is not used).
- * `dataSource` always runs in sparse mode regardless of length.
- */
 export const SPARSE_LAYOUT_MIN_ITEMS = 20_000;
 
 export type DataSourceOperation =
@@ -43,11 +38,6 @@ export interface DataSourceMutationBatch {
   operations: readonly DataSourceOperation[];
 }
 
-/**
- * Incremental sparse data source contract for 100k–1M+ item lists.
- * Compatible in shape with incremental list data sources (`getLength`, `getItem`, `getKey`,
- * `getRevision`, `subscribe`). `getItem(index)` may return `undefined` for unloaded ranges.
- */
 export interface NitroListDataSource<ItemT> {
   getLength(): number;
   getItem(index: number): ItemT | undefined;
@@ -282,10 +272,6 @@ export function isDataSourceArrayView(value: unknown): value is DataSourceArrayV
   return value != null && typeof value === 'object' && DATA_SOURCE_VIEW_MARKER in value;
 }
 
-/**
- * O(1) memory, O(1) indexing `ReadonlyArray`-compatible view over a `NitroListDataSource`.
- * Never materializes all `N` elements — only invokes `source.getItem(index)` for rendered/queried indices.
- */
 export function createDataSourceArrayView<ItemT>(
   source: NitroListDataSource<ItemT>,
   length: number,
@@ -326,11 +312,6 @@ export function createDataSourceArrayView<ItemT>(
   }) as unknown as DataSourceArrayView<ItemT>;
 }
 
-/**
- * Detects pure prepend (`next = [added..., ...prev]`), pure head-delete (`next = prev.slice(del)`),
- * or pure tail-append (`next = [...prev, ...added]`) on large arrays using strict reference identity
- * (`Object.is`), avoiding O(N) `Map<string, number>` + `keyExtractor` + 16 MB remap allocations.
- */
 export function detectFastArraySplice<T>(
   prev: ReadonlyArray<T>,
   next: ReadonlyArray<T>,
@@ -339,7 +320,6 @@ export function detectFastArraySplice<T>(
   const nextLen = next.length;
   if (prevLen === 0 || nextLen === 0 || prev === next) return null;
 
-  // Fast-path 1: pure prepend (nextLen > prevLen, prev[i] === next[i + delta])
   if (nextLen > prevLen) {
     const delta = nextLen - prevLen;
     if (Object.is(prev[0], next[delta]) && Object.is(prev[prevLen - 1], next[nextLen - 1])) {
@@ -352,7 +332,6 @@ export function detectFastArraySplice<T>(
       }
       if (match) return {type: 'splice', index: 0, deleteCount: 0, insertCount: delta};
     }
-    // Fast-path 2: pure tail append (prev[i] === next[i])
     if (Object.is(prev[0], next[0]) && Object.is(prev[prevLen - 1], next[prevLen - 1])) {
       let match = true;
       for (let i = 1; i < prevLen - 1; i++) {
@@ -365,7 +344,6 @@ export function detectFastArraySplice<T>(
     }
   } else if (nextLen < prevLen) {
     const delta = prevLen - nextLen;
-    // Fast-path 3: pure head delete (prev[i + delta] === next[i])
     if (Object.is(prev[delta], next[0]) && Object.is(prev[prevLen - 1], next[nextLen - 1])) {
       let match = true;
       for (let i = 1; i < nextLen - 1; i++) {
@@ -376,7 +354,6 @@ export function detectFastArraySplice<T>(
       }
       if (match) return {type: 'splice', index: 0, deleteCount: delta, insertCount: 0};
     }
-    // Fast-path 4: pure tail trim (prev[i] === next[i])
     if (Object.is(prev[0], next[0]) && Object.is(prev[nextLen - 1], next[nextLen - 1])) {
       let match = true;
       for (let i = 1; i < nextLen - 1; i++) {

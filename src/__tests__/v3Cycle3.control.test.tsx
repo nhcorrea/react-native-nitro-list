@@ -59,13 +59,10 @@ describe('NitroList v3 Cycle 3 Control Gates', () => {
           n.props.nativeID.startsWith('nl:'),
       ).length;
 
-    // Frame 1 stays lean on initial layout (drawDistance = 0 -> 3 visible slots)
     mounted.layout(360, 628.5);
     expect((mirror as unknown as {drawDistance: number}).drawDistance).toBe(0);
     expect(countSlotViews()).toBe(3);
 
-    // After 2 animation frames, drawDistance expands to 250 and synchronously reconciles
-    // full overscan (5 slots covering vp + 2*drawDistance = 1128.5dp) without waiting on UI thread round-trip.
     await mounted.settle(50);
     expect((mirror as unknown as {drawDistance: number}).drawDistance).toBe(250);
     expect(countSlotViews()).toBe(5);

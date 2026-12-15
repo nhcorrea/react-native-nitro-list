@@ -47,10 +47,9 @@ describe('NitroList v3.1 Cycle 6 — Schema v2 & Pillar 1 wire encoding control'
     const textNode = root.ch[0];
 
     expect(textNode.t).toBe('text');
-    expect(textNode.ml).toBe(3); // critical v3.0 key preserved!
+    expect(textNode.ml).toBe(3);
     expect(textNode.mL).toBe(8);
     expect(textNode.mR).toBe(6);
-    // Optional v3.1 keys are omitted when unset so v3.0 wire payload stays compact
     expect(textNode.jc).toBeUndefined();
     expect(textNode.abs).toBeUndefined();
     expect(textNode.sp).toBeUndefined();
@@ -175,7 +174,7 @@ describe('NitroList v3.1 Cycle 6 — Schema v2 & Pillar 1 wire encoding control'
     const parsed = JSON.parse(compiled.schemaJson);
     const wireRoot = parsed.tmpls[0].root;
 
-    expect(wireRoot.jc).toBe(3); // space-between
+    expect(wireRoot.jc).toBe(3);
     expect(wireRoot.ovf).toBe(1);
     expect(wireRoot.op).toBeCloseTo(0.95);
     expect(wireRoot.opF).toBeGreaterThanOrEqual(0);
@@ -197,7 +196,7 @@ describe('NitroList v3.1 Cycle 6 — Schema v2 & Pillar 1 wire encoding control'
     expect(gradNode.gEY).toBe(1);
 
     const richText = gradNode.ch[0];
-    expect(richText.ta).toBe(1); // center
+    expect(richText.ta).toBe(1);
     expect(richText.ff).toBe('Inter');
     expect(richText.it).toBe(1);
     expect(richText.ls).toBe(0.5);
@@ -211,7 +210,7 @@ describe('NitroList v3.1 Cycle 6 — Schema v2 & Pillar 1 wire encoding control'
     expect(richText.sp[3].td).toBe(2);
 
     const rowNode = wireRoot.ch[1];
-    expect(rowNode.jc).toBe(5); // space-evenly
+    expect(rowNode.jc).toBe(5);
     expect(rowNode.ch[0].tint).toBe('#ffffff');
     expect(rowNode.ch[0].tintF).toBeGreaterThanOrEqual(0);
     expect(rowNode.ch[1].t).toBe('path');
@@ -226,7 +225,6 @@ describe('NitroList v3.1 Cycle 6 — Schema v2 & Pillar 1 wire encoding control'
     expect(badgeOverlay.pR).toBe(8);
     expect(badgeOverlay.zi).toBe(10);
 
-    // Pack a real chunk and ensure zero errors and valid numeric + string slots
     const sample: PostItem = {
       id: 'p1',
       author: 'Ada',
@@ -242,7 +240,7 @@ describe('NitroList v3.1 Cycle 6 — Schema v2 & Pillar 1 wire encoding control'
     const chunk = packNativeTemplateChunk([sample], 0, 1, compiled, cfg);
     expect(chunk.byteLength).toBeGreaterThan(16);
     const dv = new DataView(chunk);
-    expect(dv.getUint32(0, true)).toBe(1); // count
+    expect(dv.getUint32(0, true)).toBe(1);
     expect(dv.getUint32(4, true)).toBe(compiled.stringFields.length);
     expect(dv.getUint32(8, true)).toBe(compiled.numberFields.length);
   });
@@ -309,8 +307,8 @@ describe('NitroList v3.1 Cycle 6 — Schema v2 & Pillar 1 wire encoding control'
 
     expect(root.ch[1].t).toBe('island');
     expect(root.ch[1].islId).toBe('video-player');
-    expect(root.ch[1].hyd).toBe(1); // onSettle
-    expect(root.ch[1].dAxes).toBe(1); // horizontal
+    expect(root.ch[1].hyd).toBe(1);
+    expect(root.ch[1].dAxes).toBe(1);
     expect(root.ch[1].fb.bg).toBe('#111111');
 
     expect(root.ch[2].t).toBe('custom');

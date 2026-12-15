@@ -432,7 +432,6 @@ private object NativeHostManager {
       }
     }
 
-    // Coalesced pending slot registrations (JSI thread -> UI thread, 0 per-slot allocations)
     private val regLock = Any()
     private var pendingRegSlots = IntArray(32)
     private var pendingRegTags = IntArray(32)
@@ -441,17 +440,14 @@ private object NativeHostManager {
     private var drainSlotsScratch = IntArray(32)
     private var drainTagsScratch = IntArray(32)
 
-    // Direct O(1) indexed slot table (eliminates SparseArray binary search + boxing in Nterp)
     var slotArray = arrayOfNulls<SlotBinding>(INITIAL_SLOT_CAP)
     var maxSlotIndex = -1
 
-    // Level 3: Pure-native declarative template renderer (zero JS during scroll!)
     val templateEngine = NativeTemplateEngine()
     var templateLoadNotified = false
     var templateReportedContainerDp = 0.0
     var templateInfoBuf = IntArray(INITIAL_SLOT_CAP * 6)
 
-    // Reusable zero-allocation UI-thread scratch buffers
     val scrollHeader = DoubleArray(10)
     var deltasBuf = IntArray(INITIAL_SLOT_CAP * 4)
     val sizeHeader = DoubleArray(7)
@@ -493,7 +489,6 @@ private object NativeHostManager {
         ) {
           binding.appliedTargetPx = Double.NaN
           preDrawDirty = true
-          // Position and measure immediately during performLayout() BEFORE dispatchOnPreDraw()!
           if (!inPreDraw) {
             runPreDraw(fromLayout = true)
           }
@@ -707,7 +702,6 @@ private object NativeHostManager {
         uiManager = manager
         uiManagerListener = listener
       } catch (_: Throwable) {
-        // Fallback to Choreographer retry + PreDraw listener
       }
     }
 
@@ -771,8 +765,6 @@ private object NativeHostManager {
       preDrawDirty = true
       transformsDirty = true
       drainPendingRegistrations()
-      // If JS already reconciled the initial Frame 1 batch synchronously, skip handleScrollChange
-      // here so unmeasured FIRST_PAINT_ITEMS can measure during performLayout() before refill!
       val existingSlots = NativeHostBridge.nativeReadTransforms(
         engineId = engineId,
         outOffsetsDp = offsetsBuf,
@@ -901,7 +893,6 @@ private object NativeHostManager {
       val nowMomentum = detectMomentum(sv)
       if (!suppressVelocityUpdate) {
         if (!nowMomentum && vpDp > 0.0 && stepDp > vpDp * 1.5) {
-          // Programmatic instant jump (scrollToIndex / scrollToOffset): never treat as fling velocity!
           lastVelocityDpS = 0.0
         } else if (lastScrollTimeMs >= 0L) {
           val dt = nowMs - lastScrollTimeMs
@@ -916,7 +907,6 @@ private object NativeHostManager {
       }
 
       if (inMomentum && !nowMomentum) {
-        // Momentum just settled — fold any accumulated MVCP momentum shift atomically.
         foldMomentumMvcpShift(sv, density)
         NativeHostBridge.nativeOnMomentumEnd(engineId, (if (horizontal) sv.scrollX else sv.scrollY) / density)
         flushDeferredJsxContentSize()
@@ -926,14 +916,10 @@ private object NativeHostManager {
         scheduleIdleSettle(120L)
       }
 
-      // Supersonic animated jump guard (>2 viewports per single scroll step during momentum,
-      // e.g. 100k animated return flight): immune to 1ms clock jitter on normal 14,000 dp/s flings!
       if (inMomentum && vpDp > 0.0 && stepDp > vpDp * SUPERSONIC_STEP_VIEWPORTS) {
         return
       }
 
-      // Opt-in UI-thread soft boundary pacing (`preventBlanking`): hold momentum at the committed
-      // edge for at most `preventBlankingMaxHoldMs` while awaiting Fabric mount (never blocks UI thread).
       val requestedOffsetPx = if (horizontal) sv.scrollX else sv.scrollY
       val requestedOffsetDp = requestedOffsetPx.toDouble() / density
       if (!inBlankPaceClamp && !templateEngine.isActive &&
@@ -971,17 +957,14 @@ private object NativeHostManager {
         blankHoldStartMs = 0L
       }
 
-      // Include accumulated momentum MVCP shift so C++ engaged range tracks the EXACT visual viewport!
       if (!inMomentum && !suppressVelocityUpdate && abs(mvcpMomentumShiftPx) >= 0.5) {
         val maxScroll = maxScrollPxOf(sv)
         if (requestedOffsetPx + mvcpMomentumShiftPx.roundToInt() > maxScroll && requestedOffsetPx >= maxScroll - 2) {
-          // Programmatic scrollToEnd already jumped to the expanded end before fold ran.
           mvcpMomentumShiftPx = 0.0
         }
       }
       val effectiveOffsetDp = (requestedOffsetPx.toDouble() + mvcpMomentumShiftPx) / density
 
-      // Level 2: Frame-budgeted pacing only during extreme flings (> 25,000 dp/s)
       val budgetSlots = if (abs(lastVelocityDpS) > FLING_PACING_VELOCITY_DP_S) {
         if (lastFrameDurationMs > 18.0) 6 else 10
       } else {
@@ -1019,11 +1002,8 @@ private object NativeHostManager {
         transformsDirty = true
       }
 
-      // Immediately position sticky header overlay on UI thread (0.0 dp lag!)
       applyStickyTransform(stickyIndex, stickyTranslateDp, density)
 
-      // Level 3: Pure-native declarative template path — bind, measure, MVCP, and position ALL
-      // slots synchronously on UI thread BEFORE performDraw with ZERO JS wakeups!
       if (templateEngine.isActive) {
         val stickyChanged = stickyIndex != lastStickyIndex
         lastStickyIndex = stickyIndex
@@ -1050,8 +1030,6 @@ private object NativeHostManager {
         return
       }
 
-      // Check if JS actually needs to wake up:
-      // Wake JS ONLY if a slot was created/rebound, stickyIndex changed, or range/version changed.
       var needsJsWake = stickyIndex != lastStickyIndex || changed
       if (!needsJsWake && deltaCount > 0) {
         for (k in 0 until deltaCount) {
@@ -1125,15 +1103,11 @@ private object NativeHostManager {
       val desired = maxOf(0, cur + deltaPx)
       val maxScroll = maxScrollPxOf(sv)
       if (desired > maxScroll) {
-        // ContentView hasn't finished growing in Fabric yet (e.g. prepend). Keep pinned via
-        // -mvcpMomentumShiftPx and fold atomically on the next PreDraw once ContentView grows!
         return
       }
       mvcpMomentumShiftPx = 0.0
       preDrawDirty = true
       transformsDirty = true
-      // Invalidate cached appliedTargetPx on all slots so awaiting slots are never left visible
-      // at pre-fold coordinates over the newly shifted scroll viewport!
       for (i in 0..maxSlotIndex) {
         val b = slotArray[i] ?: continue
         b.appliedTargetPx = Double.NaN
@@ -1183,8 +1157,6 @@ private object NativeHostManager {
       if (res.slotCount > 0) {
         applyStickyTransform(res.stickyIndex, res.stickyTranslateDp, density)
         val total = res.totalSizeDp
-        // Keep JS completely silent during mid-list scrolling: notify JS onContentSize ONLY on
-        // first mount (so onLoad fires), when total exceeds container headroom, or near list end!
         val nearEnd = vpDp > 0.0 && (offsetDp + vpDp * 3.0) >= minOf(templateReportedContainerDp, total)
         val needsReport =
           !templateLoadNotified ||
@@ -1258,7 +1230,6 @@ private object NativeHostManager {
 
     private fun parseGenerationTag(view: View): Int {
       val raw = view.getTag(R.id.view_tag_native_id) as? String ?: return 0
-      // Format: "nl:<gen>" (fast zero-allocation integer parse)
       val len = raw.length
       if (len < 4 || raw[0] != 'n' || raw[1] != 'l' || raw[2] != ':') return 0
       var acc = 0
@@ -1279,7 +1250,6 @@ private object NativeHostManager {
           drainPendingRegistrations()
         }
 
-        // Only check momentum completion on PreDraw if we were in momentum.
         if (inMomentum && !detectMomentum(sv)) {
           val density = PixelUtil.getDisplayMetricDensity().toDouble()
           if (density > 0.0) {
@@ -1296,7 +1266,6 @@ private object NativeHostManager {
           }
         }
 
-        // Flush any coalesced content size update from performLayout() once per frame in PreDraw.
         if (!fromLayout && pendingContentSize) {
           pendingContentSize = false
           val total = pendingContentSizeTotal
@@ -1308,7 +1277,6 @@ private object NativeHostManager {
           }
         }
 
-        // Fast-path exit on steady scroll frames: 0 JNI calls, 0 loops, 0 getTag()!
         if (!preDrawDirty && pendingAwaitingGenCount == 0) {
           return
         }
@@ -1316,7 +1284,6 @@ private object NativeHostManager {
         val density = PixelUtil.getDisplayMetricDensity().toDouble()
         if (density <= 0.0) return
 
-        // Level 3: Pure-native declarative templates render/measure/position synchronously on UI thread!
         if (templateEngine.isActive) {
           val offsetDp = (if (horizontal) sv.scrollX else sv.scrollY).toDouble() / density
           val vpDp = (if (horizontal) sv.width else sv.height).toDouble() / density
@@ -1364,9 +1331,6 @@ private object NativeHostManager {
           applyDrainedMvcpShift(sv, density)
         }
 
-        // Step 1: Collect measured slot sizes on UI thread BEFORE draw (zero JS onLayout round-trip!)
-        // When fullPass == false (only awaiting Fabric commit of a few rebound slots), inspect ONLY
-        // the slots whose appliedGen != expectedGen — 0 JNI reads, 0 loops over settled slots!
         var measuredCount = 0
         var newlyReadyCount = 0
         for (s in 0 until slotCount) {
@@ -1400,7 +1364,6 @@ private object NativeHostManager {
           val measures = metaBuf[s * 3 + 2] != 0
           if (!measures || viewportHidden) continue
           val measuredPx = if (horizontal) view.width else view.height
-          // Key by (seenGen, measuredPx) so recycled items with identical height to the prior item ALWAYS report!
           if (measuredPx > 0 && (seenGen != binding.lastMeasuredGen || measuredPx != binding.lastMeasuredPx)) {
             binding.lastMeasuredGen = seenGen
             binding.lastMeasuredPx = measuredPx
@@ -1411,12 +1374,10 @@ private object NativeHostManager {
           }
         }
 
-        // Fast exit when we were only polling pending slots and none have mounted yet.
         if (!fullPass && measuredCount == 0 && newlyReadyCount == 0) {
           return
         }
 
-        // Step 2: Apply batch measured sizes in C++ & execute native MVCP BEFORE performDraw!
         var layoutChanged = false
         if (measuredCount > 0) {
           val changed = NativeHostBridge.nativeApplySlotSizes(
@@ -1440,22 +1401,16 @@ private object NativeHostManager {
             }
             if (mvcpEnabled && abs(mvcpDeltaDp) > 0.1) {
               val deltaPx = mvcpDeltaDp * density
-              // Route through mvcpMomentumShiftPx + foldMomentumMvcpShift even when idle so if
-              // Fabric hasn't committed the taller ContentView yet (e.g. streaming chat at bottom),
-              // Android ScrollView.scrollTo won't clamp and discard the MVCP shift!
               mvcpMomentumShiftPx += deltaPx
               if (!inMomentum) {
                 foldMomentumMvcpShift(sv, density)
               }
             }
-            // Re-read freshly updated exact positions from C++ (~80 ns)
             slotCount = NativeHostBridge.nativeReadTransforms(
               engineId, offsetsBuf, metaBuf, offsetsBuf.size, transHeader,
             )
             cachedSlotCount = slotCount
             applyDrainedMvcpShift(sv, density)
-            // Notify JS immediately when idle, near end, or exceeding container headroom; during
-            // active mid-list drag/fling defer until scroll settles to avoid 20-35 slot layout storms!
             if (abs(totalSizeDp - lastReportedTotalSize) > 0.5 || layoutVersion != lastReportedVersion) {
               val offsetDpNow = (if (horizontal) sv.scrollX else sv.scrollY).toDouble() / density
               val vpDpNow = (if (horizontal) sv.width else sv.height).toDouble() / density
@@ -1493,7 +1448,6 @@ private object NativeHostManager {
           }
         }
 
-        // Step 3: Apply exact post-layout translation & visibility to every slot view BEFORE performDraw!
         val scrollPx = if (horizontal) sv.scrollX.toDouble() else sv.scrollY.toDouble()
         val vpPx = if (horizontal) sv.width.toDouble() else sv.height.toDouble()
         var awaitingCount = 0
@@ -1567,9 +1521,6 @@ private object NativeHostManager {
               awaitingCount++
               continue
             }
-            // Awaiting Fabric mount of newly bound item: if the slot's previous position is ALREADY
-            // offscreen, keep it VISIBLE at its offscreen translation to avoid invalidating parent
-            // DisplayLists (View.setFlags -> invalidateParentCaches). Hide only if onscreen or new!
             val prevPx = binding.appliedTargetPx
             val prevSize = if (horizontal) view.width.toDouble() else view.height.toDouble()
             val alreadyOffscreen =
@@ -1582,8 +1533,6 @@ private object NativeHostManager {
             pendingLeading = true
             continue
           }
-          // Subtract mvcpMomentumShiftPx so content growth (+delta) offsets the +delta shift in offsetsBuf,
-          // keeping the anchor stationary on screen without interrupting OverScroller!
           val targetPx = offsetsBuf[s] * density - mvcpMomentumShiftPx
           if (binding.appliedTargetPx != targetPx || binding.appliedGen != expectedGen) {
             if (horizontal) {
@@ -1654,7 +1603,6 @@ private object NativeHostManager {
           jsWakeSentMs = 0L
         }
 
-        // Step 4: Keep sticky overlay pinned accurately on PreDraw too
         if (fullPass || layoutChanged) {
           applyStickyTransform(transHeader[1].toInt(), transHeader[2], density)
         }
@@ -1756,7 +1704,6 @@ private object NativeHostManager {
     NativeHostBridge.nativeUpdateHostGeometry(session.engineId, paddingStartDp, mainAxisGapDp)
     UiThreadUtil.runOnUiThread {
       if (session.detached) return@runOnUiThread
-      // Reset cached pixel heights on data commit so rebound cells report fresh sizes.
       for (i in 0..session.maxSlotIndex) {
         val b = session.slotArray[i] ?: continue
         b.lastMeasuredGen = -1
@@ -1840,8 +1787,6 @@ private object NativeHostManager {
     packedData: ArrayBuffer,
   ) {
     val session = hosts[hostId] ?: return
-    // Copy ArrayBuffer bytes synchronously on JSI thread AND enqueue directly into the
-    // templateEngine's lock-free queue so even a simultaneous scrollTo jump sees the chunk on Frame 0!
     val src = packedData.getBuffer(false)
     val len = src.remaining()
     if (len < 16) return
@@ -1927,11 +1872,6 @@ private object NativeHostManager {
   }
 }
 
-/**
- * Level 2: Native Fresco bitmap-cache prefetcher with automatic ResizeOptions & cancellation.
- * Resolved lazily via reflection so it works seamlessly with React Native's bundled Fresco
- * without adding extra Gradle compile dependencies.
- */
 private object NitroImagePrefetch {
   private const val MAX_IN_FLIGHT = 24
 
@@ -2005,7 +1945,6 @@ private object NitroImagePrefetch {
         }
       }
     } catch (_: Throwable) {
-      // Never crash scroll if Fresco rejects a malformed URI.
     }
   }
 

@@ -108,7 +108,6 @@ UIFont* resolveFontCached(NSString* family, CGFloat size, int32_t weight, BOOL i
   return font;
 }
 
-// ---- 1-Pass CGImageSource Thumbnail Pipeline (Nitro UI ImageDecodeTarget blueprint) ----
 
 NSCache<NSString*, UIImage*>* sharedThumbCache() {
   static NSCache<NSString*, UIImage*>* cache = nil;
@@ -273,7 +272,7 @@ void loadThumbnailAsync(NSString* rawUri, int32_t bucketPx, ThumbCallback _Nulla
                                                  timeoutInterval:15.0];
   NSURLSessionDataTask* task = [[NSURLSession sharedSession]
       dataTaskWithRequest:req
-        completionHandler:^(NSData* data, NSURLResponse* /* resp */, NSError* error) {
+        completionHandler:^(NSData* data, NSURLResponse*, NSError* error) {
           UIImage* decoded = nil;
           if (error == nil && data != nil && data.length > 0) {
             CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, nullptr);
@@ -287,7 +286,6 @@ void loadThumbnailAsync(NSString* rawUri, int32_t bucketPx, ThumbCallback _Nulla
   [task resume];
 }
 
-// ---- Lightweight SVG Path Data Parser -> Cached CGPathRef ----
 
 CGPathRef parseAndCacheSvgPath(NSString* d) {
   if (d == nil || d.length == 0) return nullptr;
@@ -413,14 +411,13 @@ CGPathRef parseAndCacheSvgPath(NSString* d) {
   return nullptr;
 }
 
-// ---- NLD1 Compact Binary Canvas Op-Stream Playback ----
 
 NSData* _Nullable decodeDrawOpsBase64(NSString* _Nullable raw) {
   if (raw == nil || raw.length < 12) return nil;
   NSData* data = [[NSData alloc] initWithBase64EncodedString:raw options:NSDataBase64DecodingIgnoreUnknownCharacters];
   if (data == nil || data.length < 8) return nil;
   const uint8_t* b = static_cast<const uint8_t*>(data.bytes);
-  if (b[0] != 0x4E || b[1] != 0x4C || b[2] != 0x44 || b[3] != 0x31) return nil; // 'NLD1'
+  if (b[0] != 0x4E || b[1] != 0x4C || b[2] != 0x44 || b[3] != 0x31) return nil;
   return data;
 }
 
@@ -454,7 +451,7 @@ void executeDrawOpsInContext(CGContextRef ctx, NSData* data, CGRect rect) {
   const size_t len = data.length;
   if (len < 8) return;
   const uint8_t* bytes = static_cast<const uint8_t*>(data.bytes);
-  if (readU32LE(bytes) != 0x31444C4Eu) return; // 'NLD1'
+  if (readU32LE(bytes) != 0x31444C4Eu) return;
   const uint32_t opCount = readU32LE(bytes + 4);
   if (opCount == 0) return;
 
@@ -497,7 +494,7 @@ void executeDrawOpsInContext(CGContextRef ctx, NSData* data, CGRect rect) {
     const uint8_t op = bytes[pos++];
     executed++;
     switch (op) {
-      case 1: { // FILL_COLOR
+      case 1: {
         if (pos + 4 > len) goto done;
         if (activeGradient != nullptr) {
           CGGradientRelease(activeGradient);
@@ -508,7 +505,7 @@ void executeDrawOpsInContext(CGContextRef ctx, NSData* data, CGRect rect) {
         pos += 4;
         break;
       }
-      case 2: { // STROKE_COLOR
+      case 2: {
         if (pos + 8 > len) goto done;
         UIColor* c = colorFromARGB(readU32LE(bytes + pos));
         const float w = readF32LE(bytes + pos + 4);
@@ -517,7 +514,7 @@ void executeDrawOpsInContext(CGContextRef ctx, NSData* data, CGRect rect) {
         pos += 8;
         break;
       }
-      case 3: { // RECT
+      case 3: {
         if (pos + 17 > len) goto done;
         const uint8_t mode = bytes[pos];
         const CGRect r = CGRectMake(
@@ -535,7 +532,7 @@ void executeDrawOpsInContext(CGContextRef ctx, NSData* data, CGRect rect) {
         CGPathRelease(p);
         break;
       }
-      case 4: { // RRECT
+      case 4: {
         if (pos + 25 > len) goto done;
         const uint8_t mode = bytes[pos];
         const CGRect r = CGRectMake(
@@ -555,7 +552,7 @@ void executeDrawOpsInContext(CGContextRef ctx, NSData* data, CGRect rect) {
         CGPathRelease(p);
         break;
       }
-      case 5: { // CIRCLE
+      case 5: {
         if (pos + 13 > len) goto done;
         const uint8_t mode = bytes[pos];
         const CGFloat cx = readF32LE(bytes + pos + 1);
@@ -572,7 +569,7 @@ void executeDrawOpsInContext(CGContextRef ctx, NSData* data, CGRect rect) {
         CGPathRelease(p);
         break;
       }
-      case 6: { // OVAL
+      case 6: {
         if (pos + 17 > len) goto done;
         const uint8_t mode = bytes[pos];
         const CGRect r = CGRectMake(
@@ -590,7 +587,7 @@ void executeDrawOpsInContext(CGContextRef ctx, NSData* data, CGRect rect) {
         CGPathRelease(p);
         break;
       }
-      case 7: { // LINE
+      case 7: {
         if (pos + 16 > len) goto done;
         const CGFloat x1 = readF32LE(bytes + pos);
         const CGFloat y1 = readF32LE(bytes + pos + 4);
@@ -603,7 +600,7 @@ void executeDrawOpsInContext(CGContextRef ctx, NSData* data, CGRect rect) {
         CGContextStrokePath(ctx);
         break;
       }
-      case 8: { // POLYLINE
+      case 8: {
         if (pos + 3 > len) goto done;
         const uint8_t mode = bytes[pos];
         const uint16_t count = readU16LE(bytes + pos + 1);
@@ -627,7 +624,7 @@ void executeDrawOpsInContext(CGContextRef ctx, NSData* data, CGRect rect) {
         pos += static_cast<size_t>(count) * 8;
         break;
       }
-      case 9: { // ARC
+      case 9: {
         if (pos + 25 > len) goto done;
         const uint8_t mode = bytes[pos];
         const CGFloat x = readF32LE(bytes + pos + 1);
@@ -661,7 +658,7 @@ void executeDrawOpsInContext(CGContextRef ctx, NSData* data, CGRect rect) {
         }
         break;
       }
-      case 10: { // LINEAR_GRADIENT
+      case 10: {
         if (pos + 18 > len) goto done;
         gradStart = CGPointMake(readF32LE(bytes + pos), readF32LE(bytes + pos + 4));
         gradEnd = CGPointMake(readF32LE(bytes + pos + 8), readF32LE(bytes + pos + 12));
@@ -688,7 +685,7 @@ void executeDrawOpsInContext(CGContextRef ctx, NSData* data, CGRect rect) {
         pos += static_cast<size_t>(count) * 8;
         break;
       }
-      case 11: { // CLIP_RRECT
+      case 11: {
         if (pos + 24 > len) goto done;
         const CGRect r = CGRectMake(
             readF32LE(bytes + pos),
@@ -704,19 +701,19 @@ void executeDrawOpsInContext(CGContextRef ctx, NSData* data, CGRect rect) {
         CGPathRelease(p);
         break;
       }
-      case 12: { // SAVE
+      case 12: {
         CGContextSaveGState(ctx);
         saveDepth++;
         break;
       }
-      case 13: { // RESTORE
+      case 13: {
         if (saveDepth > 0) {
           CGContextRestoreGState(ctx);
           saveDepth--;
         }
         break;
       }
-      case 14: { // TEXT
+      case 14: {
         if (pos + 18 > len) goto done;
         const CGFloat x = readF32LE(bytes + pos);
         const CGFloat y = readF32LE(bytes + pos + 4);
@@ -733,14 +730,13 @@ void executeDrawOpsInContext(CGContextRef ctx, NSData* data, CGRect rect) {
               NSFontAttributeName : font,
               NSForegroundColorAttributeName : col,
             };
-            // y is baseline (matching Android Canvas.drawText) -> offset by font.ascender
             [str drawAtPoint:CGPointMake(x, y - font.ascender) withAttributes:attrs];
           }
         }
         pos += strLen;
         break;
       }
-      case 15: { // PATH
+      case 15: {
         if (pos + 3 > len) goto done;
         const uint8_t mode = bytes[pos];
         const uint16_t strLen = readU16LE(bytes + pos + 1);
@@ -776,7 +772,6 @@ done:
   CGContextRestoreGState(ctx);
 }
 
-// ---- Compiled Canvas Node Visual Descriptor ----
 
 struct SpanSpec {
   NSString* staticText = nil;
@@ -835,7 +830,6 @@ struct CompiledVisualNode {
   CGFloat pressOpacity = 1.0;
   CGFloat pressScale = 1.0;
 
-  // Text
   NSString* staticText = nil;
   int32_t textField = -1;
   UIColor* textColor = nil;
@@ -856,20 +850,17 @@ struct CompiledVisualNode {
   NSParagraphStyle* cachedParagraphStyle = nil;
   std::vector<SpanSpec> spans;
 
-  // Image
   NSString* staticUri = nil;
   int32_t uriField = -1;
   int32_t resizeMode = 0;
   UIColor* tintColor = nil;
   int32_t tintColorField = -1;
 
-  // Gradient
   std::vector<UIColor*> gradientColors;
   int32_t gradientColorsField = -1;
   std::vector<CGFloat> gradientLocations;
   CGFloat gradSX = 0.0, gradSY = 0.0, gradEX = 0.0, gradEY = 1.0;
 
-  // SVG Path
   NSString* pathD = nil;
   int32_t pathDField = -1;
   CGFloat viewBoxW = 24.0;
@@ -881,12 +872,10 @@ struct CompiledVisualNode {
   CGFloat strokeWidth = 0.0;
   bool evenOdd = false;
 
-  // Island
   std::string islandId;
   int32_t islandHydrate = 0;
   int32_t islandDragAxes = 0;
 
-  // Draw & Custom
   int32_t drawField = -1;
   bool cullOffscreen = true;
   NSString* customType = nil;
@@ -894,17 +883,17 @@ struct CompiledVisualNode {
   NSString* customStaticProps = nil;
 };
 
-} // namespace
+}
 
 struct CompiledCanvasTemplate {
   TemplateLayoutTree layoutTree;
   std::vector<CompiledVisualNode> visuals;
-  std::vector<int32_t> parentNodeIndices; // -1 for root
-  std::vector<int32_t> parentLayerIndices; // nearest ancestor that owns a CALayer (-1 => cell.layer)
-  std::vector<int32_t> enclosingSolidBgIdx; // nearest ancestor painted box with bg (-1 => none)
-  std::vector<uint8_t> nodeNeedsLayer; // 1 if node gets its own CALayer in GPU layer tree mode
-  std::vector<int32_t> drawOrderFlat; // pre-sorted DFS draw order of all nodes
-  std::vector<int32_t> pressNodeIndices; // reverse visual draw order (top-most first)
+  std::vector<int32_t> parentNodeIndices;
+  std::vector<int32_t> parentLayerIndices;
+  std::vector<int32_t> enclosingSolidBgIdx;
+  std::vector<uint8_t> nodeNeedsLayer;
+  std::vector<int32_t> drawOrderFlat;
+  std::vector<int32_t> pressNodeIndices;
   std::vector<int32_t> imageNodeIndices;
   std::vector<int32_t> islandNodeIndices;
   bool useGpuLayerTree = false;
@@ -1275,7 +1264,6 @@ std::shared_ptr<CompiledCanvasTemplate> compileCanvasTemplateFromDict(
       }
       vn.useCoreTextDirect = (vn.textDecoration < 2 && vn.textAlign != 3 && !vn.hasSpanBgOrStrike);
 
-      // Pre-build reusable paragraph style + base text attributes ONCE at template compile time
       NSMutableParagraphStyle* ps = [[NSMutableParagraphStyle alloc] init];
       if (vn.textAlign == 1) ps.alignment = NSTextAlignmentCenter;
       else if (vn.textAlign == 2) ps.alignment = NSTextAlignmentRight;
@@ -1392,7 +1380,6 @@ std::shared_ptr<CompiledCanvasTemplate> compileCanvasTemplateFromDict(
       out->layoutTree.childIndices.push_back(ci);
     }
 
-    // Build zIndex-sorted drawOrderChildren once at compile time
     vn.drawOrderChildren = children;
     std::stable_sort(vn.drawOrderChildren.begin(), vn.drawOrderChildren.end(),
                      [&](int32_t a, int32_t b) {
@@ -1407,9 +1394,6 @@ std::shared_ptr<CompiledCanvasTemplate> compileCanvasTemplateFromDict(
 
   flatten(rootDict);
 
-  // Determine whether this template qualifies for the zero-backing-store GPU CALayer fast-path
-  // (pure column/row/text/image without gradients, paths, custom draw ops, shadows, per-corner radii,
-  // per-side borders, tinted images, or NSStringDrawing-only text effects).
   const size_t nodeCount = out->visuals.size();
   out->parentNodeIndices.assign(nodeCount, -1);
   out->parentLayerIndices.assign(nodeCount, -1);
@@ -1440,7 +1424,6 @@ std::shared_ptr<CompiledCanvasTemplate> compileCanvasTemplateFromDict(
   }
   out->useGpuLayerTree = gpuEligible;
 
-  // Compute parent/layer hierarchy and pre-sorted DFS draw order once at compile time
   std::function<void(int32_t, int32_t, int32_t, int32_t)> buildHierarchy =
       [&](int32_t idx, int32_t parentIdx, int32_t parentLayerIdx, int32_t solidBgIdx) {
         const size_t i = static_cast<size_t>(idx);
@@ -1473,7 +1456,6 @@ std::shared_ptr<CompiledCanvasTemplate> compileCanvasTemplateFromDict(
       };
   if (nodeCount > 0) buildHierarchy(0, -1, -1, -1);
 
-  // Collect press targets in visual draw order, then reverse so top-most zIndex wins
   std::function<void(int32_t)> collectPress = [&](int32_t idx) {
     const auto& v = out->visuals[static_cast<size_t>(idx)];
     if (!v.pressAction.empty() || !v.longPressAction.empty() ||
@@ -1487,12 +1469,10 @@ std::shared_ptr<CompiledCanvasTemplate> compileCanvasTemplateFromDict(
   return out;
 }
 
-} // namespace margelo::nitro::nitrolist::ios_canvas
+}
 
 using namespace margelo::nitro::nitrolist::ios_canvas;
 
-// ---- Non-Blocking Press Observer (One.js PeachTablePressObserver pattern) ----
-// `cancelsTouchesInView = NO`, `delaysTouchesBegan = NO` so UIScrollView scrolling is NEVER delayed!
 
 @interface NLTemplatePressObserver : UIGestureRecognizer
 @property(nonatomic, weak) NLTemplateCanvasCell* ownerCell;
@@ -1550,7 +1530,6 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
 
 @end
 
-// ---- Lightweight GPU CoreText Layer & Tight-Bounds Rich Canvas Surface ----
 
 @interface NLTemplateCanvasCell ()
 - (void)drawCachedCoreTextNode:(size_t)idx inContext:(CGContextRef)ctx bounds:(CGRect)bounds;
@@ -1600,13 +1579,11 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
 
 @end
 
-// ---- Single-View NLTemplateCanvasCell Implementation (Zero Root Backing Store) ----
 
 @implementation NLTemplateCanvasCell {
   std::shared_ptr<CompiledCanvasTemplate> _compiled;
   std::function<void(double, const std::string&)> _onPress;
 
-  // Flat per-node bound state (zero allocations during steady-state scroll)
   std::vector<uint8_t> _nodeVisible;
   std::vector<int8_t> _nodeAlignSelf;
   std::vector<float> _nodeAspects;
@@ -1629,13 +1606,11 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
   NSMutableArray<id>* _nodeCustomProps;
   std::vector<std::vector<UIColor*>> _nodeGradientColors;
 
-  // Hybrid GPU CALayer tree (when _compiled->useGpuLayerTree) or tight-bounds canvas surface
   NSMutableArray<id>* _nodeLayers;
   NLTemplateCanvasSurfaceView* _canvasSurface;
   BOOL _canvasDirty;
   BOOL _hasLayout;
 
-  // Flat layout output arrays driven directly by C++ TemplateLayoutEngine
   std::vector<float> _measuredW;
   std::vector<float> _measuredH;
   std::vector<float> _left;
@@ -1736,8 +1711,6 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
           tl.ownerCell = self;
           tl.nodeIdx = i;
           tl.contentsScale = _compiled->screenScale;
-          // Allow a compact grayscale backing store for monochrome text while
-          // retaining full color for emoji, spans and colored backgrounds.
           tl.contentsFormat = kCAContentsFormatAutomatic;
           tl.needsDisplayOnBoundsChange = NO;
           tl.opaque = NO;
@@ -1810,9 +1783,6 @@ using namespace margelo::nitro::nitrolist::ios_canvas;
   [super setHidden:hidden];
   if (!changed || _nodeLayers == nil) return;
 
-  // A parked cell keeps its shaped lines for fast reversal. Drop only the
-  // screen-scale text surfaces, which otherwise outlive the visible window.
-  // An exact slot match may become visible again without a new bind/layout.
   for (id node in _nodeLayers) {
     if (![node isKindOfClass:[NLCoreTextLayer class]]) continue;
     NLCoreTextLayer* text = (NLCoreTextLayer*)node;
@@ -2461,7 +2431,6 @@ static void measureLeafTextCallback(int32_t nodeIdx,
     return;
   }
 
-  // Rich canvas surface: size tightly to the union of painted visible nodes (never rasterize empty margins!)
   if (_canvasSurface == nil) return;
   CGFloat minX = CGFLOAT_MAX, minY = CGFLOAT_MAX, maxX = -CGFLOAT_MAX, maxY = -CGFLOAT_MAX;
   const size_t n = _compiled->visuals.size();
@@ -2531,7 +2500,6 @@ static void measureLeafTextCallback(int32_t nodeIdx,
   _nlMeasuredSize = CGSizeMake(res.rootWidth, res.rootHeight);
   _hasLayout = YES;
   [self syncVisualLayersAndDisplay];
-  // Emit native island layout rects (\x01il:) whenever this cell contains active islands
   if (!_compiled->islandNodeIndices.empty() && _onPress && _currentItemIndex >= 0) {
     std::string payload;
     for (int32_t ni : _compiled->islandNodeIndices) {
@@ -2868,11 +2836,7 @@ static CGPathRef createRoundedRectPath(CGRect rect, const CompiledVisualNode& vn
   }
 }
 
-// Note: NLTemplateCanvasCell intentionally does NOT override -drawRect: so the root cell UIView
-// allocates ZERO CABackingStore bytes; all painting happens via GPU CALayers or the tight-bounds
-// _canvasSurface child view.
 
-// ---- Non-Blocking Touch Feedback & Long Press ----
 
 - (void)cancelPendingLongPress {
   if (_longPressBlock != nil) {

@@ -20,7 +20,6 @@ void main() {
 }
 `;
 
-// Pass 1: NitroUI-style aerodynamic ridge streamlines + obsidian horizon bloom + ground-effect glow
 const BACKDROP_FRAG = `
 precision highp float;
 varying vec2 v_ndc;
@@ -37,28 +36,23 @@ void main() {
   float aspect = u_resolution.x / max(1.0, u_resolution.y);
   vec2 carRel = (v_ndc - u_carCenter) / max(vec2(0.05), u_carHalf);
 
-  // Exact page background (#09090b -> vec3(0.0353, 0.0353, 0.0431)) for seamless blending
   const vec3 PAGE_BG = vec3(0.0353, 0.0353, 0.0431);
   vec3 col = PAGE_BG;
 
-  // Astra-inspired curved radial horizon nebula centered behind the airbox crest
   vec2 horizonFocus = vec2(u_carCenter.x, u_carCenter.y + u_carHalf.y * 0.55);
   vec2 hd = (v_ndc - horizonFocus) * vec2(0.85, 1.85);
   float horizonGlow = exp(-dot(hd, hd) * 2.1);
   col += vec3(0.18, 0.025, 0.045) * horizonGlow * (0.85 + 0.3 * u_speed);
 
-  // Faint silver-blue upper star canopy tint for high-contrast stars
   float skyArc = exp(-pow(v_ndc.y + 0.08 + 0.28 * v_ndc.x * v_ndc.x, 2.0) * 6.5);
   col += vec3(0.03, 0.035, 0.06) * skyArc;
 
-  // Architectural vanishing hairlines (subtle geometric framing)
   float dLeft = abs((v_ndc.x + 0.34) - v_ndc.y * 0.42);
   float dRight = abs((v_ndc.x - 0.34) + v_ndc.y * 0.42);
   float hair = (1.0 - smoothstep(0.0, 0.0045 * aspect, dLeft)) +
                (1.0 - smoothstep(0.0, 0.0045 * aspect, dRight));
   col += vec3(0.18, 0.04, 0.06) * hair * 0.25 * smoothstep(-0.9, 0.6, v_ndc.y);
 
-  // Flowing aerodynamic ridge contours curving around F1 nose, tires, and front wing
   float noseField = exp(-dot(carRel - vec2(0.0, 0.05), carRel - vec2(0.0, 0.05)) * 1.45);
   float tireL = exp(-dot(carRel - vec2(-0.75, 0.02), carRel - vec2(-0.75, 0.02)) * 2.4);
   float tireR = exp(-dot(carRel - vec2(0.75, 0.02), carRel - vec2(0.75, 0.02)) * 2.4);
@@ -71,7 +65,6 @@ void main() {
   float ridgeDist = abs(fract(ridgeCoord) - 0.5) * 2.0;
   float ridgeLine = 1.0 - smoothstep(0.05, 0.22, ridgeDist);
 
-  // Fade ridges cleanly above hero copy and outside stage borders
   float ridgeBandMask = smoothstep(-0.98, -0.78, v_ndc.y) * (1.0 - smoothstep(0.06, 0.64, v_ndc.y));
   float edgeMask = 1.0 - smoothstep(0.72, 1.02, abs(v_ndc.x));
   float shearHeat = clamp(wingEnvelope * 0.85 + 0.35 * max(0.0, radialWave), 0.0, 1.0);
@@ -85,13 +78,11 @@ void main() {
   float ridgeAlpha = ridgeLine * ridgeBandMask * edgeMask * (0.28 + 0.62 * shearHeat);
   col += ridgeColor * ridgeAlpha;
 
-  // Ground-effect crimson tarmac reflection beneath the front wing
   vec2 shadowDelta = (v_ndc - vec2(u_carCenter.x, u_carCenter.y - u_carHalf.y * 0.96)) /
                      vec2(u_carHalf.x * 1.15, max(0.06, u_carHalf.y * 0.32));
   float underglow = exp(-dot(shadowDelta, shadowDelta) * 1.45);
   col += vec3(0.62, 0.05, 0.10) * underglow * (0.45 + 0.35 * u_speed + 0.35 * u_brake);
 
-  // Smooth perimeter feather back into exact page background (#09090b)
   float borderFade = smoothstep(1.0, 0.64, abs(v_ndc.x)) * smoothstep(1.0, 0.72, abs(v_ndc.y));
   col = mix(PAGE_BG, col, borderFade);
 
@@ -99,7 +90,6 @@ void main() {
 }
 `;
 
-// Pass 2: Dark-core sculpted F1 relief with GPU Sobel rim lighting & braking heat glow
 const CAR_VERT = `
 attribute vec2 a_pos;
 varying vec2 v_uv;
@@ -137,7 +127,6 @@ void main() {
   vec4 tex = texture2D(u_carTex, v_uv);
   if (tex.a < 0.02) discard;
 
-  // 3x3 GPU Sobel edge detection on silhouette + color contrast
   vec2 dx = vec2(u_texel.x * 1.8, 0.0);
   vec2 dy = vec2(0.0, u_texel.y * 1.8);
 
@@ -159,23 +148,19 @@ void main() {
   float isWhite = smoothstep(0.74, 0.94, rawLuma) * step(abs(v_uv.x - 0.5), 0.16);
   float isRed = smoothstep(0.14, 0.42, tex.r - max(tex.g, tex.b));
 
-  // Stealth dark obsidian carbon core (NitroUI sculpted silhouette feel)
   vec3 darkCarbon = mix(vec3(0.022, 0.024, 0.032), vec3(0.08, 0.09, 0.12), rawLuma);
   vec3 crimsonCore = tex.rgb * vec3(0.56, 0.34, 0.38);
   vec3 col = mix(darkCarbon, crimsonCore, isRed * 0.85);
 
-  // Preserve crisp white specular nose blade + sweeping airflow gleam
   float sweep = 0.5 + 0.5 * sin(v_uv.y * 10.0 - u_time * 6.0);
   vec3 whiteBlade = vec3(0.95, 0.96, 1.0) * (0.86 + 0.2 * sweep);
   col = mix(col, whiteBlade, isWhite);
 
-  // Chrome-silver rim light on dark carbon tires/endplates + crimson rim on livery edges
   vec3 silverRim = vec3(0.68, 0.72, 0.82);
   vec3 redRim = vec3(1.0, 0.22, 0.26);
   vec3 rimColor = mix(silverRim, redRim, isRed);
   col += rimColor * rim * (0.65 + 0.25 * u_speed);
 
-  // Inner front brake hub glow under heavy apex braking
   float dBrakeL = length((v_uv - vec2(0.245, 0.50)) * vec2(1.0, 0.65));
   float dBrakeR = length((v_uv - vec2(0.755, 0.50)) * vec2(1.0, 0.65));
   float brakeHeat = (exp(-dBrakeL * dBrakeL * 260.0) + exp(-dBrakeR * dBrakeR * 260.0)) * u_brake;
@@ -185,7 +170,6 @@ void main() {
 }
 `;
 
-// Pass 3: Unified 3D point-cloud shader for both Astra cosmos (3a) and 3D car + vortex sparks (3b)
 const PARTICLE_VERT = `
 attribute vec4 a_posSize;
 attribute vec4 a_colorAlpha;
@@ -222,12 +206,10 @@ void main() {
   v_color = a_colorAlpha.rgb;
 
   if (kind < 2.5) {
-    // Car body (0), specular blade (1), and wingtip vortex sparks (2)
     float yaw = u_pointer.x * 0.14 + u_swayX * 0.045;
     float pitch = -u_pointer.y * 0.07;
 
     if (kind > 1.5) {
-      // Kind 2: Detaching wingtip / tire shoulder vortex trails
       float life = fract(phase + u_time * (0.45 + 0.38 * pSpeed));
       float side = pos.x >= 0.0 ? 1.0 : -1.0;
       float swirl = life * 3.8 + phase * 6.283;
@@ -237,7 +219,6 @@ void main() {
       size *= (1.0 - life * 0.55) * 1.15;
       alpha *= sin(life * 3.14159);
     } else {
-      // Micro airflow shimmer on F1 livery & specular ridge
       float flutter = sin(u_time * 4.5 + phase * 18.0);
       pos.z += flutter * (0.008 + 0.008 * u_speed);
       if (kind > 0.5) {
@@ -253,7 +234,6 @@ void main() {
     gl_PointSize = clamp(size * persp * u_dpr, 1.0, 26.0);
     v_alpha = clamp(alpha, 0.0, 1.0);
   } else if (kind < 3.5) {
-    // Kind 3: Astra curved starlight canopy & galaxy dome
     float twinkle = 0.65 + 0.35 * sin(u_time * (1.2 + 2.2 * pSpeed) + phase * 31.4);
     vec2 parallax = vec2(u_pointer.x * 0.045, u_pointer.y * 0.03) * (0.55 + pos.z * 0.5);
     vec2 ndc = pos.xy - parallax;
@@ -263,7 +243,6 @@ void main() {
     gl_PointSize = clamp(size * (0.8 + 0.35 * twinkle) * u_dpr, 1.0, 20.0);
     v_alpha = clamp(alpha * twinkle, 0.0, 1.0);
   } else {
-    // Kind 4: Perspective warp slipstream particles rushing from behind horizon
     float zTravel = fract(phase - u_time * 0.48 * pSpeed);
     float persp = 1.0 / (0.22 + zTravel * 2.15);
     vec2 offset = vec2(pos.x, pos.y + 0.32) * persp * 0.65;
@@ -297,7 +276,6 @@ void main() {
 }
 `;
 
-// Pass 4: Optical starburst & anamorphic lens flare at nose specular apex & airbox zenith
 const FLARE_FRAG = `
 precision highp float;
 varying vec2 v_ndc;
@@ -315,7 +293,6 @@ vec3 drawStarburst(vec2 delta, float intensity, vec3 tint) {
   float hStreak = exp(-abs(delta.y) * 95.0) * exp(-abs(delta.x) * 3.6) * 0.85;
   float vSpire = exp(-abs(delta.x) * 85.0) * exp(-abs(delta.y) * 9.0) * 0.55;
 
-  // Subtle 45-degree diagonal diffraction rays
   float d1 = abs(delta.x * 0.7071 - delta.y * 0.7071);
   float d2 = abs(delta.x * 0.7071 + delta.y * 0.7071);
   float diag = (exp(-d1 * 75.0) + exp(-d2 * 75.0)) * exp(-r * 14.0) * 0.32;
@@ -497,7 +474,6 @@ export function createHeroWebGLRenderer(
     gl.STATIC_DRAW
   );
 
-  // Upload car PNG texture
   const carTex = gl.createTexture();
   if (!carTex) {
     gl.deleteBuffer(quadBuf);
@@ -529,7 +505,6 @@ export function createHeroWebGLRenderer(
     return null;
   }
 
-  // Cache attribute and uniform locations once
   const bLoc = {
     a_pos: gl.getAttribLocation(backdropProg, 'a_pos'),
     u_time: gl.getUniformLocation(backdropProg, 'u_time'),
@@ -651,7 +626,6 @@ export function createHeroWebGLRenderer(
     render: (timeSec: number, pointerX: number, pointerY: number, state: TelemetryState) => {
       const carCenterX = state.swayX * 0.032 + pointerX * 0.025;
 
-      // Pass 1: NitroUI aerodynamic ridges + obsidian horizon dome + underglow
       gl.disable(gl.BLEND);
       gl.useProgram(backdropProg);
       gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
@@ -667,12 +641,10 @@ export function createHeroWebGLRenderer(
       gl.drawArrays(gl.TRIANGLES, 0, 6);
       gl.disableVertexAttribArray(bLoc.a_pos);
 
-      // Pass 3a: Astra background dome stars + slipstream behind the F1 silhouette
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
       drawParticleBatch(cosmosGPU, state, timeSec, pointerX, pointerY, carCenterX);
 
-      // Pass 2: Dark-core sculpted F1 car relief with GPU Sobel rim lighting & brake heat
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.useProgram(carProg);
       gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
@@ -692,13 +664,11 @@ export function createHeroWebGLRenderer(
       gl.drawArrays(gl.TRIANGLES, 0, 6);
       gl.disableVertexAttribArray(cLoc.a_pos);
 
-      // Pass 3b: Foreground 3D car particle cloud & wingtip vortex sparks
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
       if (carParticlesGPU) {
         drawParticleBatch(carParticlesGPU, state, timeSec, pointerX, pointerY, carCenterX);
       }
 
-      // Pass 4: Optical starburst & anamorphic lens flare anchored on projected nose crest
       const yaw = pointerX * 0.14 + state.swayX * 0.045;
       const pitch = -pointerY * 0.07;
       const [apexX, apexY] = projectCarPoint3D(

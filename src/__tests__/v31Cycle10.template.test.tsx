@@ -112,7 +112,7 @@ describe('v3.1 Cycle 10: NitroList.* primitives, NitroListDrawWriter, and explai
   });
 
   it('encodes all 15 NLD1 binary DisplayList opcodes with exact little-endian layout and supports zero-alloc reset()', () => {
-    const writer = new NitroListDrawWriter(64); // tiny initial cap to also verify growth
+    const writer = new NitroListDrawWriter(64);
 
     const b64 = writer
       .save()
@@ -140,7 +140,6 @@ describe('v3.1 Cycle 10: NitroList.* primitives, NitroListDrawWriter, and explai
     expect(dv.getUint32(0, true)).toBe(NITRO_LIST_DRAW_MAGIC);
     expect(dv.getUint32(4, true)).toBe(15);
 
-    // Walk every opcode in the binary stream to verify exact framing!
     let pos = 8;
     const seenOps: number[] = [];
     while (pos < bytes.byteLength) {
@@ -167,7 +166,7 @@ describe('v3.1 Cycle 10: NitroList.* primitives, NitroListDrawWriter, and explai
           pos += 16;
           break;
         case DRAW_OP_POLYLINE: {
-          pos += 1; // mode
+          pos += 1;
           const n = dv.getUint16(pos, true);
           pos += 2 + n * 8;
           break;
@@ -176,7 +175,7 @@ describe('v3.1 Cycle 10: NitroList.* primitives, NitroListDrawWriter, and explai
           pos += 25;
           break;
         case DRAW_OP_LINEAR_GRADIENT: {
-          pos += 16; // x1,y1,x2,y2
+          pos += 16;
           const stops = dv.getUint16(pos, true);
           pos += 2 + stops * 8;
           break;
@@ -188,13 +187,13 @@ describe('v3.1 Cycle 10: NitroList.* primitives, NitroListDrawWriter, and explai
         case DRAW_OP_RESTORE:
           break;
         case DRAW_OP_TEXT: {
-          pos += 16; // x,y,fontSize,argb
+          pos += 16;
           const len = dv.getUint16(pos, true);
           pos += 2 + len;
           break;
         }
         case DRAW_OP_PATH: {
-          pos += 1; // mode
+          pos += 1;
           const len = dv.getUint16(pos, true);
           pos += 2 + len;
           break;
@@ -222,7 +221,6 @@ describe('v3.1 Cycle 10: NitroList.* primitives, NitroListDrawWriter, and explai
       DRAW_OP_RESTORE,
     ]);
 
-    // Reuse writer after finish() without reallocating
     const secondB64 = writer.fill('#FF0000').circle(10, 10, 5).finish();
     const second = decodeBase64Bytes(secondB64);
     expect(second.byteLength).toBe(8 + 5 + 14);

@@ -1,12 +1,4 @@
-/**
- * Zero-allocation compact binary DisplayList writer for `<NitroList.Draw>` (`type: 'draw'`).
- *
- * Encodes vector graphics commands (sparklines, charts, waveforms, gauges, custom shapes) into a
- * compact little-endian `'NLD1'` binary op stream (base64-wrapped for safe UTF-8 transport through
- * `nativeTemplate` string fields) executed directly on Android HWUI `Canvas` and iOS `CGContext`.
- */
-
-export const NITRO_LIST_DRAW_MAGIC = 0x31444c4e; // 'NLD1'
+export const NITRO_LIST_DRAW_MAGIC = 0x31444c4e;
 
 export const DRAW_OP_FILL_COLOR = 1;
 export const DRAW_OP_STROKE_COLOR = 2;
@@ -57,12 +49,11 @@ function encodeBase64(bytes: Uint8Array, length: number): string {
   return out;
 }
 
-/** Parses `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `transparent`, or packed `0xAARRGGBB` int into ARGB uint32. */
 export function parseDrawColor(color: string | number): number {
   if (typeof color === 'number') return color >>> 0;
   const raw = color.trim();
   if (!raw || raw === 'transparent') return 0x00000000;
-  if (raw.charCodeAt(0) === 35 /* '#' */) {
+  if (raw.charCodeAt(0) === 35) {
     const hex = raw.slice(1);
     const v = parseInt(hex, 16);
     if (!Number.isFinite(v)) return 0x00000000;
@@ -83,7 +74,6 @@ export function parseDrawColor(color: string | number): number {
       return ((0xff << 24) | (v & 0xffffff)) >>> 0;
     }
     if (hex.length === 8) {
-      // CSS #RRGGBBAA -> Android/CoreGraphics 0xAARRGGBB
       const r = (v >>> 24) & 0xff;
       const g = (v >>> 16) & 0xff;
       const b = (v >>> 8) & 0xff;
@@ -279,7 +269,6 @@ export class NitroListDrawWriter {
     return this;
   }
 
-  /** Encodes flat `[x0, y0, x1, y1, ...]` vertices into a single native polyline/polygon draw op. */
   polyline(pointsXY: ReadonlyArray<number> | Float32Array, mode = DRAW_MODE_STROKE): this {
     const count = pointsXY.length >> 1;
     if (count < 2) return this;
@@ -372,7 +361,6 @@ export class NitroListDrawWriter {
     return this;
   }
 
-  /** Finalizes the binary op stream into a compact base64 string and resets cursor for reuse. */
   finish(): string {
     this.dv.setUint32(0, NITRO_LIST_DRAW_MAGIC, true);
     this.dv.setUint32(4, this.opCount, true);
@@ -385,7 +373,6 @@ export class NitroListDrawWriter {
 
 const sharedWriter = new NitroListDrawWriter(1024);
 
-/** Convenience helper that reuses a shared zero-alloc `NitroListDrawWriter` instance. */
 export function buildNitroListDrawOps(draw: (w: NitroListDrawWriter) => void): string {
   sharedWriter.reset();
   draw(sharedWriter);

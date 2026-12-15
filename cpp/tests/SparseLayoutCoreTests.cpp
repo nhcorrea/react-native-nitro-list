@@ -245,7 +245,6 @@ void testBasicAndOneMillionMount() {
   EXPECT(stats.knownBlockCount == 0);
   EXPECT(stats.memoryBytes <= 256);
 
-  // Measure 200 sequential items around index 500,000 -> should coalesce into <= 2 KnownBlocks!
   for (int32_t i = 500'000; i < 500'200; ++i) {
     million.setSize(i, 100.0f, SizeKind::Measured);
   }
@@ -259,7 +258,6 @@ void testBasicAndOneMillionMount() {
   EXPECT(million.countUnmeasured(500'000, 500'200) == 0);
   EXPECT(million.countUnmeasured(499'990, 500'210) == 20);
 
-  // Invalidate that range -> should coalesce back to 1 UnknownRun!
   EXPECT(million.invalidateRange(500'000, 200));
   const auto resetStats = million.getDebugStats();
   EXPECT(resetStats.nodeCount == 1);
@@ -268,8 +266,6 @@ void testBasicAndOneMillionMount() {
 }
 
 void testZeroHeightBoundarySemantics() {
-  // Items: [0, 0, 100, 0, 0, 100, 0]
-  // Offsets: [0, 0, 0, 100, 100, 100, 200], total = 200
   SparseSequenceTree tree(7, 50.0);
   tree.setSize(0, 0.0f, SizeKind::Measured);
   tree.setSize(1, 0.0f, SizeKind::Measured);
@@ -323,12 +319,11 @@ void testSparseSequenceFuzz() {
       tree.clearSize(idx);
       ref.clearSize(idx);
     } else if (action < 66) {
-      // Splice (insert / delete / prepend / append / replace)
       const int32_t idx = len > 0 ? static_cast<int32_t>(rng() % static_cast<uint32_t>(len + 1)) : 0;
       const int32_t maxDel = std::min<int32_t>(len - idx, 40);
       const int32_t del = maxDel > 0 ? static_cast<int32_t>(rng() % static_cast<uint32_t>(maxDel + 1)) : 0;
       int32_t ins = static_cast<int32_t>(rng() % 45);
-      if (len > 900) ins = 0;  // keep dense model fast while stressing fragmentation & merges
+      if (len > 900) ins = 0;
       tree.splice(idx, del, ins);
       ref.splice(idx, del, ins);
     } else if (action < 80 && len > 1) {
@@ -352,7 +347,6 @@ void testSparseSequenceFuzz() {
 
     EXPECT(tree.length() == ref.length());
 
-    // Periodic exhaustive verification against dense model.
     if ((op % 250) == 249 || op == kOps - 1) {
       double refTotal = 0.0;
       const auto offsets = ref.buildOffsets(refTotal);
@@ -365,7 +359,6 @@ void testSparseSequenceFuzz() {
       }
 
       if (n > 0) {
-        // Test exact boundary queries at every item boundary and midpoints.
         std::vector<double> probes = {-10.0, 0.0, 0.0625, refTotal, refTotal + 10.0};
         for (int p = 0; p < 16; ++p) {
           const int32_t pick = static_cast<int32_t>(rng() % static_cast<uint32_t>(n));
@@ -390,7 +383,6 @@ void testSparseSequenceFuzz() {
           }
         }
 
-        // Test countUnmeasured & forEachRange
         const int32_t rA = static_cast<int32_t>(rng() % static_cast<uint32_t>(n));
         const int32_t rB = rA + static_cast<int32_t>(rng() % static_cast<uint32_t>(n - rA));
         EXPECT(tree.countUnmeasured(rA, rB + 1) == ref.countUnmeasured(rA, rB + 1));
@@ -431,7 +423,6 @@ void testSparseRowLayoutGridFuzz(int32_t cols) {
       grid.clearItemSize(idx);
       ref.clearItemSize(idx);
     } else if (action < 70) {
-      // Mix full-row (multiple of cols) and arbitrary splices!
       const bool aligned = (rng() % 2) == 0;
       int32_t idx = len > 0 ? static_cast<int32_t>(rng() % static_cast<uint32_t>(len + 1)) : 0;
       if (aligned) idx = (idx / cols) * cols;
@@ -519,7 +510,6 @@ void runOneMillionBenchmark() {
   const double mountUs = usSince(t0);
   const size_t mountBytes = layout.getMemoryFootprint();
 
-  // Measure visible window around index 0 (30 items)
   for (int32_t i = 0; i < 30; ++i) {
     layout.setItemSize(i, 76.0f + static_cast<float>(i % 7) * 4.0f, SizeKind::Measured);
   }
@@ -530,7 +520,6 @@ void runOneMillionBenchmark() {
   const double jumpUs = usSince(t0);
   EXPECT(idxAt == 500'000);
 
-  // Measure 30 items around 500k
   for (int32_t i = 500'000; i < 500'030; ++i) {
     layout.setItemSize(i, 92.0f, SizeKind::Measured);
   }
@@ -554,7 +543,6 @@ void runOneMillionBenchmark() {
   const size_t activeBytes = layout.getMemoryFootprint();
   EXPECT(activeBytes < 32 * 1024);
 
-  // 3-column 1M grid prepend (300 items = 100 full rows)
   SparseRowLayout grid3(1'000'000, 3, 120.0);
   for (int32_t i = 0; i < 36; ++i) {
     grid3.setItemSize(i, 110.0f + static_cast<float>(i % 5) * 6.0f, SizeKind::Measured);
@@ -573,7 +561,7 @@ void runOneMillionBenchmark() {
       grid3PrependUs, grid3Bytes);
 }
 
-} // namespace
+}
 
 int main() {
   testBasicAndOneMillionMount();

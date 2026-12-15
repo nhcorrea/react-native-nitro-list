@@ -16,11 +16,6 @@ function makeRows(count: number, revision = 0): RowItem[] {
   }));
 }
 
-/**
- * Deterministic JS/native work-count regression suite (inspired by NitroUI's list-work.test.tsx).
- * Guards exact counts of renderItem calls, parent/container renders, and engine JSI traffic so
- * O(N) or redundant re-render regressions fail immediately in CI.
- */
 describe('work-count regression suite', () => {
   let harness: NitroListHarness<RowItem>;
 
@@ -59,7 +54,6 @@ describe('work-count regression suite', () => {
     const initialRenders = rowRenders;
     expect(initialRenders).toBeGreaterThan(0);
 
-    // Reset counters and push a brand-new array whose items have identical visual content
     rowRenders = 0;
     harness.mirror.callLog.length = 0;
     harness.update({data: makeRows(200, 1)});
@@ -90,7 +84,6 @@ describe('work-count regression suite', () => {
     harness.layout(400, 600);
     harness.frame();
 
-    // Update 1 visible row (index 2)
     renderedIds.length = 0;
     const editVisible = initial.slice();
     editVisible[2] = {...editVisible[2], title: 'Row 2 updated'};
@@ -98,7 +91,6 @@ describe('work-count regression suite', () => {
     harness.frame();
     expect(renderedIds).toEqual(['row-2']);
 
-    // Update 1 offscreen row (index 150) -> 0 visible rows re-render
     renderedIds.length = 0;
     const editOffscreen = editVisible.slice();
     editOffscreen[150] = {...editOffscreen[150], title: 'Row 150 updated'};
@@ -129,7 +121,6 @@ describe('work-count regression suite', () => {
     rowRenders = 0;
     harness.mirror.callLog.length = 0;
 
-    // Small scroll of 40dp stays strictly inside the already-mounted range
     harness.scroll(40);
     harness.frame();
     expect(rowRenders).toBe(0);

@@ -52,7 +52,6 @@ describe('Phase 1 features: dataKey, viewPositionFallback, 120Hz budget warning'
     });
     harness.frame();
 
-    // Switching dataKey resets scroll to top (0) and discards old measurements from feedA.
     expect(harness.lastScrollTop()).toBe(0);
     expect(harness.handle.getItemSize(0)).toBe(100);
     expect(renderedIds.some((id) => id.startsWith('b-'))).toBe(true);
@@ -98,8 +97,6 @@ describe('Phase 1 features: dataKey, viewPositionFallback, 120Hz budget warning'
     harness.layout(400, 600);
     await harness.settle(50);
 
-    // Oversized item 10: offset = 1000, height = 1200, viewport = 600.
-    // With viewPosition = 0.5 and fallback = 'start', aligns to top (1000) instead of 1300.
     const startJump = harness.handle.scrollToIndex({
       index: 10,
       animated: false,
@@ -110,7 +107,6 @@ describe('Phase 1 features: dataKey, viewPositionFallback, 120Hz budget warning'
     await startJump;
     expect(harness.lastScrollTop()).toBe(1000);
 
-    // With viewPosition = 0.5 and fallback = 'end', aligns bottom of item (2200) with bottom of viewport -> 1600.
     const endJump = harness.handle.scrollToIndex({
       index: 10,
       animated: false,
@@ -121,8 +117,6 @@ describe('Phase 1 features: dataKey, viewPositionFallback, 120Hz budget warning'
     await endJump;
     expect(harness.lastScrollTop()).toBe(1600);
 
-    // Fitting item 15 (height 100 <= viewport 600): uses viewPosition = 0.5 -> offset - 0.5*(600-100).
-    // Offset of item 15 = 10*100 + 1200 + 4*100 = 2600; target = 2600 - 250 = 2350.
     const fitJump = harness.handle.scrollToIndex({
       index: 15,
       animated: false,
@@ -142,7 +136,6 @@ describe('Phase 1 features: dataKey, viewPositionFallback, 120Hz budget warning'
     harness = renderNitroList({
       data: makeItems(10),
       renderItem: ({index}) => {
-        // Simulate a 14.5ms render on every cell
         fakeNow += 14.5;
         return <Text>{index}</Text>;
       },

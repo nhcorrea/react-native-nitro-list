@@ -148,7 +148,6 @@ const NitroListSlot = React.memo(function NitroListSlot({
     [slotId, ctxRef],
   );
 
-  // Re-register ONLY if hostId became available after ref attachment (avoids duplicate JSI/UI posts!).
   useEffect(() => {
     const hostId = ctxRef.current.hostIdRef.current;
     const tag = registeredTagRef.current;
@@ -229,9 +228,6 @@ const NitroListSlot = React.memo(function NitroListSlot({
     [ctx.crossAxisGap],
   );
 
-  // Grid cells with crossAxisGap > 0 keep an inner padding wrapper so absolute-positioned user
-  // children are never shifted by crossAxisGap / 2. All single-column & zero-gap cells render
-  // 1 SINGLE <View> (50% fewer native views and Yoga nodes!).
   if (columnLeft != null && columnWidth != null && gridGapStyle != null) {
     return (
       <View ref={attachSlotView} collapsable={false} nativeID={nativeId} style={slotStyle}>
@@ -247,10 +243,6 @@ const NitroListSlot = React.memo(function NitroListSlot({
   );
 });
 
-/**
- * Delta-reconciled recycled slot container.
- * Subscribes ONLY to `slotCount` — zero parent re-renders during steady-state scrolling or resize!
- */
 export const NitroListSlots = React.memo(function NitroListSlots({
   slotStore,
   ctxRef,
@@ -289,11 +281,6 @@ export const NitroListSlots = React.memo(function NitroListSlots({
   );
 });
 
-/**
- * Native-Host-driven Sticky Header overlay.
- * UI thread directly updates `translationY`/`translationX` & visibility on every scroll frame
- * with 0.0 dp tracking error and zero Animated.Value / JS onScroll overhead.
- */
 export const NativeHostStickySlot = React.memo(function NativeHostStickySlot({
   store,
   items,

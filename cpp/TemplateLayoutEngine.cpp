@@ -106,7 +106,6 @@ struct LayoutCtx {
       return;
     }
 
-    // Container (kKindColumn, kKindRow, kKindGradient)
     float targetW = safeAvailW;
     if (n.fixedWidth >= 0.0f) {
       targetW = n.fixedWidth;
@@ -225,7 +224,6 @@ struct LayoutCtx {
       mw[idx] = finalW;
       mh[idx] = finalH;
     } else {
-      // Column container (and Gradient container)
       float totalH = 0.0f;
       float maxChildW = 0.0f;
       int32_t visibleCount = 0;
@@ -266,7 +264,6 @@ struct LayoutCtx {
           cAvail = cn.fixedWidth >= 0.0f ? cn.fixedWidth : childInnerW;
           cExact = true;
         } else {
-          // Text inside wrap-content bubble (maxWidthPercent > 0) shrink-wraps!
           cAvail = childInnerW;
           const int32_t self = effectiveAlignSelf(ci) >= 0 ? effectiveAlignSelf(ci) : n.alignItems;
           cExact = (n.maxWidthPercent <= 0.0f) && (self == TemplateLayoutNode::kAlignStretch);
@@ -278,7 +275,6 @@ struct LayoutCtx {
         totalH += mh[ci] + cn.marginB;
       }
 
-      // If column has explicit height and flex children, distribute remaining height
       if (explicitH >= 0.0f && totalFlex > 0.0f) {
         const float remH = std::max(0.0f, innerMaxH - totalH);
         if (remH > 0.0f) {
@@ -308,7 +304,6 @@ struct LayoutCtx {
       mh[idx] = finalH;
     }
 
-    // Measure `position: 'absolute'` children against finalized container box `(mw[idx], mh[idx])`
     const float boxW = mw[idx];
     const float boxH = mh[idx];
     for (int32_t i = cStart; i < cEnd; ++i) {
@@ -367,7 +362,6 @@ struct LayoutCtx {
     const int32_t cStart = n.childStart;
     const int32_t cEnd = cStart + n.childCount;
 
-    // Count flow children and total flow main-axis size for justifyContent
     int32_t flowCount = 0;
     float flowMainSum = 0.0f;
     for (int32_t i = cStart; i < cEnd; ++i) {
@@ -472,7 +466,6 @@ struct LayoutCtx {
       }
     }
 
-    // Position `position: 'absolute'` children relative to container padding box (border box)
     for (int32_t i = cStart; i < cEnd; ++i) {
       const int32_t ci = tree.childIndices[static_cast<size_t>(i)];
       const auto& cn = tree.nodes[static_cast<size_t>(ci)];
@@ -500,7 +493,7 @@ struct LayoutCtx {
   }
 };
 
-}  // namespace
+}
 
 TemplateLayoutResult TemplateLayoutEngine::layout(const TemplateLayoutTree& tree,
                                                   float slotWidth,
@@ -530,4 +523,4 @@ TemplateLayoutResult TemplateLayoutEngine::layout(const TemplateLayoutTree& tree
   return TemplateLayoutResult{rw, rh};
 }
 
-}  // namespace margelo::nitro::nitrolist
+}

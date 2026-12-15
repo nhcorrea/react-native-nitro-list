@@ -215,7 +215,6 @@ describe('NitroListDataSource & sparse 1M+ scale', () => {
 
     expect(harness.mirror.callLog).toContain('setSparseMode:true');
     expect(harness.handle.getTotalSize()).toBe(80_000_000);
-    // Must never sweep all 1,000,000 items!
     expect(source.getItemCalls).toBeLessThan(200);
     expect(typeCalls).toBeLessThan(200);
     expect(fixedCalls).toBeLessThan(200);
@@ -251,7 +250,6 @@ describe('NitroListDataSource & sparse 1M+ scale', () => {
     expect(harness.handle.getItemSize(0)).toBe(220);
     expect(harness.handle.getItemSize(2)).toBe(160);
 
-    // Prepend 100 items via applyMutations (never remapItemSizes).
     harness.mirror.callLog.length = 0;
     act(() => {
       source.prepend(100);
@@ -263,7 +261,6 @@ describe('NitroListDataSource & sparse 1M+ scale', () => {
     expect(harness.handle.getItemSize(100)).toBe(220);
     expect(harness.handle.getItemSize(102)).toBe(160);
 
-    // Move [100..102) -> index 0
     act(() => {
       source.move(100, 0, 2);
     });
@@ -271,28 +268,24 @@ describe('NitroListDataSource & sparse 1M+ scale', () => {
     expect(harness.handle.getItemSize(0)).toBe(220);
     expect(harness.handle.getItemSize(1)).toBe(120);
 
-    // Update with layout='preserve': preserves measured height 220
     act(() => {
       source.update(0, 'Updated Title Preserve', 'preserve');
     });
     await harness.settle(50);
     expect(harness.handle.getItemSize(0)).toBe(220);
 
-    // Update with layout='invalidate': clears measured 220 back to remaining learned mean (120+160)/2 = 140
     act(() => {
       source.update(0, 'Updated Title Invalidate', 'invalidate');
     });
     await harness.settle(50);
     expect(harness.handle.getItemSize(0)).toBe(140);
 
-    // Invalid batch with revision drift safely falls back to reset matching source length
     act(() => {
       source.reset(250);
     });
     await harness.settle(50);
     expect(harness.handle.getTotalSize()).toBe(250 * 80);
 
-    // Emit corrupted batch (wrong previousRevision) -> must not throw and stays synced
     act(() => {
       source.emitRaw({
         previousRevision: 999,
@@ -338,7 +331,6 @@ describe('NitroListDataSource & sparse 1M+ scale', () => {
     expect(fixedCallbackOnUndefined).toBe(false);
     expect(renderedPlaceholders).toContain(0);
 
-    // Load item 0 via update(invalidate)
     act(() => {
       source.update(0, 'Loaded Row 0', 'invalidate');
     });
@@ -426,7 +418,6 @@ describe('NitroListDataSource & sparse 1M+ scale', () => {
     expect(fixedCalls).toBeLessThan(100);
     expect(keyCalls).toBeLessThan(100);
 
-    // Pure prepend of 25 items on 50k array must use fast splice (applyMutations, 0 O(N) keyExtractor sweeps!)
     const keyCallsBeforePrepend = keyCalls;
     harness.mirror.callLog.length = 0;
     const prepended = [
@@ -438,7 +429,6 @@ describe('NitroListDataSource & sparse 1M+ scale', () => {
 
     expect(harness.mirror.callLog).toContain('applyMutations');
     expect(harness.mirror.callLog).not.toContain('remapItemSizes');
-    // Only visible cells rendered (~20), NEVER 50,000 keyExtractor calls!
     expect(keyCalls - keyCallsBeforePrepend).toBeLessThan(100);
     expect(harness.handle.getTotalSize()).toBe(50_025 * 70);
   });

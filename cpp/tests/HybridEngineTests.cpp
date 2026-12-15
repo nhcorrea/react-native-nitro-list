@@ -201,13 +201,11 @@ static void testStickyScrollReversal() {
       return changes;
     };
     step(1000, 1200);
-    step(1400, 1200);  // Cross the refill threshold for both overscan modes.
+    step(1400, 1200);
     const int onReturn = step(1000, -1200);
     engine.dispose();
     return onReturn;
   };
-  // Android normally uses directional overscan. Both hosts should reuse
-  // committed sticky rows without reserving extra slots for ordinary lists.
   for (bool balanced : {false, true}) {
     assert(scroll(false, balanced) > 0);
     assert(scroll(true, balanced) == 0);
@@ -220,7 +218,7 @@ static void testCommittedReserveInvalidation() {
   std::vector<SlotDelta> deltas;
   auto step = [&](int first, int direction) {
     pool.reconcile(200, first, first + 7, nullptr, 0, {}, 0, first, deltas, direction);
-    assert(pool.slotCount() <= 10);  // Eight visible slots and half the parking budget.
+    assert(pool.slotCount() <= 10);
     for (const auto& d : deltas) {
       if (d.flags & SlotDelta::kFlagActive) pool.markSlotCommitted(d.slotId, d.generation);
     }
@@ -254,13 +252,11 @@ static void testSlotPoolAndEngineRegistryNativeFlow() {
   engine.setViewport(400, 500);
   engine.configureSlots(6, 0, 0);
 
-  // Set sticky headers at indices 0, 5, 10
   auto stickyBuf = std::make_shared<ArrayBuffer>(3 * sizeof(int32_t));
   auto* stickyPtr = reinterpret_cast<int32_t*>(stickyBuf->data());
   stickyPtr[0] = 0; stickyPtr[1] = 5; stickyPtr[2] = 10;
   engine.setStickyConfig(stickyBuf, 0, 50);
 
-  // 1. Initial scroll at offset 0 -> unusedTop (200) shifts to bottomBuffer (400), covering [0..8] (9 items)
   std::vector<SlotDelta> deltas;
   auto step1 = state->onNativeScroll(0.0, 0.0, 0, true, deltas);
   assert(step1.changed);
@@ -269,32 +265,25 @@ static void testSlotPoolAndEngineRegistryNativeFlow() {
   assert(step1.slotCount == 9);
   assert(step1.stickyIndex == 0 && std::abs(step1.stickyTranslateYDp) < 1e-6);
 
-  // Simulate native mount committing those 9 generations.
   for (const auto& d : deltas) {
     state->markSlotCommitted(d.slotId, d.generation);
   }
 
-  // 2. Scroll 10dp (same engaged range) -> ZERO slot deltas!
   auto step2 = state->onNativeScroll(10.0, 100.0, 0, true, deltas);
   assert(step2.deltaCount == 0);
   assert(step2.slotCount == 9);
 
-  // 3. Scroll down to offset 460dp -> sticky 0 is pushed upward by sticky 5 (at 500dp)!
-  // pushTop = 500 - 460 - 50 = -10dp
   auto step3 = state->onNativeScroll(460.0, 0.0, 0, true, deltas);
   assert(step3.stickyIndex == 0 && std::abs(step3.stickyTranslateYDp - (-10.0)) < 1e-6);
 
-  // 4. Scroll to offset 520dp -> active sticky switches to index 5!
   auto step4 = state->onNativeScroll(520.0, 0.0, 0, true, deltas);
   assert(step4.stickyIndex == 5 && std::abs(step4.stickyTranslateYDp) < 1e-6);
 
-  // 5. Commit new generations, then test stale-generation measurement race guard!
   for (const auto& d : deltas) {
     if ((d.flags & SlotDelta::kFlagActive) != 0) {
       state->markSlotCommitted(d.slotId, d.generation);
     }
   }
-  // Scroll far down (offset 5000) with frame budget = 3 slots!
   auto stepBudget = state->onNativeScroll(5000.0, 6000.0, 3, false, deltas);
   assert(stepBudget.hasMorePending);
   int activeAssigned = 0;
@@ -310,26 +299,22 @@ static void testSlotPoolAndEngineRegistryNativeFlow() {
   assert(activeAssigned == 3);
   assert(testedSlotId >= 0);
 
-  // Stale generation (expectedGen - 1) MUST be ignored by onNativeSlotSizes!
   const int32_t sIds[1] = {testedSlotId};
   const double badSizes[1] = {333.0};
   const uint32_t staleGens[1] = {expectedGen > 1 ? expectedGen - 1 : 0};
   auto staleRes = state->onNativeSlotSizes(sIds, badSizes, staleGens, 1, false);
   assert(!staleRes.changed);
 
-  // Matching generation MUST be applied!
   const double goodSizes[1] = {150.0};
   const uint32_t goodGens[1] = {expectedGen};
   auto goodRes = state->onNativeSlotSizes(sIds, goodSizes, goodGens, 1, false);
   assert(goodRes.changed);
 
-  // 6. Test MVCP anchor delta on native size change above anchor!
   auto stepAll = state->onNativeScroll(5000.0, 0.0, 0, false, deltas);
   for (const auto& d : deltas) {
     if ((d.flags & SlotDelta::kFlagActive) != 0) state->markSlotCommitted(d.slotId, d.generation);
   }
   engine.setMvcpConfig(true, stepAll.rangeEnd);
-  // Find slot for rangeStart (< anchor)
   int32_t startSlot = -1;
   uint32_t startGen = 0;
   const auto& slots = state->slotPool.slots();
@@ -348,7 +333,6 @@ static void testSlotPoolAndEngineRegistryNativeFlow() {
   assert(mvcpRes.changed);
   assert(mvcpRes.mvcpDeltaDp > 50.0);
 
-  // 7. Test readSlotTransforms + atomic pendingExternalMvcpShiftDp on prepend remap & unfreeze
   double offsetsOut[64];
   int32_t metaOut[64 * 3];
   double totalOut = 0.0;
@@ -359,7 +343,6 @@ static void testSlotPoolAndEngineRegistryNativeFlow() {
       offsetsOut, metaOut, 64, totalOut, stickyOut, stickyTransOut, &pendingShiftOut);
   assert(nTrans == state->slotPool.slotCount() && totalOut > 0.0 && pendingShiftOut == 0.0);
 
-  // Prepend 5 items via remap while MVCP is enabled: C++ must atomically queue exact anchor offset shift!
   const int32_t prevAnchor = stepAll.rangeEnd;
   const double anchorOffsetBefore = engine.getItemOffset(prevAnchor);
   const int32_t oldCount = state->itemCount;
@@ -374,8 +357,6 @@ static void testSlotPoolAndEngineRegistryNativeFlow() {
                static_cast<double>(oldCount), 0, 0, 0}),
       empty, empty, empty, remapBuf);
   const double expectedShift = engine.getItemOffset(prevAnchor + 5) - anchorOffsetBefore;
-  // Calling readSlotTransforms with an undersized buffer must report the full slotCount AND
-  // preserve pendingExternalMvcpShiftDp so the caller can grow buffers and retry without losing MVCP!
   double tinyOffsets[2];
   int32_t tinyMeta[2 * 3];
   double tinyPending = -1.0;
@@ -383,17 +364,14 @@ static void testSlotPoolAndEngineRegistryNativeFlow() {
       tinyOffsets, tinyMeta, 2, totalOut, stickyOut, stickyTransOut, &tinyPending);
   assert(tinyNeed == state->slotPool.slotCount() && tinyNeed > 2);
   assert(tinyPending == 0.0);
-  // Retrying with sufficient capacity drains the exact pending MVCP shift!
   nTrans = state->readSlotTransforms(
       offsetsOut, metaOut, 64, totalOut, stickyOut, stickyTransOut, &pendingShiftOut);
   assert(nTrans == tinyNeed);
   assert(expectedShift > 200.0 && std::abs(pendingShiftOut - expectedShift) < 0.01);
-  // Second read must see pendingShift drained to 0!
   nTrans = state->readSlotTransforms(
       offsetsOut, metaOut, 64, totalOut, stickyOut, stickyTransOut, &pendingShiftOut);
   assert(pendingShiftOut == 0.0);
 
-  // Adaptive jsLatencyMs: slow JS (80ms) must widen lookahead & refill instead of lazy-skipping.
   auto slowRes = state->onNativeScroll(1500.0, 5000.0, 0, false, deltas, 80.0);
   assert(slowRes.rangeEnd > slowRes.rangeStart);
 
@@ -402,8 +380,6 @@ static void testSlotPoolAndEngineRegistryNativeFlow() {
   assert(recCount >= 0);
   assert(!state->isJsPrewarmActive());
 
-  // Prewarm reconcile with pinned target index must mark jsPrewarmActive, suppress MVCP shift on
-  // setEstimatesFrozen(false), and reuse committed window cleanly when onNativeScroll lands there!
   engine.setEstimatesFrozen(true);
   const double targetOff = engine.getItemOffset(150);
   engine.setScrollOffset(targetOff);
@@ -411,7 +387,6 @@ static void testSlotPoolAndEngineRegistryNativeFlow() {
   *reinterpret_cast<int32_t*>(extraBuf->data()) = 150;
   double prewarmCount = engine.reconcileSlots(extraBuf, 0, outDeltas);
   assert(prewarmCount >= 0 && state->isJsPrewarmActive());
-  // Far offset keeps prewarm active; matching targetOff allows native sync without clearing early.
   assert(state->isJsPrewarmActiveAtOffset(0.0));
   assert(!state->isJsPrewarmActiveAtOffset(targetOff));
   engine.setEstimatesFrozen(false);
@@ -421,7 +396,6 @@ static void testSlotPoolAndEngineRegistryNativeFlow() {
   auto landedRes = state->onNativeScroll(targetOff, 0.0, 0, false, deltas, 0.0);
   assert(!state->isJsPrewarmActive() && landedRes.deltaCount == 0);
 
-  // 8. Dispose unregisters from EngineRegistry cleanly and zeroes external memory
   engine.dispose();
   assert(EngineRegistry::instance().find(id) == nullptr);
   assert(engine.getExternalMemorySize() == 0);
@@ -434,7 +408,6 @@ static void testLevel3GridReadTemplateSlotsAndNativeSync() {
   assert(state != nullptr);
 
   auto empty = std::make_shared<ArrayBuffer>(0);
-  // 3-column grid with variable spans: item 0 spans 2, item 1 spans 1, items 2..59 span 1
   auto spansBuf = std::make_shared<ArrayBuffer>(60 * sizeof(uint16_t));
   auto* spans = reinterpret_cast<uint16_t*>(spansBuf->data());
   for (int i = 0; i < 60; ++i) spans[i] = 1;
@@ -446,7 +419,6 @@ static void testLevel3GridReadTemplateSlotsAndNativeSync() {
   engine.configureSlots(12, 0, 0);
 
   std::vector<SlotDelta> deltas;
-  // nativeSync mode (jsLatencyMs = -1.0)
   auto step1 = state->onNativeScroll(0.0, 0.0, 0, true, deltas, -1.0);
   assert(step1.slotCount > 0 && step1.rangeStart == 0 && step1.rangeEnd >= 10);
 
@@ -456,7 +428,6 @@ static void testLevel3GridReadTemplateSlotsAndNativeSync() {
   int32_t stickyOut = -1;
   double stickyTransOut = 0.0;
   double pendingShiftOut = 0.0;
-  // Undersized buffer reports total slot count so caller can grow and retry without truncation.
   double tinyOffsets[2];
   int32_t tinyInfo[2 * 6];
   int32_t needCount = state->readTemplateSlots(
@@ -466,7 +437,6 @@ static void testLevel3GridReadTemplateSlotsAndNativeSync() {
       offsetsOut, infoOut, 64, totalOut, stickyOut, stickyTransOut, &pendingShiftOut);
   assert(count == step1.slotCount && totalOut > 0.0);
 
-  // Verify col & span metadata for items 0, 1, 2, 3, 4
   bool saw0 = false, saw1 = false, saw2 = false, saw3 = false;
   for (int32_t s = 0; s < count; ++s) {
     const int32_t active = infoOut[s * 6 + 0];
@@ -481,8 +451,6 @@ static void testLevel3GridReadTemplateSlotsAndNativeSync() {
   }
   assert(saw0 && saw1 && saw2 && saw3);
 
-  // Incremental scroll by 1 row in mid-list 3-col grid with nativeSync must rebind smoothly
-  // (1 row = 3 cells), NOT accumulate multiple rows in a coarse lazy-refill burst!
   auto stepMid = state->onNativeScroll(400.0, 2000.0, 0, true, deltas, -1.0);
   auto stepNext = state->onNativeScroll(530.0, 2000.0, 0, true, deltas, -1.0);
   assert(stepNext.rangeEnd > stepMid.rangeEnd);
@@ -518,7 +486,6 @@ static void testSlotPoolInPlaceUpdateFlag() {
   int32_t stickyOut = -1;
   double stickyTransOut = 0.0;
 
-  // Normal active slots encode meta[s*3+0] == 1 (active, not inPlaceUpdate).
   int32_t nSlots = state->readSlotTransforms(
       offsetsOut, metaOut, 64, totalOut, stickyOut, stickyTransOut);
   assert(nSlots == init.slotCount);
@@ -526,8 +493,6 @@ static void testSlotPoolInPlaceUpdateFlag() {
     assert(metaOut[s * 3 + 0] == 1);
   }
 
-  // In-place data update (invalidateFrom = 0, same itemCount, reset = 0) marks retained slots
-  // with inPlaceUpdate == true -> outMeta[s*3+0] == 3.
   engine.updateData(doubles({1, 100, 100, 100, 0, 1, 0, 0, 2, 0, -1, 0, 0, 0, 0, 0, 0}),
                     empty, empty, empty, empty);
   auto inPlace = state->onNativeScroll(0.0, 0.0, 0, true, deltas);
@@ -539,7 +504,6 @@ static void testSlotPoolInPlaceUpdateFlag() {
     assert(metaOut[s * 3 + 0] == 3);
   }
 
-  // Stale generation in onNativeSlotSizes must NOT clear inPlaceUpdate.
   const int32_t slot0Id[1] = {0};
   const double slot0Size[1] = {115.0};
   const uint32_t slot0Gen = static_cast<uint32_t>(metaOut[1]);
@@ -548,20 +512,17 @@ static void testSlotPoolInPlaceUpdateFlag() {
   state->readSlotTransforms(offsetsOut, metaOut, 64, totalOut, stickyOut, stickyTransOut);
   assert(metaOut[0] == 3);
 
-  // Matching generation in onNativeSlotSizes MUST clear inPlaceUpdate -> meta becomes 1.
   const uint32_t freshGen[1] = {slot0Gen};
   state->onNativeSlotSizes(slot0Id, slot0Size, freshGen, 1, false);
   state->readSlotTransforms(offsetsOut, metaOut, 64, totalOut, stickyOut, stickyTransOut);
   assert(metaOut[0] == 1);
-  assert(metaOut[3] == 3); // slot 1 still pending commit
+  assert(metaOut[3] == 3);
 
-  // markSlotCommitted with matching generation also clears inPlaceUpdate -> meta becomes 1.
   const uint32_t slot1Gen = static_cast<uint32_t>(metaOut[3 + 1]);
   state->markSlotCommitted(1, slot1Gen);
   state->readSlotTransforms(offsetsOut, metaOut, 64, totalOut, stickyOut, stickyTransOut);
   assert(metaOut[3] == 1);
 
-  // Scrolling far away recycles slots to new items (meta == 1) and parks/deactivates unused (meta == 0).
   state->onNativeScroll(5000.0, 0.0, 0, true, deltas);
   int32_t nScrolled = state->readSlotTransforms(
       offsetsOut, metaOut, 64, totalOut, stickyOut, stickyTransOut);
@@ -572,7 +533,6 @@ static void testSlotPoolInPlaceUpdateFlag() {
   }
   assert(activeAfterScroll > 0);
 
-  // Another in-place update followed by a full reset clears inPlaceUpdate on all slots.
   engine.updateData(doubles({1, 100, 100, 100, 0, 1, 0, 0, 3, 0, -1, 0, 0, 0, 0, 0, 0}),
                     empty, empty, empty, empty);
   state->onNativeScroll(5000.0, 0.0, 0, true, deltas);
@@ -592,11 +552,9 @@ static void testSlotPoolInPlaceUpdateFlag() {
     assert(metaOut[s * 3 + 0] != 3);
   }
 
-  // Unmapped slots deactivated by remapIndices also clear inPlaceUpdate.
   engine.updateData(doubles({1, 100, 100, 100, 0, 1, 0, 0, 5, 0, -1, 0, 0, 0, 0, 0, 0}),
                     empty, empty, empty, empty);
   state->onNativeScroll(5000.0, 0.0, 0, true, deltas);
-  // Remap only item 0 -> 0 so slots around offset 5000 become unmapped and inactive.
   engine.updateData(doubles({1, 10, 100, 100, 0, 1, 0, 0, 6, -1, -1, 0, 0, 1, 0, 0, 0}),
                     empty, empty, empty, doubles({0, 0}));
   for (const auto& slot : state->slotPool.slots()) {
@@ -628,10 +586,8 @@ static void testSparseModeAndApplyMutations() {
 
   assert(engine.getTotalSize() == 80'000'000.0);
   assert(engine.getItemOffset(500'000) == 40'000'000.0);
-  // Sparse footprint for 1M items must be tiny (< 16 KB), NOT ~19 MB!
   assert(engine.getExternalMemorySize() < 16'384);
 
-  // Scroll to top & mount initial slots.
   std::vector<SlotDelta> deltas;
   auto init = state->onNativeScroll(0.0, 0.0, 0, true, deltas);
   assert(init.slotCount >= 8);
@@ -648,45 +604,36 @@ static void testSparseModeAndApplyMutations() {
   }
   assert(slotForItem2 >= 0);
 
-  // Measure item 2 as 140dp (was 80dp estimate).
   engine.setItemSize(2, 140.0);
   assert(engine.getItemSize(2) == 140.0);
-  // Type 0 average also drifted to 140dp unless frozen; freeze estimates before prepend check.
   engine.setEstimatesFrozen(true);
   engine.setItemSize(3, 120.0);
   const double estAfter = engine.getItemSize(500'000);
 
-  // Prepend 100 items via applyMutations (opCode=1: splice(0, 0, 100)).
   const double shiftDp = engine.applyMutations(
       ints32({LayoutCore::kMutationOpSplice, 0, 0, 100}), 1'000'100, 10, -1);
   assert(std::abs(shiftDp - 100.0 * estAfter) < 0.01);
   assert(engine.getItemSize(102) == 140.0);
   assert(engine.getItemSize(103) == 120.0);
-  // Slot bound to old item 2 was shifted in-place to item 102 with SAME generation (zero re-render!).
   assert(state->slotPool.slots()[slotForItem2].itemIndex == 102);
   assert(state->slotPool.slots()[slotForItem2].generation == genForItem2);
 
-  // Move [102..104) to index 100 (opCode=2: move(102, 100, 2)).
   engine.applyMutations(ints32({LayoutCore::kMutationOpMove, 102, 100, 2}), 1'000'100, 11, -1);
   assert(engine.getItemSize(100) == 140.0);
   assert(engine.getItemSize(101) == 120.0);
   assert(state->slotPool.slots()[slotForItem2].itemIndex == 100);
 
-  // Update with layout='preserve' (c=0): keeps measured size 140dp, marks slot invalidated for content update.
   engine.applyMutations(ints32({LayoutCore::kMutationOpUpdate, 100, 1, 0}), 1'000'100, 12, -1);
   assert(engine.getItemSize(100) == 140.0);
   assert(state->slotPool.slots()[slotForItem2].invalidated);
   assert(state->slotPool.slots()[slotForItem2].preserveSizeOnUpdate);
 
-  // Update with layout='invalidate' (c=1): resets measured size back to estimate.
   engine.applyMutations(ints32({LayoutCore::kMutationOpUpdate, 100, 1, 1}), 1'000'100, 13, -1);
   assert(std::abs(engine.getItemSize(100) - estAfter) < 0.01);
 
-  // Reset via applyMutations (opCode=4: reset(50)).
   engine.applyMutations(ints32({LayoutCore::kMutationOpReset, 50, 0, 0}), 50, 14, -1);
   assert(engine.getTotalSize() == 50.0 * 80.0);
 
-  // 3-column 1M regular grid in sparse mode.
   engine.configure(1'000'000, 100.0, 250.0, false, 3, 0.0);
   assert(engine.getExternalMemorySize() < 16'384);
   assert(engine.getItemOffset(3) == 100.0);
@@ -695,13 +642,12 @@ static void testSparseModeAndApplyMutations() {
   engine.applyMutations(ints32({LayoutCore::kMutationOpSplice, 0, 0, 300}), 1'000'300, 15, -1);
   assert(engine.getItemOffset(300) == 10'000.0);
 
-  // Variable span fallback cleanly exits sparse mode without losing measured heights.
   engine.configure(10, 50.0, 200.0, false, 2, 0.0);
   engine.setItemSize(0, 90.0);
   auto spansBuf = std::make_shared<ArrayBuffer>(10 * sizeof(uint16_t));
   auto* sp = reinterpret_cast<uint16_t*>(spansBuf->data());
   std::fill(sp, sp + 10, static_cast<uint16_t>(1));
-  sp[0] = 2; // full-width header
+  sp[0] = 2;
   engine.setItemSpans(spansBuf);
   assert(!state->sparseMode);
   assert(engine.getItemSize(0) == 90.0);
@@ -791,7 +737,6 @@ int main() {
   testSlotPoolInPlaceUpdateFlag();
   testSparseModeAndApplyMutations();
 
-  // Verify configureSlots / updateHostGeometry subtract alignPad shrinkage from pending MVCP shift
   {
     HybridNitroListEngine alignEngine;
     const int64_t alignId = static_cast<int64_t>(alignEngine.getEngineId());
@@ -807,13 +752,11 @@ int main() {
     std::vector<SlotDelta> alignDeltas;
     alignState->onNativeScroll(0.0, 0.0, 0, true, alignDeltas, 0.0);
 
-    // Prepend 5 older items (+500dp): totalSize 400 -> 900, alignPad 200 -> 0 (deltaPad = -200).
     auto prepRemap = doubles({0, 5, 1, 6, 2, 7, 3, 8});
     alignEngine.updateData(
         doubles({1, 9, 100, 200, 0, 1, 0, 0, 2, -1, -1, 0, 0, 4, 0, 0, 0}),
         empty, empty, empty, prepRemap);
     alignEngine.configureSlots(8, 0, 0);
-    // Repeated updateHostGeometry with same paddingStart must be idempotent.
     alignState->updateHostGeometry(0.0, 0.0);
 
     double offs[32];
@@ -825,7 +768,6 @@ int main() {
     alignState->readSlotTransforms(offs, meta, 32, totalOut, stickyOut, stickyTransOut, &drainedShift);
     assert(std::abs(drainedShift - 300.0) < 0.01);
 
-    // Case 2: prepend +200dp while alignPad shrinks 400 -> 200 cancels shift completely to 0.
     alignEngine.configureSlots(8, 0, 400);
     alignEngine.updateData(
         doubles({1, 2, 100, 200, 0, 1, 0, 1, 3, -1, -1, 0, 0, 0, 0, 0, 0}),
@@ -841,7 +783,6 @@ int main() {
     alignEngine.dispose();
   }
 
-  // Verify zero-viewport native scroll does not emit bogus 0-slot JS wakes (prevents chat mount wipe)
   {
     HybridNitroListEngine zeroVpEngine;
     const int64_t zeroVpId = static_cast<int64_t>(zeroVpEngine.getEngineId());
@@ -861,7 +802,6 @@ int main() {
     zeroVpEngine.dispose();
   }
 
-  // Verify multi-column grid JSX mode uses hysteresis refill and O(1) row-aligned range window
   {
     HybridNitroListEngine gridEngine;
     const int64_t gridId = static_cast<int64_t>(gridEngine.getEngineId());
@@ -877,13 +817,11 @@ int main() {
     std::vector<SlotDelta> gridDeltas;
     auto first = gridState->onNativeScroll(1200.0, 1800.0, 0, true, gridDeltas, 8.0);
     assert(first.changed && first.slotCount > 0);
-    // Small scroll step inside the committed grid hysteresis window must reuse committed range (0 wakes!)
     auto smallStep = gridState->onNativeScroll(1260.0, 1800.0, 0, true, gridDeltas, 8.0);
     assert(!smallStep.changed);
     assert(smallStep.deltaCount == 0);
     assert(smallStep.rangeStart == first.rangeStart && smallStep.rangeEnd == first.rangeEnd);
 
-    // Multi-column range window cache must match direct engagement on repeated mid-row queries
     auto rA = gridState->core.getEngagedRange(1220.0, 600.0, 400.0);
     auto rB = gridState->core.getEngagedRange(1235.0, 600.0, 400.0);
     assert(rA.start == rB.start && rA.end == rB.end);
@@ -891,8 +829,6 @@ int main() {
     gridEngine.dispose();
   }
 
-  // Verify Cycle 3: directional constant-width buffer window keeps slot pool bounded during fling
-  // without mid-fling CREATE bursts, and idle measurement shrink sets needsIdleRefill ONLY when idle.
   {
     HybridNitroListEngine dirEngine;
     const int64_t dirId = static_cast<int64_t>(dirEngine.getEngineId());
@@ -907,23 +843,19 @@ int main() {
 
     std::vector<SlotDelta> deltas;
     auto atRest = dirState->onNativeScroll(0.0, 0.0, 0, true, deltas, 8.0);
-    assert(atRest.changed && atRest.slotCount == 6);  // 0..1100dp -> 6 items of 200dp
+    assert(atRest.changed && atRest.slotCount == 6);
 
-    // Scroll forward at 6000 dp/s across 3000dp: directional 0.35x behind / 1.65x ahead keeps
-    // total buffer constant (2.0x drawDistance = 500dp) -> slot pool never explodes!
     for (double y = 50.0; y <= 3000.0; y += 120.0) {
       auto step = dirState->onNativeScroll(y, 6000.0, 0, true, deltas, 8.0);
       assert(step.slotCount <= atRest.slotCount + 1);
     }
 
-    // Active-scroll measurement shrink must NOT trigger needsIdleRefill or break hysteresis
     int32_t activeSlotId = 0;
     uint32_t activeGen = dirState->slotPool.slots()[0].generation;
     double shrunkSize = 100.0;
     auto activeMeasure = dirState->onNativeSlotSizes(&activeSlotId, &shrunkSize, &activeGen, 1, false);
     assert(!activeMeasure.needsIdleRefill);
 
-    // Return to idle at top and shrink mounted items -> needsIdleRefill MUST fire so overscan refills
     dirState->onNativeMomentumEnd(0.0);
     auto settledTop = dirState->onNativeScroll(0.0, 0.0, 0, true, deltas, 8.0);
     (void)settledTop;
@@ -935,7 +867,7 @@ int main() {
     for (int32_t s = 0; s < static_cast<int32_t>(slotsRef.size()) && nIds < 6; ++s) {
       if (slotsRef[s].active) {
         ids[nIds] = s;
-        sizes[nIds] = 110.0;  // shrink from 200 -> 110dp
+        sizes[nIds] = 110.0;
         gens[nIds] = slotsRef[s].generation;
         nIds++;
       }

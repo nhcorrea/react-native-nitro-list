@@ -47,7 +47,6 @@ export type NitroListScrollToIndexParams = {
   animated?: boolean;
   viewPosition?: number;
   viewOffset?: number;
-  /** Alignment fallback when the target item is larger than the viewport. */
   viewPositionFallback?: 'start' | 'end';
 };
 
@@ -84,10 +83,6 @@ export type NitroListHandle = {
     viewOffset?: number;
   }) => Promise<void>;
   scrollItemIntoView: (params: {item: unknown; animated?: boolean; viewOffset?: number}) => Promise<void>;
-  /**
-   * Level 3 live field patching: mutates one or more template fields directly on the native UI
-   * thread (`< 0.1 ms`, 0 chunk repacks, 0 React renders). No-op when `nativeTemplate` is inactive.
-   */
   patchTemplateFields: (patches: ReadonlyArray<NativeTemplateFieldPatch>) => void;
 };
 
@@ -175,24 +170,11 @@ export interface NitroListImagePrefetchConfig {
 }
 
 export interface NitroListPreventBlankingConfig {
-  /**
-   * Maximum time in milliseconds (clamped to 0..120, default 32) the UI thread softly paces
-   * momentum at the committed cell boundary while waiting for Fabric to mount newly rebound
-   * JSX slots. Never blocks the UI thread; releases automatically if JS stalls longer.
-   */
   maxHoldMs?: number;
 }
 
 export interface NitroListProps<T> {
-  /**
-   * Array of items to render. Mutually exclusive with `dataSource`.
-   */
   data?: ReadonlyArray<T> | null | undefined;
-  /**
-   * Incremental sparse data source for 100k–1M+ item lists with O(log B) `splice`/`move`/`update`
-   * mutations and lazy item loading (`getItem(index)` may return `undefined`). Mutually exclusive
-   * with `data`.
-   */
   dataSource?: NitroListDataSource<T> | null | undefined;
   renderItem: NitroListRenderItem<T>;
   estimatedItemSize: number;
@@ -202,11 +184,6 @@ export interface NitroListProps<T> {
   autoFixedItemSizes?: boolean;
   itemsAreEqual?: (prev: T, next: T, index: number) => boolean;
   dataVersion?: unknown;
-  /**
-   * Logical dataset identity (e.g. conversationId or feed tab). Changing `dataKey` resets
-   * measurements, scroll anchors, and initial scroll target without unmounting the list or
-   * detaching the native host pool.
-   */
   dataKey?: string | number;
   drawDistance?: number;
   recycleItems?: boolean;
@@ -215,15 +192,7 @@ export interface NitroListProps<T> {
   imagePrefetchConfig?: NitroListImagePrefetchConfig;
   clipItemsToBounds?: boolean;
   experimentalEagerMount?: boolean;
-  /**
-   * Opt-in: hides newly rebound dynamic JSX items until their first layout measurement settles
-   * (zero extra React renders when native host is active; opacity fallback in legacy JS mode).
-   */
   hideItemsUntilMeasured?: boolean;
-  /**
-   * Opt-in: enables non-blocking UI-thread boundary pacing during fast JSX flings to reduce
-   * blank frames while waiting for Fabric to mount incoming slots (default maxHoldMs: 32).
-   */
   preventBlanking?: boolean | NitroListPreventBlankingConfig;
   horizontal?: boolean;
   numColumns?: number;
@@ -266,9 +235,5 @@ export interface NitroListProps<T> {
   onViewableItemsChanged?: NitroListOnViewableItemsChanged<T>;
   alwaysRender?: NitroListAlwaysRenderConfig;
   contentContainerStyle?: StyleProp<ViewStyle>;
-  /**
-   * Level 3 (opt-in): Declarative native cell templates rendered and bound directly on the UI
-   * thread without invoking React, Fiber, or Fabric during scroll.
-   */
   nativeTemplate?: NativeTemplateConfig<T>;
 }

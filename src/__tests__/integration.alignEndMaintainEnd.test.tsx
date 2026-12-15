@@ -70,14 +70,12 @@ describe('alignItemsAtEnd + maintainScrollAtEnd stability', () => {
     expect(harness.lastScrollTop()).toBe(0);
     const commandsBefore = harness.scrollCommands.length;
 
-    // Resize row 1 from 100 -> 180 (totalSize 400 -> 480, still < 600).
     harness.measureCell(1, 180);
     await harness.settle(40);
 
     expect(harness.handle.getFirstItemOffset()).toBe(120);
     expect(harness.lastScrollTop()).toBe(0);
     expect(harness.scrollCommands.length).toBe(commandsBefore);
-    // Newest row (index 3) remains visually pinned at y = 500..600.
     const visualLastTop = harness.handle.getFirstItemOffset() + harness.handle.getItemOffset(3) - harness.lastScrollTop();
     expect(visualLastTop).toBe(500);
   });
@@ -99,7 +97,6 @@ describe('alignItemsAtEnd + maintainScrollAtEnd stability', () => {
     expect(harness.handle.getFirstItemOffset()).toBe(200);
     expect(harness.lastScrollTop()).toBe(0);
 
-    // Append 3 messages: totalSize 400 -> 700, alignPad 200 -> 0, exact maxScroll = 100.
     harness.update({data: makeItems(7)});
     await harness.settle(40);
 
@@ -131,7 +128,6 @@ describe('alignItemsAtEnd + maintainScrollAtEnd stability', () => {
         harness.handle.getFirstItemOffset() + harness.handle.getItemOffset(3) - harness.lastScrollTop();
       expect(visualLastBefore).toBe(500);
 
-      // Prepend 5 older messages: totalSize 400 -> 900, alignPad 200 -> 0, target scroll = 300.
       const prepended = [...makeItems(5, 0), ...initial];
       harness.update({data: prepended});
       await harness.settle(40);
@@ -163,7 +159,6 @@ describe('alignItemsAtEnd + maintainScrollAtEnd stability', () => {
     harness.layout(VIEWPORT_W, VIEWPORT_H);
     await drive(() => 100, 4);
 
-    // Scroll near the end (within default threshold 0.1 * 600 = 60dp, so wasAtEnd = true).
     harness.scroll(1360);
     await drive(() => 100, 3);
     const anchorBefore = mvcpAnchorTop();
@@ -171,7 +166,6 @@ describe('alignItemsAtEnd + maintainScrollAtEnd stability', () => {
     const visualLastBefore =
       harness.handle.getFirstItemOffset() + harness.handle.getItemOffset(19) - harness.lastScrollTop();
 
-    // Load 5 older messages (+500dp): MVCP must keep exact visual offset (1860), without yanking to 1900.
     harness.update({data: [...makeItems(5, 0), ...initial]});
     await harness.settle(50);
 
@@ -226,7 +220,6 @@ describe('alignItemsAtEnd + maintainScrollAtEnd stability', () => {
     const commandsBeforeAbove = harness.scrollCommands.length;
     const anchorBefore = mvcpAnchorTop();
 
-    // Row 12 (above viewport) grows 100 -> 180 (+80): handled atomically by MVCP without extra scrollTo.
     harness.measureCell(12, 180);
     await harness.settle(50);
 
@@ -234,7 +227,6 @@ describe('alignItemsAtEnd + maintainScrollAtEnd stability', () => {
     expect(mvcpAnchorTop()).toBeCloseTo(anchorBefore + 80, 1);
     expect(harness.scrollCommands.length).toBe(commandsBeforeAbove);
 
-    // Last row (index 19) grows 100 -> 180 (+80): maintainScrollAtEnd scrolls to keep its bottom pinned.
     harness.measureCell(19, 180);
     await harness.settle(60);
 
@@ -267,7 +259,6 @@ describe('alignItemsAtEnd + maintainScrollAtEnd stability', () => {
     const session = Array.from(getMockNativeHostSessionsForTests().values())[0];
     expect(session).toBeDefined();
 
-    // Initial visible rows measured at 100dp on the UI thread (totalSize = 500, alignPad = 100).
     for (let i = 0; i < 5; i++) harness.mirror.core.setItemSize(i, 100);
     harness.mirror.core.getTotalSize();
     await act(async () => {
@@ -276,7 +267,6 @@ describe('alignItemsAtEnd + maintainScrollAtEnd stability', () => {
     await harness.settle(40);
     expect(harness.handle.getFirstItemOffset()).toBe(100);
 
-    // Simulate Native Host measuring row 4 growing from 100 -> 250 (totalSize 500 -> 650) on UI thread.
     harness.mirror.core.setItemSize(4, 250);
     harness.mirror.core.getTotalSize();
     await act(async () => {
@@ -302,16 +292,13 @@ describe('alignItemsAtEnd + maintainScrollAtEnd stability', () => {
     harness.layout(VIEWPORT_W, VIEWPORT_H);
     await harness.settle(40);
 
-    // Move to bottom: totalSize=2000, viewport=600, maxScroll=1400.
     harness.scroll(1400);
     await harness.settle(40);
 
-    // Keyboard opens, shrinking viewport from 600 -> 320: must stick to 2000 - 320 = 1680.
     harness.layout(VIEWPORT_W, 320);
     await harness.settle(60);
     expect(harness.lastScrollTop()).toBeCloseTo(1680, 1);
 
-    // Appending a new message while keyboard is open must still stick to 2100 - 320 = 1780!
     harness.update({data: makeItems(21)});
     await harness.settle(60);
     expect(harness.lastScrollTop()).toBeCloseTo(1780, 1);

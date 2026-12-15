@@ -68,13 +68,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/**
- * Shared reusable mutable ARGB_8888 decode scratch pool for off-thread local bitmap decoding.
- *
- * Only stores temporary decode targets that are NEVER exposed to UI or HWUI RenderNodes
- * (always copied to an immutable HARDWARE bitmap before returning the scratch buffer here).
- * Drains automatically after 500ms of idle time so idle memory footprint returns to zero.
- */
 internal object NitroScratchBitmaps {
   private const val MAX_POOL_BYTES = 16 * 1024 * 1024
   private const val IDLE_DRAIN_MS = 500L
@@ -109,7 +102,6 @@ internal object NitroScratchBitmaps {
 
   fun release(bitmap: Bitmap) {
     if (bitmap.isRecycled || !bitmap.isMutable || bitmap.config != Bitmap.Config.ARGB_8888) return
-    // Restore hasAlpha=true so future transparent PNG decodes reusing this scratch buffer keep alpha!
     if (!bitmap.hasAlpha()) {
       try {
         bitmap.setHasAlpha(true)
@@ -142,17 +134,6 @@ internal object NitroScratchBitmaps {
   }
 }
 
-/**
- * Coalesced, hardware-bitmap-first decoded bitmap cache for `NitroTemplateCanvasCell`.
- *
- * - 48 MiB `LruCache<String, Bitmap>` (never calls `recycle()` on eviction so in-flight
- *   HWUI `RenderThread` DisplayLists referencing an evicted bitmap remain 100% crash-safe).
- * - Coalesces concurrent requests for the same `(uri, bucket)` key into a single decode.
- * - Local Android drawable resources & `file://` paths decode directly via `BitmapFactory`
- *   with `inSampleSize` + `NitroScratchBitmaps` `inBitmap` reuse + `Bitmap.Config.HARDWARE`
- *   promotion on a bounded 2-thread daemon pool (zero Fresco DraweeController overhead!).
- * - Remote/content URIs fall back seamlessly to Fresco's `ImagePipeline.fetchDecodedImage`.
- */
 @RequiresApi(Build.VERSION_CODES.Q)
 internal object NitroTemplateBitmapCache {
   private const val CACHE_MAX_BYTES = 48 * 1024 * 1024
@@ -201,7 +182,6 @@ internal object NitroTemplateBitmapCache {
     allowCoreThreadTimeOut(true)
   }
 
-  /** Called on UI thread during scroll sync (lock-free atomic lazySet) to prioritize & cull queued decodes. */
   fun updateViewportWindow(minActiveItem: Int, maxActiveItem: Int) {
     if (maxActiveItem >= minActiveItem && minActiveItem >= 0) {
       viewportCenterItem.lazySet((minActiveItem + maxActiveItem) ushr 1)
@@ -209,8 +189,6 @@ internal object NitroTemplateBitmapCache {
     }
   }
 
-  // IMPORTANT: Never call bitmap.recycle() in entryRemoved! RenderThread may still hold a
-  // DisplayList frame referencing this Bitmap; NativeAllocationRegistry frees it safely.
   private val lru = object : LruCache<String, Bitmap>(CACHE_MAX_BYTES) {
     override fun sizeOf(key: String, value: Bitmap): Int {
       return value.allocationByteCount.coerceAtLeast(1)
@@ -222,10 +200,6 @@ internal object NitroTemplateBitmapCache {
   private val inFlightLock = Any()
   private val inFlight = HashMap<String, ArrayList<(Bitmap?) -> Unit>>(32)
 
-  /**
-   * Quantize requested target width into coarse power-friendly tiers so prefetch and bind
-   * (across slight column/aspect variations) share one cache key with zero redundant decodes.
-   */
   fun quantizeBucket(reqPx: Int): Int {
     return when {
       reqPx <= 0 -> 256
@@ -360,7 +334,6 @@ internal object NitroTemplateBitmapCache {
       }
       decodeExecutor.execute(
         PriorityDecodeTask(priority, taskSeq.getAndIncrement()) {
-          // Stale prefetch cancellation: drop decodes > 3 viewports away if no visible cell awaits them
           if (isPrefetch && itemIndex >= 0 && !hasActiveWaiters(key)) {
             val curCenter = viewportCenterItem.get()
             val maxDist = max(24, viewportSpanItems.get() * 3)
@@ -428,8 +401,6 @@ internal object NitroTemplateBitmapCache {
     usedScratch: Boolean,
     opaqueHint: Boolean,
   ): Bitmap {
-    // Opaque RGBX GPU fast-path: mark JPEG/opaque bitmaps as hasAlpha=false BEFORE promoting to
-    // HARDWARE so HWUI / Skia marks the AHardwareBuffer kOpaque_SkAlphaType and skips GPU alpha blending!
     if (opaqueHint && decoded.hasAlpha() && decoded.config == Bitmap.Config.ARGB_8888) {
       try {
         decoded.setHasAlpha(false)
@@ -606,10 +577,6 @@ internal object NitroTemplateBitmapCache {
   }
 }
 
-/**
- * Shared immutable SVG path cache (parsed via AndroidX `PathParser`) for `KIND_PATH` nodes.
- * Cached `Path` instances are NEVER mutated; cells transform them into a reusable scratch `Path`.
- */
 internal object NitroTemplatePathCache {
   private val lru = LruCache<String, Path>(256)
 
@@ -628,9 +595,6 @@ internal object NitroTemplatePathCache {
   }
 }
 
-/**
- * UI-thread text layout cache & `BoringLayout` fast-path helper for `NitroTemplateCanvasCell`.
- */
 internal object NitroTemplateTextCache {
   private const val MAX_LAYOUT_ENTRIES = 512
 
@@ -715,7 +679,7 @@ internal object NitroTemplateTextCache {
   }
 
   private fun fnv1a64(text: String, availWidth: Int, styleHash: Long): Long {
-    var h = -3750763034362895579L // 0xcbf29ce484222325
+    var h = -3750763034362895579L
     h = (h xor styleHash) * 1099511628211L
     h = (h xor availWidth.toLong()) * 1099511628211L
     val n = text.length
@@ -850,13 +814,9 @@ internal object NitroTemplateTextCache {
   }
 }
 
-/**
- * Flattened, immutable template blueprint compiled once per template key.
- * All dp/sp values are pre-converted to px and TextPaints are pre-allocated once per template.
- */
 internal class CompiledCanvasNode(
   val index: Int,
-  val kind: Int, // 0=column, 1=row, 2=text, 3=image, 4=gradient, 5=path, 6=draw, 7=island, 8=custom
+  val kind: Int,
   val firstChild: Int,
   val childCount: Int,
   val childIndices: IntArray,
@@ -983,7 +943,7 @@ internal class CompiledCanvasNode(
 
 internal class CompiledCanvasTemplate(
   val nodes: Array<CompiledCanvasNode>,
-  val pressNodeIndices: IntArray, // reverse visual draw order (top-most first)
+  val pressNodeIndices: IntArray,
   val imageNodeIndices: IntArray,
   val islandNodeIndices: IntArray,
   val hasSpans: Boolean,
@@ -1054,7 +1014,6 @@ internal class CompiledCanvasTemplate(
           0f
         }
 
-        // Reserve slot so DFS index preserves declaration order
         list.add(
           CompiledCanvasNode(
             index = myIdx,
@@ -1187,7 +1146,6 @@ internal class CompiledCanvasTemplate(
         val drawOrder = if (!hasNonZeroZ || childIndices.size <= 1) {
           childIndices
         } else {
-          // Stable insertion sort by zIndex (preserving declaration order for ties)
           val copy = childIndices.copyOf()
           for (i in 1 until copy.size) {
             val keyIdx = copy[i]
@@ -1367,7 +1325,6 @@ internal class CompiledCanvasTemplate(
 
       flatten(rootSpec)
 
-      // Collect press targets in visual (zIndex-sorted) draw order, then reverse so top-most wins
       val pressList = ArrayList<Int>(2)
       fun collectPress(idx: Int) {
         val node = list[idx]
@@ -1402,21 +1359,6 @@ internal class CompiledCanvasTemplate(
   }
 }
 
-/**
- * Single-View HWUI `RenderNode` DisplayList cell renderer (API 29+).
- *
- * Replaces an entire `ViewGroup` + `TextView` + `GenericDraweeView` hierarchy (3-8 Android Views)
- * with ONE leaf `View` backed by a cached HWUI `RenderNode` DisplayList:
- * - Zero `ViewGroup` measure/layout traversals on recycle.
- * - Zero `DraweeController` / `Drawable` / `Spannable` allocations on scroll.
- * - Flat zero-alloc parallel arrays for bound values and laid-out node rectangles.
- * - Full v3.1 Pillar 1 CSS parity (`justifyContent`, `position: 'absolute'`, `zIndex`,
- *   asymmetric padding/margins, min/max, `opacity`, per-corner radii, individual borders,
- *   shadows, `textAlign`, custom `fontFamily`, `italic`, `letterSpacing`, `textDecoration`,
- *   inline `spans[]`, `gradient`, SVG `path`, image `tintColor`).
- * - `BoringLayout` single-line direct `drawText` fast-path + 512-entry `StaticLayout` LRU.
- * - Hardware-bitmap-first coalesced image pipeline with `bindToken` anti-stale guard.
- */
 @RequiresApi(Build.VERSION_CODES.Q)
 internal class NitroTemplateCanvasCell(
   context: Context,
@@ -1430,7 +1372,6 @@ internal class NitroTemplateCanvasCell(
   private var lastEmittedIslandKey = ""
   private var lastEmittedIslandItem = -1
 
-  // Bound per-node state (pre-allocated once at cell creation; zero allocations on bind!)
   private val nodeVisible = BooleanArray(nodeCount) { true }
   private val nodeOpacities = FloatArray(nodeCount) { compiled.nodes[it].opacity }
   private val nodeBgColors = IntArray(nodeCount) { compiled.nodes[it].bgColor }
@@ -1454,7 +1395,6 @@ internal class NitroTemplateCanvasCell(
   private val nodeUriOffsets = IntArray(nodeCount) { -1 }
   private val nodeUriBuckets = IntArray(nodeCount) { -1 }
 
-  // Gradient & Path state (allocated only if template uses them)
   private val nodeGradientColors = if (compiled.hasGradients) Array(nodeCount) { compiled.nodes[it].gradientColors } else null
   private val nodeGradientShaders = if (compiled.hasGradients) arrayOfNulls<LinearGradient>(nodeCount) else null
   private val nodeGradientBoundsHash = if (compiled.hasGradients) LongArray(nodeCount) else null
@@ -1473,7 +1413,6 @@ internal class NitroTemplateCanvasCell(
   private val drawTextPaint = if (compiled.hasDrawNodes) Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG) else null
   private val drawRectF = if (compiled.hasDrawNodes || compiled.hasCustomNodes) RectF() else null
 
-  // Per-node measured/laid-out geometry (in cell-local px)
   private val nodeMeasuredW = IntArray(nodeCount)
   private val nodeMeasuredH = IntArray(nodeCount)
   private val nodeLeft = IntArray(nodeCount)
@@ -1481,13 +1420,11 @@ internal class NitroTemplateCanvasCell(
   private val nodeRight = IntArray(nodeCount)
   private val nodeBottom = IntArray(nodeCount)
 
-  // Per-text-node layout cache (either boring 1-line or StaticLayout entry)
   private val nodeIsBoring = BooleanArray(nodeCount)
   private val nodeBoringWidth = IntArray(nodeCount)
   private val nodeBoringBaselineOffset = FloatArray(nodeCount)
   private val nodeStaticLayouts = arrayOfNulls<NitroTemplateTextCache.CachedStaticLayout>(nodeCount)
 
-  // Scratch drawing primitives (zero alloc in recordDisplayList / onDraw)
   private val renderNode = RenderNode("NitroTemplateCell")
   private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -1512,7 +1449,6 @@ internal class NitroTemplateCanvasCell(
   var treeMeasuredHeight = 0
     private set
 
-  // Touch state for pressAction / longPressAction + native UI-thread press feedback
   private val touchSlopSq: Float
   private val longPressTimeoutMs: Long
   private var pressedNodeIdx = -1
@@ -1534,7 +1470,6 @@ internal class NitroTemplateCanvasCell(
     }
   }
 
-  // Optional per-digit numericRoll state (lazy-allocated only if a text node enables numericRoll)
   private var nodeRollPrevText: Array<String?>? = null
   private var nodeRollStartMs: LongArray? = null
   private var nodeRollDir: IntArray? = null
@@ -1546,7 +1481,6 @@ internal class NitroTemplateCanvasCell(
     touchSlopSq = slop * slop
     longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong()
     isClickable = compiled.pressNodeIndices.isNotEmpty()
-    // Pre-populate static texts once
     val nodes = compiled.nodes
     for (i in 0 until nodeCount) {
       val n = nodes[i]
@@ -1566,7 +1500,6 @@ internal class NitroTemplateCanvasCell(
 
   override fun onWindowVisibilityChanged(visibility: Int) {
     super.onWindowVisibilityChanged(visibility)
-    // Screen-return retry for previously failed/cancelled image loads (Nitro UI #1390 insight)
     if (visibility == VISIBLE && isAttachedToWindow && compiled.imageNodeIndices.isNotEmpty()) {
       val token = bindToken
       val ctx = context
@@ -1936,11 +1869,6 @@ internal class NitroTemplateCanvasCell(
     return if (seenDigit) sign * (acc + frac) else Double.NaN
   }
 
-  /**
-   * In-place live field patch on an already-bound cell (`< 0.1 ms`, zero chunk repacks).
-   * When `preserveLayout == true`, skips full tree re-layout and re-records ONLY this cell's
-   * `RenderNode` DisplayList (returns `false`). Returns `true` if a layout/height re-measure is needed.
-   */
   fun applyFieldPatch(
     patch: NativeTemplateEngine.ItemFieldPatch,
     preserveLayout: Boolean,
@@ -2055,7 +1983,6 @@ internal class NitroTemplateCanvasCell(
               nodeTextOffsets[i] = -2
               anyChanged = true
               if (preserveLayout && nodeRight[i] > nodeLeft[i]) {
-                // Fast local re-shape ONLY this single text node inside its existing box!
                 val boxW = max(1, nodeRight[i] - nodeLeft[i])
                 val paint = n.textPaint
                 if (paint != null) {
@@ -2256,7 +2183,6 @@ internal class NitroTemplateCanvasCell(
         val safeW = max(0, if (n.fixedWidthPx > 0) n.fixedWidthPx else availW)
         val clampedW = clampDim(safeW, n.minWidthPx, n.maxWidthPx)
 
-        // Rich inline spans path
         val spanned = if (n.spans.isNotEmpty() && nodeSpanned != null) nodeSpanned[idx] else null
         if (spanned != null) {
           if (spanned.isEmpty()) {
@@ -2297,9 +2223,6 @@ internal class NitroTemplateCanvasCell(
           return
         }
 
-        // Ultra-fast single-line BoringLayout path: 0 Layout object allocations!
-        // Skip BoringLayout.isBoring when character count guarantees multi-line wrapping
-        // (avoids double Minikin shaping pass on 2+ line captions/posts).
         val metrics = NitroTemplateTextCache.sharedBoringMetrics
         val canBeSingleLine =
           n.textAlign != 3 &&
@@ -2329,7 +2252,6 @@ internal class NitroTemplateCanvasCell(
           return
         }
 
-        // Multi-line, truncated, justified, or BiDi/RTL path via bounded 512-entry StaticLayout LRU
         nodeIsBoring[idx] = false
         val entry = NitroTemplateTextCache.getOrBuildStaticLayout(
           text = text,
@@ -2490,7 +2412,6 @@ internal class NitroTemplateCanvasCell(
       }
 
       else -> {
-        // KIND_COLUMN & KIND_GRADIENT
         val rawTargetW = when {
           n.fixedWidthPx > 0 -> n.fixedWidthPx
           n.maxWidthPercent > 0f && availW > 0 -> min(availW, (availW * n.maxWidthPercent).roundToInt())
@@ -2541,7 +2462,6 @@ internal class NitroTemplateCanvasCell(
               }
             }
             cn.kind == CompiledCanvasNode.KIND_TEXT -> {
-              // Wrap-content bubble (maxWidthPercent > 0) lets text shrink-wrap!
               cAvail = childInnerAvailW
               cExact = n.maxWidthPercent <= 0f
             }
@@ -2594,7 +2514,6 @@ internal class NitroTemplateCanvasCell(
     val nodes = compiled.nodes
 
     if (n.kind == CompiledCanvasNode.KIND_ISLAND) {
-      // Lay out native fallback subtree (if present) directly inside the island's bounds
       if (n.childCount > 0) {
         val fbIdx = n.childIndices[0]
         val w = max(0, r - l)
@@ -2717,7 +2636,6 @@ internal class NitroTemplateCanvasCell(
       }
     }
 
-    // Absolute-positioned children (overlay pass, zero overhead when hasAbsoluteChildren == false)
     if (n.hasAbsoluteChildren) {
       for (i in 0 until children.size) {
         val ci = children[i]
@@ -2951,7 +2869,7 @@ internal class NitroTemplateCanvasCell(
     val len = bytes.size
     if (len < 8) return
     val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-    if (bb.getInt(0) != 0x31444c4e) return // 'NLD1'
+    if (bb.getInt(0) != 0x31444c4e) return
     val opCount = bb.getInt(4)
     if (opCount <= 0) return
 
@@ -2978,19 +2896,19 @@ internal class NitroTemplateCanvasCell(
         val op = bytes[pos++].toInt() and 0xFF
         executed++
         when (op) {
-          1 -> { // FILL_COLOR
+          1 -> {
             if (pos + 4 > len) break
             fp.shader = null
             fp.color = bb.getInt(pos)
             pos += 4
           }
-          2 -> { // STROKE_COLOR
+          2 -> {
             if (pos + 8 > len) break
             sp.color = bb.getInt(pos)
             sp.strokeWidth = max(0.5f, bb.getFloat(pos + 4) * d)
             pos += 8
           }
-          3 -> { // RECT
+          3 -> {
             if (pos + 17 > len) break
             val mode = bytes[pos].toInt() and 0xFF
             val x = bb.getFloat(pos + 1) * d
@@ -3002,7 +2920,7 @@ internal class NitroTemplateCanvasCell(
             if ((mode and 1) != 0) canvas.drawRect(rf, fp)
             if ((mode and 2) != 0) canvas.drawRect(rf, sp)
           }
-          4 -> { // RRECT
+          4 -> {
             if (pos + 25 > len) break
             val mode = bytes[pos].toInt() and 0xFF
             val x = bb.getFloat(pos + 1) * d
@@ -3016,7 +2934,7 @@ internal class NitroTemplateCanvasCell(
             if ((mode and 1) != 0) canvas.drawRoundRect(rf, rx, ry, fp)
             if ((mode and 2) != 0) canvas.drawRoundRect(rf, rx, ry, sp)
           }
-          5 -> { // CIRCLE
+          5 -> {
             if (pos + 13 > len) break
             val mode = bytes[pos].toInt() and 0xFF
             val cx = bb.getFloat(pos + 1) * d
@@ -3026,7 +2944,7 @@ internal class NitroTemplateCanvasCell(
             if ((mode and 1) != 0) canvas.drawCircle(cx, cy, rad, fp)
             if ((mode and 2) != 0) canvas.drawCircle(cx, cy, rad, sp)
           }
-          6 -> { // OVAL
+          6 -> {
             if (pos + 17 > len) break
             val mode = bytes[pos].toInt() and 0xFF
             val x = bb.getFloat(pos + 1) * d
@@ -3038,7 +2956,7 @@ internal class NitroTemplateCanvasCell(
             if ((mode and 1) != 0) canvas.drawOval(rf, fp)
             if ((mode and 2) != 0) canvas.drawOval(rf, sp)
           }
-          7 -> { // LINE
+          7 -> {
             if (pos + 16 > len) break
             val x1 = bb.getFloat(pos) * d
             val y1 = bb.getFloat(pos + 4) * d
@@ -3047,7 +2965,7 @@ internal class NitroTemplateCanvasCell(
             pos += 16
             canvas.drawLine(x1, y1, x2, y2, sp)
           }
-          8 -> { // POLYLINE
+          8 -> {
             if (pos + 3 > len) break
             val mode = bytes[pos].toInt() and 0xFF
             val count = bb.getShort(pos + 1).toInt() and 0xFFFF
@@ -3066,7 +2984,7 @@ internal class NitroTemplateCanvasCell(
             }
             pos += count * 8
           }
-          9 -> { // ARC
+          9 -> {
             if (pos + 25 > len) break
             val mode = bytes[pos].toInt() and 0xFF
             val x = bb.getFloat(pos + 1) * d
@@ -3081,7 +2999,7 @@ internal class NitroTemplateCanvasCell(
             if ((mode and 1) != 0) canvas.drawArc(rf, startDeg, sweepDeg, useCenter, fp)
             if ((mode and 2) != 0) canvas.drawArc(rf, startDeg, sweepDeg, useCenter, sp)
           }
-          10 -> { // LINEAR_GRADIENT
+          10 -> {
             if (pos + 18 > len) break
             val x1 = bb.getFloat(pos) * d
             val y1 = bb.getFloat(pos + 4) * d
@@ -3102,7 +3020,7 @@ internal class NitroTemplateCanvasCell(
             }
             pos += count * 8
           }
-          11 -> { // CLIP_RRECT
+          11 -> {
             if (pos + 24 > len) break
             val x = bb.getFloat(pos) * d
             val y = bb.getFloat(pos + 4) * d
@@ -3116,17 +3034,17 @@ internal class NitroTemplateCanvasCell(
             clipPath.addRoundRect(rf, rx, ry, Path.Direction.CW)
             canvas.clipPath(clipPath)
           }
-          12 -> { // SAVE
+          12 -> {
             canvas.save()
             saveDepth++
           }
-          13 -> { // RESTORE
+          13 -> {
             if (saveDepth > 0) {
               canvas.restore()
               saveDepth--
             }
           }
-          14 -> { // TEXT
+          14 -> {
             if (pos + 18 > len) break
             val x = bb.getFloat(pos) * d
             val y = bb.getFloat(pos + 4) * d
@@ -3143,7 +3061,7 @@ internal class NitroTemplateCanvasCell(
             }
             pos += strLen
           }
-          15 -> { // PATH
+          15 -> {
             if (pos + 3 > len) break
             val mode = bytes[pos].toInt() and 0xFF
             val strLen = bb.getShort(pos + 1).toInt() and 0xFFFF
@@ -3311,7 +3229,7 @@ internal class NitroTemplateCanvasCell(
             if (prevRollText != null && elapsed in 0L until 180L && isAttachedToWindow && visibility == VISIBLE) {
               val rawT = (elapsed.toFloat() / 180f).coerceIn(0f, 1f)
               val inv = 1f - rawT
-              val eased = 1f - inv * inv * inv // cubic ease-out
+              val eased = 1f - inv * inv * inv
               val dir = nodeRollDir?.get(idx) ?: 1
               val h = max(1f, b - t)
               val baseY = t + nodeBoringBaselineOffset[idx]
@@ -3426,7 +3344,6 @@ internal class NitroTemplateCanvasCell(
 
             when (n.resizeMode) {
               1 -> {
-                // contain (FIT_CENTER)
                 val scale = min(dw / bw.toFloat(), dh / bh.toFloat())
                 val fw = bw * scale
                 val fh = bh * scale
@@ -3436,12 +3353,10 @@ internal class NitroTemplateCanvasCell(
                 canvas.drawBitmap(bmp, null, rectF, drawPaint)
               }
               2 -> {
-                // stretch (FIT_XY)
                 rectF.set(l, t, r, b)
                 canvas.drawBitmap(bmp, null, rectF, drawPaint)
               }
               else -> {
-                // cover (CENTER_CROP)
                 val scale = max(dw / bw.toFloat(), dh / bh.toFloat())
                 val cropW = dw / scale
                 val cropH = dh / scale
@@ -3469,7 +3384,6 @@ internal class NitroTemplateCanvasCell(
       }
 
       CompiledCanvasNode.KIND_ISLAND -> {
-        // Paint native fallback subtree inside the island's exact bounds while unhydrated / flinging!
         val bg = nodeBgColors[idx]
         if (bg != Color.TRANSPARENT && (n.hasBg || n.bgColorField >= 0)) {
           fillPaint.color = bg

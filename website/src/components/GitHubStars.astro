@@ -79,7 +79,6 @@ const ariaLabel =
         return Math.max(0, Math.floor(parsed.stars));
       }
     } catch {
-      // Storage may be unavailable in private browsing contexts.
     }
     return null;
   }
@@ -91,7 +90,6 @@ const ariaLabel =
         JSON.stringify({ repo, stars, ts: Date.now() }),
       );
     } catch {
-      // Ignore quota or storage restriction errors silently.
     }
   }
 

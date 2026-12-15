@@ -98,7 +98,6 @@ const defaultInstall = INSTALL_COMMANDS[0];
           try {
             localStorage.setItem(PKG_STORAGE_KEY, pkgId);
           } catch {
-            // Ignore storage errors in restricted contexts.
           }
         }
       };
@@ -114,7 +113,6 @@ const defaultInstall = INSTALL_COMMANDS[0];
           if (match) selectTab(match, false);
         }
       } catch {
-        // Ignore storage errors in restricted contexts.
       }
     }
   }

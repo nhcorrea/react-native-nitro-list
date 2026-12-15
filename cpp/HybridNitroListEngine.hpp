@@ -84,4 +84,4 @@ private:
   std::optional<RangeCallback> onRangeChange_;
 };
 
-} // namespace margelo::nitro::nitrolist
+}

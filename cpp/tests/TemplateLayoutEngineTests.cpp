@@ -32,7 +32,6 @@ void mockMeasure(int32_t nodeIdx,
 
 void testRowJustifySpaceBetweenAndMargins() {
   TemplateLayoutTree tree;
-  // 0: row (pad 12, width 300) -> children 1 (fixed 40x40), 2 (fixed 60x20)
   TemplateLayoutNode root;
   root.kind = TemplateLayoutNode::kKindRow;
   root.padL = root.padR = 12.0f;
@@ -61,22 +60,18 @@ void testRowJustifySpaceBetweenAndMargins() {
       tree, 300.0f, nullptr, nullptr, nullptr, nullptr, nullptr, mw, mh, l, t, r, b);
 
   assert(approx(res.rootWidth, 300.0f));
-  assert(approx(res.rootHeight, 56.0f));  // 8 + 40 + 8
+  assert(approx(res.rootHeight, 56.0f));
   assert(approx(l[1], 12.0f));
   assert(approx(r[1], 52.0f));
   assert(approx(t[1], 8.0f));
-  // Right box aligned to right edge minus padR (12) minus marginR (4) = 284 -> left = 224
   assert(approx(r[2], 284.0f));
   assert(approx(l[2], 224.0f));
-  // Centered vertically: 8 + (40 - 20)/2 = 18
   assert(approx(t[2], 18.0f));
   assert(approx(b[2], 38.0f));
 }
 
 void testPositionAbsoluteOverlayAndInsets() {
   TemplateLayoutTree tree;
-  // 0: column (card 300w) -> 1: photo (aspect 2.0 => 300x150), 2: badge (absolute top=8 right=8 50x24),
-  // 3: gradient scrim (absolute left=0 right=0 bottom=0 h=48)
   TemplateLayoutNode root;
   root.kind = TemplateLayoutNode::kKindColumn;
   root.childStart = 0;
@@ -109,15 +104,12 @@ void testPositionAbsoluteOverlayAndInsets() {
   const auto res = TemplateLayoutEngine::layout(
       tree, 300.0f, nullptr, nullptr, nullptr, nullptr, nullptr, mw, mh, l, t, r, b);
 
-  // Absolute children do not affect root height (only photo = 150)
   assert(approx(res.rootWidth, 300.0f));
   assert(approx(res.rootHeight, 150.0f));
-  // Badge at top=8, right=8 => x=[242, 292], y=[8, 32]
   assert(approx(l[2], 242.0f));
   assert(approx(t[2], 8.0f));
   assert(approx(r[2], 292.0f));
   assert(approx(b[2], 32.0f));
-  // Scrim stretched left=0..right=0, bottom=0 => x=[0, 300], y=[102, 150]
   assert(approx(l[3], 0.0f));
   assert(approx(r[3], 300.0f));
   assert(approx(t[3], 102.0f));
@@ -126,7 +118,6 @@ void testPositionAbsoluteOverlayAndInsets() {
 
 void testChatBubbleWrapAndDynamicAlignSelf() {
   TemplateLayoutTree tree;
-  // 0: column (padH 12, padV 4) -> 1: bubble (maxWidthPercent 0.78, padH 12, padV 8) -> 2: text
   TemplateLayoutNode root;
   root.kind = TemplateLayoutNode::kKindColumn;
   root.padL = root.padR = 12.0f;
@@ -154,8 +145,7 @@ void testChatBubbleWrapAndDynamicAlignSelf() {
   const auto res = TemplateLayoutEngine::layout(
       tree, 324.0f, nullptr, alignSelf, nullptr, mockMeasure, &textSizes, mw, mh, l, t, r, b);
 
-  // Bubble wraps text: 12 + 80 + 12 = 104, aligned right inside 324 - 12 = 312 -> left = 208
-  assert(approx(res.rootHeight, 45.0f));  // 4 + 8 + 21 + 8 + 4
+  assert(approx(res.rootHeight, 45.0f));
   assert(approx(mw[1], 104.0f));
   assert(approx(r[1], 312.0f));
   assert(approx(l[1], 208.0f));
@@ -163,7 +153,6 @@ void testChatBubbleWrapAndDynamicAlignSelf() {
 
 void testMinMaxConstraintsAndFlexInRow() {
   TemplateLayoutTree tree;
-  // 0: row (w=300, gap=10) -> 1: fixed 40, 2: flex=1, 3: path icon 24x24
   TemplateLayoutNode root;
   root.kind = TemplateLayoutNode::kKindRow;
   root.gap = 10.0f;
@@ -192,9 +181,7 @@ void testMinMaxConstraintsAndFlexInRow() {
   const auto res = TemplateLayoutEngine::layout(
       tree, 300.0f, nullptr, nullptr, nullptr, nullptr, nullptr, mw, mh, l, t, r, b);
 
-  // minHeight clamps root height to 64
   assert(approx(res.rootHeight, 64.0f));
-  // mid flex gets 300 - 20(gaps) - 40 - 24 = 216
   assert(approx(mw[2], 216.0f));
   assert(approx(l[2], 50.0f));
   assert(approx(l[3], 276.0f));
@@ -226,13 +213,12 @@ void testVisibilityAndDynamicAspectRatio() {
   const auto res = TemplateLayoutEngine::layout(
       tree, 200.0f, vis, nullptr, ar, nullptr, nullptr, mw, mh, l, t, r, b);
 
-  // img1 hidden => no gap added; img2 uses dynamic aspect 2.0 => 200x100 at y=0
   assert(approx(res.rootHeight, 100.0f));
   assert(approx(t[2], 0.0f));
   assert(approx(b[2], 100.0f));
 }
 
-}  // namespace
+}
 
 int main() {
   testRowJustifySpaceBetweenAndMargins();

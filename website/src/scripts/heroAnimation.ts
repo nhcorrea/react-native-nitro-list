@@ -42,14 +42,12 @@ function createCanvas2DFallback(
       const cx = width * 0.5 + (state.swayX * 0.032 + pointerX * 0.025) * width * 0.5;
       const cy = height * 0.66;
 
-      // Soft horizon crimson bloom
       const grad = ctx.createRadialGradient(cx, cy - height * 0.1, 8, cx, cy, width * 0.55);
       grad.addColorStop(0, 'rgba(225, 29, 46, 0.24)');
       grad.addColorStop(1, 'rgba(9, 9, 11, 0)');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, width, height);
 
-      // Aerodynamic streamlines arching around the car center
       ctx.lineWidth = 1;
       for (let i = 0; i < 24; i++) {
         const normY = (i / 23) * 0.62 + 0.36;
@@ -67,7 +65,6 @@ function createCanvas2DFallback(
         ctx.stroke();
       }
 
-      // Starlight dots
       for (let i = 0; i < stars.count; i++) {
         const p4 = i * 4;
         const sx = (stars.posSize[p4]! * 0.5 + 0.5 - pointerX * 0.02) * width;
@@ -82,7 +79,6 @@ function createCanvas2DFallback(
       ctx.drawImage(carImage, cx - drawW * 0.5, cy - drawH * 0.5, drawW, drawH);
     },
     destroy: () => {
-      // No GPU resources allocated in 2D fallback.
     },
   };
 }

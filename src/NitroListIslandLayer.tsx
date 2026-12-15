@@ -44,10 +44,6 @@ export interface NitroListIslandLayerProps<T> {
   controllerRef: {current: IslandLayerController | null};
 }
 
-/**
- * Parses compact native island rect payload emitted via `\u0001il:` on Android/iOS:
- * Format: `islandId,xDp,yDp,wDp,hDp,hydrateCode,dragAxesCode;...`
- */
 export function parseNativeIslandLayoutPayload(
   itemIndex: number,
   cellOriginX: number,
@@ -91,11 +87,6 @@ export function parseNativeIslandLayoutPayload(
   return out;
 }
 
-/**
- * Reconciles active island placements into a recycled slot pool with a monotonic generation
- * counter (Exact `HOSTED-VIEWS.md:243` invariant: recycling a slot to a new `(itemIndex, islandId)`
- * ALWAYS increments `generation` so local React/Reanimated state resets cleanly with 0 leaks).
- */
 export function reconcileIslandSlots(
   prevSlots: ReadonlyArray<IslandSlotState>,
   desired: ReadonlyArray<NativeTemplateIslandPlacement>,
@@ -188,12 +179,6 @@ function IslandTouchBox({dragAxes, style, children}: IslandTouchBoxProps) {
   );
 }
 
-/**
- * Dedicated, recycled React Island overlay layer for Hybrid Canvas + React Islands (`<NitroList.Island>`).
- * Zero cost when a template has no islands; suppresses `onSettle` islands during fast flings so
- * native fallback canvases paint at 60fps with 0 JS work, and resets state via monotonic `generation`
- * on every slot recycle.
- */
 export function NitroListIslandLayer<T>({
   compiled,
   config,
