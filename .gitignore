@@ -79,3 +79,5 @@ tsconfig.tsbuildinfo
 # documentation website
 website/dist/
 website/.astro/
+
+/docs/
