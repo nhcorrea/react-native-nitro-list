@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CoastPacing.hpp"
 #include "LayoutCore.hpp"
 #include "SlotPool.hpp"
 
@@ -92,6 +93,8 @@ struct EngineCoreState {
 
   std::vector<double> scratchSizePairs;
   std::vector<SlotDelta> scratchDeltas;
+  CoastPacing blankPacer;
+  std::vector<CommittedSlotSpan> scratchBlankSpans;
 
   double mainViewportLocked() const { return horizontal ? viewportWidth : viewportHeight; }
 
@@ -398,9 +401,10 @@ struct EngineCoreState {
       const auto& slot = slots[static_cast<size_t>(s)];
       const bool validActive = slot.active && slot.itemIndex >= 0 && slot.itemIndex < itemCount;
       outOffsetsDp[s] = validActive ? core.getOffset(slot.itemIndex) : 0.0;
-      outMeta[s * 3 + 0] = validActive ? (slot.inPlaceUpdate ? 3 : 1) : 0;
-      outMeta[s * 3 + 1] = static_cast<int32_t>(slot.generation);
-      outMeta[s * 3 + 2] = slot.measures ? 1 : 0;
+      outMeta[s * 4 + 0] = validActive ? (slot.inPlaceUpdate ? 3 : 1) : 0;
+      outMeta[s * 4 + 1] = static_cast<int32_t>(slot.generation);
+      outMeta[s * 4 + 2] = slot.measures ? 1 : 0;
+      outMeta[s * 4 + 3] = validActive ? slot.itemIndex : -1;
     }
     outTotalSizeDp = core.getTotalSize();
     const StickyState sticky = computeStickyLocked(scrollOffset);
@@ -548,6 +552,43 @@ struct EngineCoreState {
     }
   }
 
+  CoastPacing::Decision evaluateBlankingGate(const double* startsDp,
+                                             const double* endsDp,
+                                             const int32_t* indices,
+                                             int32_t spanCount,
+                                             double currentDp,
+                                             double proposedDp,
+                                             double viewportDp,
+                                             double density,
+                                             double nowSec,
+                                             double maxHoldMs,
+                                             double refreshRateHz) {
+    std::lock_guard<std::mutex> guard(stateMutex);
+    if (disposed || startsDp == nullptr || endsDp == nullptr || indices == nullptr ||
+        spanCount <= 0) {
+      blankPacer.reset();
+      return {};
+    }
+    scratchBlankSpans.resize(static_cast<size_t>(spanCount));
+    for (int32_t i = 0; i < spanCount; ++i) {
+      scratchBlankSpans[static_cast<size_t>(i)] =
+          CommittedSlotSpan{startsDp[i], endsDp[i], indices[i]};
+    }
+    return blankPacer.evaluate(scratchBlankSpans.data(), spanCount, currentDp, proposedDp,
+                               viewportDp, core.getTotalSize(), density, nowSec, maxHoldMs,
+                               refreshRateHz);
+  }
+
+  void resetBlankingGate() {
+    std::lock_guard<std::mutex> guard(stateMutex);
+    blankPacer.reset();
+  }
+
+  void translateBlankingGate(double deltaDp) {
+    std::lock_guard<std::mutex> guard(stateMutex);
+    blankPacer.translate(deltaDp);
+  }
+
   size_t getExtraMemoryFootprintLocked() const {
     const size_t sparseTypeBuckets =
         sparseItemTypes.bucket_count() > 1 ? sparseItemTypes.bucket_count() : 0;
@@ -558,7 +599,8 @@ struct EngineCoreState {
            sparseTypeBuckets * sizeof(void*) +
            stickyIndices.capacity() * sizeof(int32_t) +
            scratchSizePairs.capacity() * sizeof(double) +
-           scratchDeltas.capacity() * sizeof(SlotDelta);
+           scratchDeltas.capacity() * sizeof(SlotDelta) +
+           scratchBlankSpans.capacity() * sizeof(CommittedSlotSpan);
   }
 };
 

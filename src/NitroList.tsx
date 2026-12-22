@@ -532,7 +532,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     preventBlanking === true
       ? 32
       : preventBlanking != null && typeof preventBlanking === 'object'
-        ? Math.max(0, Math.min(120, Number.isFinite(preventBlanking.maxHoldMs) ? preventBlanking.maxHoldMs! : 32))
+        ? Math.max(0, Math.min(250, Number.isFinite(preventBlanking.maxHoldMs) ? preventBlanking.maxHoldMs! : 32))
         : 0;
   const preventBlankingMaxHoldMsRef = useRef(resolvedPreventBlankingMaxHoldMs);
   commitBindings.push(() => {

@@ -109,6 +109,30 @@ internal object NativeHostBridge {
     maxSlots: Int,
     outHeader: DoubleArray,
   ): Int
+
+  @JvmStatic external fun nativeEvaluateBlankingGate(
+    engineId: Long,
+    startsDp: DoubleArray,
+    endsDp: DoubleArray,
+    indices: IntArray,
+    spanCount: Int,
+    currentDp: Double,
+    proposedDp: Double,
+    viewportDp: Double,
+    density: Double,
+    nowSec: Double,
+    maxHoldMs: Double,
+    refreshRateHz: Double,
+  ): Double
+
+  @JvmStatic external fun nativeResetBlankingGate(
+    engineId: Long,
+  )
+
+  @JvmStatic external fun nativeTranslateBlankingGate(
+    engineId: Long,
+    deltaDp: Double,
+  )
 }
 
 @Keep
@@ -189,7 +213,7 @@ class HybridNitroListNativeHost : HybridNitroListNativeHostSpec() {
     preventBlankingMaxHoldMs: Double,
   ) {
     if (!hostId.isFinite() || hostId <= 0) return
-    val clamped = if (preventBlankingMaxHoldMs.isFinite()) preventBlankingMaxHoldMs.coerceIn(0.0, 120.0) else 0.0
+    val clamped = if (preventBlankingMaxHoldMs.isFinite()) preventBlankingMaxHoldMs.coerceIn(0.0, 250.0) else 0.0
     NativeHostManager.setRenderOptions(hostId.toInt(), hideItemsUntilMeasured, clamped)
   }
 
@@ -352,12 +376,10 @@ private object NativeHostManager {
     var transformsDirty = true
     var viewportWasHidden = false
     var inBlankPaceClamp = false
-    var hasCommittedExtent = false
-    var hasPendingLeadingRebind = false
-    var committedMinDp = 0.0
-    var committedMaxDp = 0.0
-    var blankHoldStartMs = 0L
-    var blankHoldCooldownUntilMs = 0L
+    var committedSpanCount = 0
+    var committedStartsBuf = DoubleArray(INITIAL_SLOT_CAP)
+    var committedEndsBuf = DoubleArray(INITIAL_SLOT_CAP)
+    var committedIndicesBuf = IntArray(INITIAL_SLOT_CAP)
     var cachedSlotCount = 0
     var pendingAwaitingGenCount = 0
     var pendingContentSize = false
@@ -456,7 +478,7 @@ private object NativeHostManager {
     var sizeGensBuf = IntArray(INITIAL_SLOT_CAP)
     val transHeader = DoubleArray(4)
     var offsetsBuf = DoubleArray(INITIAL_SLOT_CAP)
-    var metaBuf = IntArray(INITIAL_SLOT_CAP * 3)
+    var metaBuf = IntArray(INITIAL_SLOT_CAP * 4)
     var seenGenScratch = IntArray(INITIAL_SLOT_CAP)
 
     fun ensureSlotCapacity(needed: Int) {
@@ -468,13 +490,16 @@ private object NativeHostManager {
       }
       if (next > offsetsBuf.size) {
         offsetsBuf = DoubleArray(next)
-        metaBuf = IntArray(next * 3)
+        metaBuf = IntArray(next * 4)
         templateInfoBuf = IntArray(next * 6)
         deltasBuf = IntArray(next * 4)
         sizeIdsBuf = IntArray(next)
         sizeValsBuf = DoubleArray(next)
         sizeGensBuf = IntArray(next)
         seenGenScratch = IntArray(next)
+        committedStartsBuf = DoubleArray(next)
+        committedEndsBuf = DoubleArray(next)
+        committedIndicesBuf = IntArray(next)
       }
     }
 
@@ -833,6 +858,8 @@ private object NativeHostManager {
         slotArray[i] = null
       }
       maxSlotIndex = -1
+      committedSpanCount = 0
+      NativeHostBridge.nativeResetBlankingGate(engineId)
       templateEngine.clear()
       scrollView = null
       stickyView = null
@@ -868,8 +895,13 @@ private object NativeHostManager {
     }
 
     private fun performMvcpScrollTo(sv: View, newScrollPx: Int, density: Double) {
+      val curPx = if (horizontal) sv.scrollX else sv.scrollY
       val clampedPx = maxOf(0, newScrollPx)
+      val deltaPx = clampedPx - curPx
       lastOffsetDp = clampedPx.toDouble() / density
+      if (deltaPx != 0) {
+        NativeHostBridge.nativeTranslateBlankingGate(engineId, deltaPx.toDouble() / density)
+      }
       suppressVelocityUpdate = true
       try {
         if (horizontal) {
@@ -888,6 +920,7 @@ private object NativeHostManager {
       val offsetPx = if (horizontal) scrollX else scrollY
       val offsetDp = offsetPx.toDouble() / density
       val nowMs = SystemClock.uptimeMillis()
+      val prevOffsetDp = if (lastScrollTimeMs >= 0L) lastOffsetDp else offsetDp
       val stepDp = if (lastScrollTimeMs >= 0L) abs(offsetDp - lastOffsetDp) else 0.0
       val vpDp = (if (horizontal) sv.width else sv.height).toDouble() / density
       val nowMomentum = detectMomentum(sv)
@@ -908,8 +941,11 @@ private object NativeHostManager {
 
       if (inMomentum && !nowMomentum) {
         foldMomentumMvcpShift(sv, density)
+        NativeHostBridge.nativeResetBlankingGate(engineId)
         NativeHostBridge.nativeOnMomentumEnd(engineId, (if (horizontal) sv.scrollX else sv.scrollY) / density)
         flushDeferredJsxContentSize()
+      } else if (!nowMomentum) {
+        NativeHostBridge.nativeResetBlankingGate(engineId)
       }
       inMomentum = nowMomentum
       if (jsxDeferredContentSize && !inMomentum) {
@@ -923,38 +959,51 @@ private object NativeHostManager {
       val requestedOffsetPx = if (horizontal) sv.scrollX else sv.scrollY
       val requestedOffsetDp = requestedOffsetPx.toDouble() / density
       if (!inBlankPaceClamp && !templateEngine.isActive &&
-        preventBlankingMaxHoldMs > 0.0 && inMomentum && vpDp > 0.0 &&
-        hasCommittedExtent && hasPendingLeadingRebind && nowMs >= blankHoldCooldownUntilMs
+        preventBlankingMaxHoldMs > 0.0 && inMomentum && vpDp > 0.0 && committedSpanCount > 0
       ) {
-        var clampedDp = Double.NaN
-        if (lastVelocityDpS > 200.0 && (requestedOffsetDp + vpDp) > committedMaxDp + 1.0) {
-          clampedDp = maxOf(0.0, committedMaxDp - vpDp)
-        } else if (lastVelocityDpS < -200.0 && requestedOffsetDp < committedMinDp - 1.0) {
-          clampedDp = maxOf(0.0, committedMinDp)
+        val refreshHz = try {
+          sv.display?.refreshRate?.toDouble()?.takeIf { it.isFinite() && it > 1.0 } ?: 60.0
+        } catch (_: Throwable) {
+          60.0
         }
-        if (!clampedDp.isNaN() && abs(clampedDp - requestedOffsetDp) > 1.0) {
-          if (blankHoldStartMs == 0L) {
-            blankHoldStartMs = nowMs
-          }
-          if ((nowMs - blankHoldStartMs).toDouble() <= preventBlankingMaxHoldMs) {
-            inBlankPaceClamp = true
-            suppressVelocityUpdate = true
-            try {
-              val clampedPx = maxOf(0, (clampedDp * density).roundToInt())
-              if (horizontal) sv.scrollTo(clampedPx, sv.scrollY) else sv.scrollTo(sv.scrollX, clampedPx)
-            } finally {
-              suppressVelocityUpdate = false
-              inBlankPaceClamp = false
+        val clampedDp = NativeHostBridge.nativeEvaluateBlankingGate(
+          engineId = engineId,
+          startsDp = committedStartsBuf,
+          endsDp = committedEndsBuf,
+          indices = committedIndicesBuf,
+          spanCount = committedSpanCount,
+          currentDp = prevOffsetDp,
+          proposedDp = requestedOffsetDp,
+          viewportDp = vpDp,
+          density = density,
+          nowSec = nowMs.toDouble() / 1000.0,
+          maxHoldMs = preventBlankingMaxHoldMs,
+          refreshRateHz = refreshHz,
+        )
+        if (!clampedDp.isNaN() && abs(clampedDp - requestedOffsetDp) > 0.5) {
+          inBlankPaceClamp = true
+          suppressVelocityUpdate = true
+          try {
+            val clampedPx = maxOf(0, (clampedDp * density).roundToInt())
+            lastOffsetDp = clampedPx.toDouble() / density
+            if (horizontal) {
+              if (sv is ReactHorizontalScrollView) {
+                sv.scrollToPreservingMomentum(clampedPx, sv.scrollY)
+              } else {
+                sv.scrollTo(clampedPx, sv.scrollY)
+              }
+            } else {
+              if (sv is ReactScrollView) {
+                sv.scrollToPreservingMomentum(sv.scrollX, clampedPx)
+              } else {
+                sv.scrollTo(sv.scrollX, clampedPx)
+              }
             }
-          } else {
-            blankHoldStartMs = 0L
-            blankHoldCooldownUntilMs = nowMs + 100L
+          } finally {
+            suppressVelocityUpdate = false
+            inBlankPaceClamp = false
           }
-        } else {
-          blankHoldStartMs = 0L
         }
-      } else if (!hasPendingLeadingRebind || !inMomentum) {
-        blankHoldStartMs = 0L
       }
 
       if (!inMomentum && !suppressVelocityUpdate && abs(mvcpMomentumShiftPx) >= 0.5) {
@@ -1334,7 +1383,7 @@ private object NativeHostManager {
         var measuredCount = 0
         var newlyReadyCount = 0
         for (s in 0 until slotCount) {
-          val active = (metaBuf[s * 3] and 1) != 0
+          val active = (metaBuf[s * 4] and 1) != 0
           if (!active) {
             seenGenScratch[s] = 0
             continue
@@ -1344,7 +1393,7 @@ private object NativeHostManager {
             seenGenScratch[s] = -1
             continue
           }
-          val expectedGen = metaBuf[s * 3 + 1]
+          val expectedGen = metaBuf[s * 4 + 1]
           if (!fullPass && binding.appliedGen == expectedGen) {
             seenGenScratch[s] = expectedGen
             continue
@@ -1361,7 +1410,7 @@ private object NativeHostManager {
           seenGenScratch[s] = seenGen
           if (seenGen != expectedGen) continue
           if (binding.appliedGen != expectedGen) newlyReadyCount++
-          val measures = metaBuf[s * 3 + 2] != 0
+          val measures = metaBuf[s * 4 + 2] != 0
           if (!measures || viewportHidden) continue
           val measuredPx = if (horizontal) view.width else view.height
           if (measuredPx > 0 && (seenGen != binding.lastMeasuredGen || measuredPx != binding.lastMeasuredPx)) {
@@ -1451,31 +1500,37 @@ private object NativeHostManager {
         val scrollPx = if (horizontal) sv.scrollX.toDouble() else sv.scrollY.toDouble()
         val vpPx = if (horizontal) sv.width.toDouble() else sv.height.toDouble()
         var awaitingCount = 0
-        var committedMin = Double.POSITIVE_INFINITY
-        var committedMax = Double.NEGATIVE_INFINITY
-        var anyCommitted = false
-        var pendingLeading = false
+        var spanCount = 0
         val trackBlankBoundary = preventBlankingMaxHoldMs > 0.0
         for (s in 0 until slotCount) {
           val binding = getSlotBinding(s)
-          val activeMeta = metaBuf[s * 3]
+          val activeMeta = metaBuf[s * 4]
           val active = (activeMeta and 1) != 0
           val inPlaceUpdate = (activeMeta and 2) != 0
           if (binding == null) {
             if (active) {
               awaitingCount++
-              pendingLeading = true
             }
             continue
           }
-          val expectedGen = metaBuf[s * 3 + 1]
+          val expectedGen = metaBuf[s * 4 + 1]
           if (!fullPass && !layoutChanged && active && binding.appliedGen == expectedGen && binding.appliedVisible == View.VISIBLE) {
             if (trackBlankBoundary) {
-              val slotOffDp = offsetsBuf[s] - (mvcpMomentumShiftPx / density)
-              val slotSzDp = if (binding.lastMeasuredPx > 0) binding.lastMeasuredPx.toDouble() / density else 0.0
-              if (slotOffDp < committedMin) committedMin = slotOffDp
-              if (slotOffDp + slotSzDp > committedMax) committedMax = slotOffDp + slotSzDp
-              anyCommitted = true
+              val itemIdx = metaBuf[s * 4 + 3]
+              if (itemIdx >= 0 && spanCount < committedStartsBuf.size) {
+                val slotOffDp = offsetsBuf[s] - (mvcpMomentumShiftPx / density)
+                val slotSzDp = if (binding.lastMeasuredPx > 0) {
+                  binding.lastMeasuredPx.toDouble() / density
+                } else {
+                  val v = binding.view?.get()
+                  val px = if (v != null) (if (horizontal) v.width else v.height) else 0
+                  if (px > 0) px.toDouble() / density else 0.0
+                }
+                committedStartsBuf[spanCount] = slotOffDp
+                committedEndsBuf[spanCount] = slotOffDp + slotSzDp
+                committedIndicesBuf[spanCount] = itemIdx
+                spanCount++
+              }
             }
             continue
           }
@@ -1486,7 +1541,6 @@ private object NativeHostManager {
           if (view == null) {
             if (active) {
               awaitingCount++
-              pendingLeading = true
             }
             continue
           }
@@ -1530,7 +1584,6 @@ private object NativeHostManager {
               binding.appliedVisible = View.INVISIBLE
             }
             awaitingCount++
-            pendingLeading = true
             continue
           }
           val targetPx = offsetsBuf[s] * density - mvcpMomentumShiftPx
@@ -1556,7 +1609,7 @@ private object NativeHostManager {
               binding.hideWaitFrames = 0
             }
           }
-          val measures = metaBuf[s * 3 + 2] != 0
+          val measures = metaBuf[s * 4 + 2] != 0
           if (hideItemsUntilMeasured && measures && binding.lastMeasuredGen != seenGen && binding.hideWaitFrames < 4) {
             binding.hideWaitFrames++
             if (binding.appliedVisible != View.INVISIBLE) {
@@ -1574,26 +1627,21 @@ private object NativeHostManager {
             binding.appliedVisible = View.VISIBLE
           }
           if (trackBlankBoundary) {
-            val slotOffDp = offsetsBuf[s] - (mvcpMomentumShiftPx / density)
-            val viewSzPx = if (horizontal) view.width else view.height
-            val slotSzDp = if (viewSzPx > 0) viewSzPx.toDouble() / density
-              else if (binding.lastMeasuredPx > 0) binding.lastMeasuredPx.toDouble() / density else 0.0
-            if (slotOffDp < committedMin) committedMin = slotOffDp
-            if (slotOffDp + slotSzDp > committedMax) committedMax = slotOffDp + slotSzDp
-            anyCommitted = true
+            val itemIdx = metaBuf[s * 4 + 3]
+            if (itemIdx >= 0 && spanCount < committedStartsBuf.size) {
+              val slotOffDp = offsetsBuf[s] - (mvcpMomentumShiftPx / density)
+              val viewSzPx = if (horizontal) view.width else view.height
+              val slotSzDp = if (viewSzPx > 0) viewSzPx.toDouble() / density
+                else if (binding.lastMeasuredPx > 0) binding.lastMeasuredPx.toDouble() / density else 0.0
+              committedStartsBuf[spanCount] = slotOffDp
+              committedEndsBuf[spanCount] = slotOffDp + slotSzDp
+              committedIndicesBuf[spanCount] = itemIdx
+              spanCount++
+            }
           }
         }
 
-        if (trackBlankBoundary && anyCommitted) {
-          hasCommittedExtent = true
-          committedMinDp = committedMin
-          committedMaxDp = committedMax
-          hasPendingLeadingRebind = pendingLeading
-          if (!pendingLeading) blankHoldStartMs = 0L
-        } else if (!trackBlankBoundary) {
-          hasCommittedExtent = false
-          hasPendingLeadingRebind = false
-        }
+        committedSpanCount = if (trackBlankBoundary) spanCount else 0
 
         pendingAwaitingGenCount = awaitingCount
         preDrawDirty = false

@@ -1,9 +1,12 @@
 #import "HybridNitroListNativeHost.hpp"
+#import "CoastPacing.hpp"
 #import "EngineRegistry.hpp"
 #import "NitroNativeTemplateEngine.h"
 
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
 
 #include <algorithm>
 #include <atomic>
@@ -191,6 +194,8 @@ static void resetNativeManagedView(UIView* view, NSInteger expectedTag) {
 - (void)handleScrollOffset:(CGPoint)offset force:(BOOL)force;
 - (void)applyPreDraw;
 - (void)runTemplateSync;
+- (void)updateScrollGateAttachment;
+- (CGPoint)gateProposedOffset:(CGPoint)proposed forScrollView:(UIScrollView*)sv;
 - (void)onDisplayLink:(CADisplayLink*)link;
 - (void)onScrollViewDidScroll:(UIScrollView*)sv;
 - (void)onScrollViewWillBeginDragging:(UIScrollView*)sv;
@@ -269,12 +274,12 @@ struct IosSlotRecord {
   BOOL _suppressVelocity;
   BOOL _viewportWasHidden;
   BOOL _inBlankPaceClamp;
-  BOOL _hasCommittedExtent;
-  BOOL _hasPendingLeadingRebind;
-  double _committedMinPt;
-  double _committedMaxPt;
-  CFTimeInterval _blankHoldStartTime;
-  CFTimeInterval _blankHoldCooldownUntil;
+  CoastPacing _blankPacer;
+  std::vector<CommittedSlotSpan> _committedSpans;
+  std::vector<CommittedSlotSpan> _gateSpansScratch;
+  double _committedTotalSizePt;
+  __weak UIScrollView* _gatedScrollView;
+  Class _gatedScrollClass;
   int32_t _pendingAwaitingGenCount;
   double _mvcpMomentumShift;
   double _lastOffset;
@@ -335,7 +340,7 @@ struct IosSlotRecord {
     _templateLoadNotified = NO;
     _templateReportedContainerPt = 0.0;
     _offsetsBuf.resize(128, 0.0);
-    _metaBuf.resize(128 * 3, 0);
+    _metaBuf.resize(128 * 4, 0);
   }
   return self;
 }
@@ -345,7 +350,7 @@ struct IosSlotRecord {
   size_t next = std::max<size_t>(_offsetsBuf.size(), 128);
   while (next < needed) next *= 2;
   _offsetsBuf.resize(next, 0.0);
-  _metaBuf.resize(next * 3, 0);
+  _metaBuf.resize(next * 4, 0);
 }
 
 - (void)ensureDisplayLinkCreated {
@@ -436,7 +441,197 @@ struct IosSlotRecord {
   }
 }
 
+static NSMapTable<UIScrollView*, NLHostSessionObjC*>* nlGatedScrollMap() {
+  static NSMapTable<UIScrollView*, NLHostSessionObjC*>* table = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    table = [NSMapTable weakToWeakObjectsMapTable];
+  });
+  return table;
+}
+
+static Class nlScrollClassPreservingKeyboard(Class current, Class from, Class to) {
+  if (current == Nil || from == Nil || to == Nil) return Nil;
+  if (current == from) return to;
+  NSString* const prefix = @"KC_NoScrollRect_";
+  if (class_getSuperclass(current) != from ||
+      current != NSClassFromString([prefix stringByAppendingString:NSStringFromClass(from)])) {
+    return Nil;
+  }
+  NSString* const name = [prefix stringByAppendingString:NSStringFromClass(to)];
+  Class decorated = NSClassFromString(name);
+  if (decorated != Nil) return class_getSuperclass(decorated) == to ? decorated : Nil;
+  SEL sel = @selector(scrollRectToVisible:animated:);
+  Method method = class_getInstanceMethod(current, sel);
+  if (method == nullptr) return Nil;
+  decorated = objc_allocateClassPair(to, name.UTF8String, 0);
+  if (decorated == Nil) return Nil;
+  class_addMethod(decorated, sel, method_getImplementation(method), method_getTypeEncoding(method));
+  objc_registerClassPair(decorated);
+  return decorated;
+}
+
+static Class nlGatedScrollClass(Class base) {
+  static std::mutex gClassMutex;
+  static std::unordered_map<const void*, Class> gGatedClasses;
+  std::lock_guard<std::mutex> guard(gClassMutex);
+  auto it = gGatedClasses.find((__bridge const void*)base);
+  if (it != gGatedClasses.end()) return it->second;
+
+  NSString* name = [NSString stringWithFormat:@"NitroListGatedScrollView_%@", NSStringFromClass(base)];
+  Class existing = NSClassFromString(name);
+  if (existing != Nil) {
+    gGatedClasses[(__bridge const void*)base] = existing;
+    return existing;
+  }
+
+  Class subclass = objc_allocateClassPair(base, name.UTF8String, 0);
+  if (subclass == Nil) return Nil;
+
+  class_addMethod(
+      subclass, @selector(class),
+      imp_implementationWithBlock(^Class(__unused id selfObj) {
+        return base;
+      }),
+      "#@:");
+
+  SEL setBoundsSel = @selector(setBounds:);
+  Method setBoundsMethod = class_getInstanceMethod(base, setBoundsSel);
+  if (setBoundsMethod != nullptr) {
+    IMP origSetBounds = method_getImplementation(setBoundsMethod);
+    auto callOrig = reinterpret_cast<void (*)(id, SEL, CGRect)>(origSetBounds);
+    class_addMethod(
+        subclass, setBoundsSel,
+        imp_implementationWithBlock(^(UIScrollView* sv, CGRect bounds) {
+          NLHostSessionObjC* session = [nlGatedScrollMap() objectForKey:sv];
+          if (session != nil) {
+            CGPoint gated = [session gateProposedOffset:bounds.origin forScrollView:sv];
+            bounds.origin = gated;
+          }
+          callOrig(sv, setBoundsSel, bounds);
+        }),
+        method_getTypeEncoding(setBoundsMethod));
+  }
+
+  SEL setOffsetSel = @selector(setContentOffset:);
+  Method setOffsetMethod = class_getInstanceMethod(base, setOffsetSel);
+  if (setOffsetMethod != nullptr) {
+    IMP origSetOffset = method_getImplementation(setOffsetMethod);
+    auto callOrig = reinterpret_cast<void (*)(id, SEL, CGPoint)>(origSetOffset);
+    class_addMethod(
+        subclass, setOffsetSel,
+        imp_implementationWithBlock(^(UIScrollView* sv, CGPoint offset) {
+          NLHostSessionObjC* session = [nlGatedScrollMap() objectForKey:sv];
+          if (session != nil) {
+            CGPoint gated = [session gateProposedOffset:offset forScrollView:sv];
+            BOOL prev = session->_inBlankPaceClamp;
+            session->_inBlankPaceClamp = YES;
+            callOrig(sv, setOffsetSel, gated);
+            session->_inBlankPaceClamp = prev;
+            return;
+          }
+          callOrig(sv, setOffsetSel, offset);
+        }),
+        method_getTypeEncoding(setOffsetMethod));
+  }
+
+  objc_registerClassPair(subclass);
+  gGatedClasses[(__bridge const void*)base] = subclass;
+  return subclass;
+}
+
+- (void)uninstallScrollGate {
+  UIScrollView* sv = _gatedScrollView;
+  Class gated = _gatedScrollClass;
+  if (sv != nil && gated != Nil && [nlGatedScrollMap() objectForKey:sv] == self) {
+    [nlGatedScrollMap() removeObjectForKey:sv];
+    Class restored =
+        nlScrollClassPreservingKeyboard(object_getClass(sv), gated, class_getSuperclass(gated));
+    if (restored != Nil) {
+      object_setClass(sv, restored);
+    }
+  }
+  _gatedScrollView = nil;
+  _gatedScrollClass = Nil;
+  _blankPacer.reset();
+}
+
+- (void)installScrollGateOn:(UIScrollView*)sv {
+  if (_detached || sv == nil || _templateEngine.isActive || _preventBlankingMaxHoldMs <= 0.0) {
+    [self uninstallScrollGate];
+    return;
+  }
+  if (_gatedScrollView == sv && _gatedScrollClass != Nil) return;
+  [self uninstallScrollGate];
+  Class base = NSClassFromString(@"RCTEnhancedScrollView");
+  if (base == Nil || [nlGatedScrollMap() objectForKey:sv] != nil) return;
+  Class gated = nlGatedScrollClass(base);
+  if (gated == Nil) return;
+  Class attached = nlScrollClassPreservingKeyboard(object_getClass(sv), base, gated);
+  if (attached == Nil) return;
+  _gatedScrollView = sv;
+  _gatedScrollClass = gated;
+  [nlGatedScrollMap() setObject:self forKey:sv];
+  object_setClass(sv, attached);
+}
+
+- (void)updateScrollGateAttachment {
+  if (_detached) return;
+  UIScrollView* sv = _scrollView;
+  if (sv != nil && !_templateEngine.isActive && _preventBlankingMaxHoldMs > 0.0) {
+    [self installScrollGateOn:sv];
+  } else {
+    [self uninstallScrollGate];
+    if (_preventBlankingMaxHoldMs <= 0.0) {
+      _committedSpans.clear();
+    }
+  }
+}
+
+- (CGPoint)gateProposedOffset:(CGPoint)proposed forScrollView:(UIScrollView*)sv {
+  if (_detached || _inBlankPaceClamp || _templateEngine.isActive ||
+      _preventBlankingMaxHoldMs <= 0.0 || sv != _scrollView ||
+      !sv.isDecelerating || sv.isDragging || sv.isTracking ||
+      sv.panGestureRecognizer.numberOfTouches > 0 || _committedSpans.empty()) {
+    return proposed;
+  }
+  const double currentPt = _horizontal ? sv.contentOffset.x : sv.contentOffset.y;
+  const double proposedPt = _horizontal ? proposed.x : proposed.y;
+  const double vpPt = _horizontal ? sv.bounds.size.width : sv.bounds.size.height;
+  if (!std::isfinite(currentPt) || !std::isfinite(proposedPt) || vpPt <= 0.0) {
+    return proposed;
+  }
+  const double scale =
+      (sv.window != nil && sv.window.screen != nil && sv.window.screen.scale > 0.0)
+          ? sv.window.screen.scale
+          : 2.0;
+  const double fps =
+      (sv.window != nil && sv.window.screen != nil && sv.window.screen.maximumFramesPerSecond > 0)
+          ? static_cast<double>(sv.window.screen.maximumFramesPerSecond)
+          : 60.0;
+  _gateSpansScratch = _committedSpans;
+  const auto decision = _blankPacer.evaluate(
+      _gateSpansScratch.data(), static_cast<int32_t>(_gateSpansScratch.size()),
+      currentPt, proposedPt, vpPt, _committedTotalSizePt, scale,
+      CACurrentMediaTime(), _preventBlankingMaxHoldMs, fps);
+  if (!decision.shouldClamp) {
+    return proposed;
+  }
+  const BOOL prevClamp = _inBlankPaceClamp;
+  _inBlankPaceClamp = YES;
+  [self handleScrollOffset:proposed force:NO];
+  _inBlankPaceClamp = prevClamp;
+  CGPoint gated = proposed;
+  if (_horizontal) {
+    gated.x = decision.clampedOffsetDp;
+  } else {
+    gated.y = decision.clampedOffsetDp;
+  }
+  return gated;
+}
+
 - (void)detachScrollObservation {
+  [self uninstallScrollGate];
   if (_attachedViaHostListener) {
     UIView* host = _scrollHost;
     if (host != nil && [host respondsToSelector:@selector(removeScrollListener:)]) {
@@ -544,6 +739,7 @@ struct IosSlotRecord {
     [self handleScrollOffset:sv.contentOffset force:YES];
   }
   [self ensureBeforeWaitingObserver];
+  [self updateScrollGateAttachment];
   [self applyPreDraw];
   [self updateDisplayLinkState];
   return YES;
@@ -553,6 +749,8 @@ struct IosSlotRecord {
   _detached = YES;
   _needsAttach = NO;
   _needsPacing = NO;
+  _committedSpans.clear();
+  _blankPacer.reset();
   [self invalidateBeforeWaitingObserver];
   if (_displayLink != nil) {
     [_displayLink invalidate];
@@ -669,7 +867,7 @@ struct IosSlotRecord {
 
 - (void)onScrollViewWillBeginDragging:(UIScrollView*)sv {
   if (_detached || sv != _scrollView) return;
-  _blankHoldStartTime = 0.0;
+  _blankPacer.reset();
   if (_inMomentum) {
     _inMomentum = NO;
     [self foldMomentumMvcpShift];
@@ -683,7 +881,7 @@ struct IosSlotRecord {
   if (_detached || sv != _scrollView) return;
   _inMomentum = NO;
   _lastVelocity = 0.0;
-  _blankHoldStartTime = 0.0;
+  _blankPacer.reset();
   [self foldMomentumMvcpShift];
   if (auto state = EngineRegistry::instance().find(_engineId)) {
     const double offset = _horizontal ? sv.contentOffset.x : sv.contentOffset.y;
@@ -794,41 +992,6 @@ struct IosSlotRecord {
 
   double curPt = sv != nil ? (_horizontal ? sv.contentOffset.x : sv.contentOffset.y) : offsetPt;
   const double requestedLookaheadPt = curPt;
-  if (!force && !_inBlankPaceClamp && !_templateEngine.isActive &&
-      _preventBlankingMaxHoldMs > 0.0 && _inMomentum && sv != nil && !sv.isDragging &&
-      vpPt > 0.0 && _hasCommittedExtent && _hasPendingLeadingRebind &&
-      now >= _blankHoldCooldownUntil) {
-    double clampedPt = NAN;
-    if (_lastVelocity > 200.0 && (curPt + vpPt) > _committedMaxPt + 1.0) {
-      clampedPt = std::max(0.0, _committedMaxPt - vpPt);
-    } else if (_lastVelocity < -200.0 && curPt < _committedMinPt - 1.0) {
-      clampedPt = std::max(0.0, _committedMinPt);
-    }
-    if (!std::isnan(clampedPt) && std::abs(clampedPt - curPt) > 1.0) {
-      if (_blankHoldStartTime <= 0.0) {
-        _blankHoldStartTime = now;
-      }
-      const double heldMs = (now - _blankHoldStartTime) * 1000.0;
-      if (heldMs <= _preventBlankingMaxHoldMs) {
-        _inBlankPaceClamp = YES;
-        _suppressVelocity = YES;
-        CGPoint pt = sv.contentOffset;
-        if (_horizontal) pt.x = clampedPt;
-        else pt.y = clampedPt;
-        sv.contentOffset = pt;
-        _suppressVelocity = NO;
-        _inBlankPaceClamp = NO;
-        curPt = clampedPt;
-      } else {
-        _blankHoldStartTime = 0.0;
-        _blankHoldCooldownUntil = now + 0.100;
-      }
-    } else {
-      _blankHoldStartTime = 0.0;
-    }
-  } else if (!_hasPendingLeadingRebind || !_inMomentum) {
-    _blankHoldStartTime = 0.0;
-  }
 
   _lastHandledOffset = curPt;
   const double effectiveOffsetPt = requestedLookaheadPt + _mvcpMomentumShift;
@@ -945,12 +1108,19 @@ struct IosSlotRecord {
     return;
   }
   _mvcpMomentumShift = 0.0;
+  const double appliedDelta = desired - cur;
+  if (appliedDelta != 0.0) {
+    _blankPacer.translate(appliedDelta);
+  }
   if (_horizontal) pt.x = desired;
   else pt.y = desired;
   _lastOffset = desired;
   _lastHandledOffset = desired;
   _suppressVelocity = YES;
+  const BOOL prevClamp = _inBlankPaceClamp;
+  _inBlankPaceClamp = YES;
   sv.contentOffset = pt;
+  _inBlankPaceClamp = prevClamp;
   _suppressVelocity = NO;
   for (auto& kv : _slotViews) {
     kv.second.appliedTargetPt = NAN;
@@ -1169,7 +1339,7 @@ struct IosSlotRecord {
     int32_t firstPassUnreadyCount = 0;
 
     for (int32_t s = 0; s < slotCount; ++s) {
-      if (_metaBuf[static_cast<size_t>(s) * 3] == 0) {
+      if (_metaBuf[static_cast<size_t>(s) * 4] == 0) {
         seenGens[static_cast<size_t>(s)] = 0;
         continue;
       }
@@ -1178,8 +1348,8 @@ struct IosSlotRecord {
         firstPassUnreadyCount++;
         continue;
       }
-      const uint32_t expectedGen = static_cast<uint32_t>(_metaBuf[static_cast<size_t>(s) * 3 + 1]);
-      const bool measures = _metaBuf[static_cast<size_t>(s) * 3 + 2] != 0;
+      const uint32_t expectedGen = static_cast<uint32_t>(_metaBuf[static_cast<size_t>(s) * 4 + 1]);
+      const bool measures = _metaBuf[static_cast<size_t>(s) * 4 + 2] != 0;
       const bool needsInitialMeasure =
           measures && it->second.lastMeasuredGen != expectedGen && it->second.zeroMeasureFrames < 10;
       if (!fullPass && it->second.appliedGen == expectedGen && !needsInitialMeasure) {
@@ -1255,8 +1425,14 @@ struct IosSlotRecord {
             else pt.y = desired;
             _lastOffset = desired;
             _lastHandledOffset = desired;
+            if (desired != cur) {
+              _blankPacer.translate(desired - cur);
+            }
             _suppressVelocity = YES;
+            const BOOL prevClamp = _inBlankPaceClamp;
+            _inBlankPaceClamp = YES;
             sv.contentOffset = pt;
+            _inBlankPaceClamp = prevClamp;
             _suppressVelocity = NO;
           }
         }
@@ -1311,34 +1487,34 @@ struct IosSlotRecord {
     const double scrollPt = sv != nil ? (_horizontal ? sv.contentOffset.x : sv.contentOffset.y) : 0.0;
     const double vpPt = sv != nil ? (_horizontal ? sv.bounds.size.width : sv.bounds.size.height) : 0.0;
     int32_t awaitingCount = 0;
-    double committedMin = 1e30;
-    double committedMax = -1e30;
-    BOOL anyCommitted = NO;
-    BOOL pendingLeading = NO;
+    const bool trackBlankBoundary = _preventBlankingMaxHoldMs > 0.0 && !_templateEngine.isActive;
+    if (trackBlankBoundary) {
+      _committedSpans.clear();
+    }
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     for (int32_t s = 0; s < slotCount; ++s) {
-      const int32_t activeMeta = _metaBuf[static_cast<size_t>(s) * 3];
+      const int32_t activeMeta = _metaBuf[static_cast<size_t>(s) * 4];
       const bool active = (activeMeta & 1) != 0;
       const bool inPlaceUpdate = (activeMeta & 2) != 0;
       auto it = _slotViews.find(s);
       if (it == _slotViews.end()) {
         if (active) {
           awaitingCount++;
-          pendingLeading = YES;
         }
         continue;
       }
-      const uint32_t expectedGen = static_cast<uint32_t>(_metaBuf[static_cast<size_t>(s) * 3 + 1]);
+      const uint32_t expectedGen = static_cast<uint32_t>(_metaBuf[static_cast<size_t>(s) * 4 + 1]);
       if (!fullPass && !layoutChanged && active && it->second.appliedGen == expectedGen &&
           it->second.appliedVisible == 1 && std::abs(_mvcpMomentumShift) < 0.25) {
-        if (_preventBlankingMaxHoldMs > 0.0) {
-          const double slotOff = _offsetsBuf[static_cast<size_t>(s)] - _mvcpMomentumShift;
-          const double slotSz = it->second.lastMeasuredSize > 0.0 ? it->second.lastMeasuredSize : 0.0;
-          committedMin = std::min(committedMin, slotOff);
-          committedMax = std::max(committedMax, slotOff + slotSz);
-          anyCommitted = YES;
+        if (trackBlankBoundary) {
+          const int32_t itemIdx = _metaBuf[static_cast<size_t>(s) * 4 + 3];
+          if (itemIdx >= 0) {
+            const double slotOff = _offsetsBuf[static_cast<size_t>(s)] - _mvcpMomentumShift;
+            const double slotSz = it->second.lastMeasuredSize > 0.0 ? it->second.lastMeasuredSize : 0.0;
+            _committedSpans.push_back(CommittedSlotSpan{slotOff, slotOff + slotSz, itemIdx});
+          }
         }
         continue;
       }
@@ -1346,7 +1522,6 @@ struct IosSlotRecord {
       if (view == nil) {
         if (active) {
           awaitingCount++;
-          pendingLeading = YES;
         }
         continue;
       }
@@ -1392,10 +1567,9 @@ struct IosSlotRecord {
           it->second.appliedVisible = 0;
         }
         awaitingCount++;
-        pendingLeading = YES;
         continue;
       }
-      const bool measures = _metaBuf[static_cast<size_t>(s) * 3 + 2] != 0;
+      const bool measures = _metaBuf[static_cast<size_t>(s) * 4 + 2] != 0;
       const double curSize = _horizontal ? view.bounds.size.width : view.bounds.size.height;
       const bool awaitingFirstMeasure =
           measures && it->second.lastMeasuredGen != seenGen && it->second.hideWaitFrames < 4;
@@ -1435,26 +1609,23 @@ struct IosSlotRecord {
         if (view.accessibilityElementsHidden) view.accessibilityElementsHidden = NO;
         it->second.appliedVisible = 1;
       }
-      if (_preventBlankingMaxHoldMs > 0.0) {
-        const double slotSz =
-            curSize > 0.0 ? curSize : (it->second.lastMeasuredSize > 0.0 ? it->second.lastMeasuredSize : 0.0);
-        committedMin = std::min(committedMin, target);
-        committedMax = std::max(committedMax, target + slotSz);
-        anyCommitted = YES;
+      if (trackBlankBoundary) {
+        const int32_t itemIdx = _metaBuf[static_cast<size_t>(s) * 4 + 3];
+        if (itemIdx >= 0) {
+          const double slotSz =
+              curSize > 0.0 ? curSize : (it->second.lastMeasuredSize > 0.0 ? it->second.lastMeasuredSize : 0.0);
+          _committedSpans.push_back(CommittedSlotSpan{target, target + slotSz, itemIdx});
+        }
       }
     }
     [self applyStickyIndex:stickyIndex translate:stickyTrans];
     [CATransaction commit];
 
-    if (_preventBlankingMaxHoldMs > 0.0 && anyCommitted) {
-      _hasCommittedExtent = YES;
-      _committedMinPt = committedMin;
-      _committedMaxPt = committedMax;
-      _hasPendingLeadingRebind = pendingLeading;
-      if (!pendingLeading) _blankHoldStartTime = 0.0;
-    } else if (_preventBlankingMaxHoldMs <= 0.0) {
-      _hasCommittedExtent = NO;
-      _hasPendingLeadingRebind = NO;
+    if (trackBlankBoundary) {
+      _committedTotalSizePt = totalSize;
+    } else {
+      _committedSpans.clear();
+      _committedTotalSizePt = 0.0;
     }
 
     _pendingAwaitingGenCount = awaitingCount;
@@ -1638,11 +1809,12 @@ void HybridNitroListNativeHost::setRenderOptions(double hostId, bool hideItemsUn
   NLHostSessionObjC* session = findIosHost(static_cast<int32_t>(hostId));
   if (session == nil) return;
   const double clampedHold =
-      std::isfinite(preventBlankingMaxHoldMs) ? std::clamp(preventBlankingMaxHoldMs, 0.0, 120.0) : 0.0;
+      std::isfinite(preventBlankingMaxHoldMs) ? std::clamp(preventBlankingMaxHoldMs, 0.0, 250.0) : 0.0;
   dispatch_async(dispatch_get_main_queue(), ^{
     if (session.detached) return;
     session.hideItemsUntilMeasured = hideItemsUntilMeasured ? YES : NO;
     session.preventBlankingMaxHoldMs = clampedHold;
+    [session updateScrollGateAttachment];
   });
 }
 

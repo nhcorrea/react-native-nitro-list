@@ -334,7 +334,7 @@ static void testSlotPoolAndEngineRegistryNativeFlow() {
   assert(mvcpRes.mvcpDeltaDp > 50.0);
 
   double offsetsOut[64];
-  int32_t metaOut[64 * 3];
+  int32_t metaOut[64 * 4];
   double totalOut = 0.0;
   int32_t stickyOut = -1;
   double stickyTransOut = 0.0;
@@ -358,7 +358,7 @@ static void testSlotPoolAndEngineRegistryNativeFlow() {
       empty, empty, empty, remapBuf);
   const double expectedShift = engine.getItemOffset(prevAnchor + 5) - anchorOffsetBefore;
   double tinyOffsets[2];
-  int32_t tinyMeta[2 * 3];
+  int32_t tinyMeta[2 * 4];
   double tinyPending = -1.0;
   int32_t tinyNeed = state->readSlotTransforms(
       tinyOffsets, tinyMeta, 2, totalOut, stickyOut, stickyTransOut, &tinyPending);
@@ -481,7 +481,7 @@ static void testSlotPoolInPlaceUpdateFlag() {
   }
 
   double offsetsOut[64];
-  int32_t metaOut[64 * 3];
+  int32_t metaOut[64 * 4];
   double totalOut = 0.0;
   int32_t stickyOut = -1;
   double stickyTransOut = 0.0;
@@ -490,7 +490,8 @@ static void testSlotPoolInPlaceUpdateFlag() {
       offsetsOut, metaOut, 64, totalOut, stickyOut, stickyTransOut);
   assert(nSlots == init.slotCount);
   for (int32_t s = 0; s < nSlots; ++s) {
-    assert(metaOut[s * 3 + 0] == 1);
+    assert(metaOut[s * 4 + 0] == 1);
+    assert(metaOut[s * 4 + 3] >= 0);
   }
 
   engine.updateData(doubles({1, 100, 100, 100, 0, 1, 0, 0, 2, 0, -1, 0, 0, 0, 0, 0, 0}),
@@ -501,7 +502,7 @@ static void testSlotPoolInPlaceUpdateFlag() {
       offsetsOut, metaOut, 64, totalOut, stickyOut, stickyTransOut);
   assert(nAfterInPlace == nSlots);
   for (int32_t s = 0; s < nAfterInPlace; ++s) {
-    assert(metaOut[s * 3 + 0] == 3);
+    assert(metaOut[s * 4 + 0] == 3);
   }
 
   const int32_t slot0Id[1] = {0};
@@ -516,20 +517,20 @@ static void testSlotPoolInPlaceUpdateFlag() {
   state->onNativeSlotSizes(slot0Id, slot0Size, freshGen, 1, false);
   state->readSlotTransforms(offsetsOut, metaOut, 64, totalOut, stickyOut, stickyTransOut);
   assert(metaOut[0] == 1);
-  assert(metaOut[3] == 3);
+  assert(metaOut[4] == 3);
 
-  const uint32_t slot1Gen = static_cast<uint32_t>(metaOut[3 + 1]);
+  const uint32_t slot1Gen = static_cast<uint32_t>(metaOut[4 + 1]);
   state->markSlotCommitted(1, slot1Gen);
   state->readSlotTransforms(offsetsOut, metaOut, 64, totalOut, stickyOut, stickyTransOut);
-  assert(metaOut[3] == 1);
+  assert(metaOut[4] == 1);
 
   state->onNativeScroll(5000.0, 0.0, 0, true, deltas);
   int32_t nScrolled = state->readSlotTransforms(
       offsetsOut, metaOut, 64, totalOut, stickyOut, stickyTransOut);
   int activeAfterScroll = 0;
   for (int32_t s = 0; s < nScrolled; ++s) {
-    assert(metaOut[s * 3 + 0] == 0 || metaOut[s * 3 + 0] == 1);
-    if (metaOut[s * 3 + 0] == 1) ++activeAfterScroll;
+    assert(metaOut[s * 4 + 0] == 0 || metaOut[s * 4 + 0] == 1);
+    if (metaOut[s * 4 + 0] == 1) ++activeAfterScroll;
   }
   assert(activeAfterScroll > 0);
 
@@ -539,7 +540,7 @@ static void testSlotPoolInPlaceUpdateFlag() {
   state->readSlotTransforms(offsetsOut, metaOut, 64, totalOut, stickyOut, stickyTransOut);
   bool sawInPlaceBeforeReset = false;
   for (int32_t s = 0; s < nScrolled; ++s) {
-    if (metaOut[s * 3 + 0] == 3) sawInPlaceBeforeReset = true;
+    if (metaOut[s * 4 + 0] == 3) sawInPlaceBeforeReset = true;
   }
   assert(sawInPlaceBeforeReset);
 
@@ -549,7 +550,7 @@ static void testSlotPoolInPlaceUpdateFlag() {
   int32_t nReset = state->readSlotTransforms(
       offsetsOut, metaOut, 64, totalOut, stickyOut, stickyTransOut);
   for (int32_t s = 0; s < nReset; ++s) {
-    assert(metaOut[s * 3 + 0] != 3);
+    assert(metaOut[s * 4 + 0] != 3);
   }
 
   engine.updateData(doubles({1, 100, 100, 100, 0, 1, 0, 0, 5, 0, -1, 0, 0, 0, 0, 0, 0}),
@@ -760,7 +761,7 @@ int main() {
     alignState->updateHostGeometry(0.0, 0.0);
 
     double offs[32];
-    int32_t meta[32 * 3];
+    int32_t meta[32 * 4];
     double totalOut = 0.0;
     int32_t stickyOut = -1;
     double stickyTransOut = 0.0;

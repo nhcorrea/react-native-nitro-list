@@ -2,7 +2,9 @@
 
 #include <jni.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -149,13 +151,13 @@ Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeReadTransforms(
 
   const int32_t cap = std::min<int32_t>(
       static_cast<int32_t>(maxSlots),
-      std::min<int32_t>(env->GetArrayLength(outOffsetsDp), env->GetArrayLength(outMeta) / 3));
+      std::min<int32_t>(env->GetArrayLength(outOffsetsDp), env->GetArrayLength(outMeta) / 4));
   if (cap <= 0) return 0;
 
   thread_local std::vector<double> offsets;
   thread_local std::vector<int32_t> meta;
   offsets.resize(static_cast<size_t>(cap));
-  meta.resize(static_cast<size_t>(cap) * 3);
+  meta.resize(static_cast<size_t>(cap) * 4);
   double totalSizeDp = 0.0;
   int32_t stickyIndex = -1;
   double stickyTranslateYDp = 0.0;
@@ -168,7 +170,7 @@ Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeReadTransforms(
   const int32_t copied = std::min(count, cap);
   if (copied > 0) {
     env->SetDoubleArrayRegion(outOffsetsDp, 0, copied, reinterpret_cast<const jdouble*>(offsets.data()));
-    env->SetIntArrayRegion(outMeta, 0, copied * 3, reinterpret_cast<const jint*>(meta.data()));
+    env->SetIntArrayRegion(outMeta, 0, copied * 4, reinterpret_cast<const jint*>(meta.data()));
   }
   if (outHeader != nullptr && env->GetArrayLength(outHeader) >= 4) {
     jdouble header[4] = {
@@ -272,6 +274,77 @@ Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeIsPrewarmActive(
     jlong engineId) {
   auto state = EngineRegistry::instance().find(static_cast<int64_t>(engineId));
   return (state != nullptr && state->isJsPrewarmActive()) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jdouble JNICALL
+Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeEvaluateBlankingGate(
+    JNIEnv* env,
+    jobject,
+    jlong engineId,
+    jdoubleArray startsDp,
+    jdoubleArray endsDp,
+    jintArray indices,
+    jint spanCount,
+    jdouble currentDp,
+    jdouble proposedDp,
+    jdouble viewportDp,
+    jdouble density,
+    jdouble nowSec,
+    jdouble maxHoldMs,
+    jdouble refreshRateHz) {
+  auto state = EngineRegistry::instance().find(static_cast<int64_t>(engineId));
+  if (state == nullptr || startsDp == nullptr || endsDp == nullptr || indices == nullptr ||
+      spanCount <= 0) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+  const int32_t n = std::min<int32_t>(
+      static_cast<int32_t>(spanCount),
+      std::min<int32_t>(env->GetArrayLength(indices),
+                        std::min<int32_t>(env->GetArrayLength(startsDp),
+                                          env->GetArrayLength(endsDp))));
+  if (n <= 0) return std::numeric_limits<double>::quiet_NaN();
+
+  thread_local std::vector<double> startsBuf;
+  thread_local std::vector<double> endsBuf;
+  thread_local std::vector<int32_t> indicesBuf;
+  startsBuf.resize(static_cast<size_t>(n));
+  endsBuf.resize(static_cast<size_t>(n));
+  indicesBuf.resize(static_cast<size_t>(n));
+  env->GetDoubleArrayRegion(startsDp, 0, n, reinterpret_cast<jdouble*>(startsBuf.data()));
+  env->GetDoubleArrayRegion(endsDp, 0, n, reinterpret_cast<jdouble*>(endsBuf.data()));
+  env->GetIntArrayRegion(indices, 0, n, reinterpret_cast<jint*>(indicesBuf.data()));
+
+  const auto decision = state->evaluateBlankingGate(
+      startsBuf.data(), endsBuf.data(), indicesBuf.data(), n,
+      static_cast<double>(currentDp), static_cast<double>(proposedDp),
+      static_cast<double>(viewportDp), static_cast<double>(density),
+      static_cast<double>(nowSec), static_cast<double>(maxHoldMs),
+      static_cast<double>(refreshRateHz));
+  return decision.shouldClamp ? static_cast<jdouble>(decision.clampedOffsetDp)
+                              : std::numeric_limits<double>::quiet_NaN();
+}
+
+JNIEXPORT void JNICALL
+Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeResetBlankingGate(
+    JNIEnv*,
+    jobject,
+    jlong engineId) {
+  auto state = EngineRegistry::instance().find(static_cast<int64_t>(engineId));
+  if (state != nullptr) {
+    state->resetBlankingGate();
+  }
+}
+
+JNIEXPORT void JNICALL
+Java_com_margelo_nitro_nitrolist_NativeHostBridge_nativeTranslateBlankingGate(
+    JNIEnv*,
+    jobject,
+    jlong engineId,
+    jdouble deltaDp) {
+  auto state = EngineRegistry::instance().find(static_cast<int64_t>(engineId));
+  if (state != nullptr) {
+    state->translateBlankingGate(static_cast<double>(deltaDp));
+  }
 }
 
 JNIEXPORT jint JNICALL
