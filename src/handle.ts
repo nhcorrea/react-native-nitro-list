@@ -45,6 +45,7 @@ export interface HandleCtx<T> {
   cancelFlingPrewarm: () => void;
   setPrewarmRangeTracked: (next: RangeState | null) => void;
   scrollToAbsoluteOffset: (offset: number, animated: boolean) => number;
+  scrollToOffsetImpl: (params: NitroListScrollToOffsetParams) => Promise<void>;
   scrollToIndexPrecisely: (params: NitroListScrollToIndexParams) => Promise<void>;
   scrollToEndPrecisely: (animated: boolean) => Promise<void>;
   scrollIndexIntoViewImpl: (
@@ -58,19 +59,7 @@ export interface HandleCtx<T> {
 export function createNitroListHandle<T>(ctx: HandleCtx<T>): NitroListHandle {
   return {
     scrollToOffset({offset, animated = false}: NitroListScrollToOffsetParams) {
-      const commandId = ctx.beginScrollCommand();
-      ctx.isPrewarmingRangeRef.current = false;
-      ctx.lastPrewarmRangeRef.current = null;
-      ctx.cancelFlingPrewarm();
-      ctx.setPrewarmRangeTracked(null);
-      ctx.scrollToAbsoluteOffset(offset, animated);
-      const promise = ctx.trackScrollCommand(commandId);
-      if (animated) {
-        ctx.animatedScrollResolverRef.current = () => ctx.resolveScrollCommand(commandId);
-      } else {
-        requestAnimationFrame(() => ctx.resolveScrollCommand(commandId));
-      }
-      return promise;
+      return ctx.scrollToOffsetImpl({offset, animated});
     },
     scrollToIndex({
       index,

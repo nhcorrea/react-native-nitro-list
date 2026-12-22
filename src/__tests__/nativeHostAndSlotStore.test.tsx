@@ -299,6 +299,64 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     expect(mounted.lastScrollTop()).toBeGreaterThan(3000);
   });
 
+  it('prewarms destination window before distant animated scrollToOffset and scrollToIndex on native host', async () => {
+    const mounted = renderNitroList({
+      data: makeItems(300),
+      recycleItems: true,
+      estimatedItemSize: 80,
+      keyExtractor: itemKey,
+      renderItem: ({item}) => <Text>{item}</Text>,
+    });
+    harness = mounted;
+    mounted.layout(360, 640);
+    await mounted.settle(50);
+
+    const mirror = getLastMirror()!;
+    const origSync = Array.from(getMockNativeHostSessionsForTests().values())[0];
+    expect(origSync).toBeDefined();
+
+    // Short animated scrollToOffset stays synchronous and immediate (no approach jump).
+    mounted.scrollCommands.length = 0;
+    await act(async () => {
+      void mounted.handle.scrollToOffset({offset: 1200, animated: true});
+    });
+    await mounted.settle(0);
+    expect(mounted.scrollCommands).toEqual([{y: 1200, animated: true}]);
+    await mounted.settle(600);
+
+    // Distant animated scrollToOffset (> 3 * 640 = 1920): prewarm -> approach(false) -> final(true).
+    mounted.scrollCommands.length = 0;
+    mirror.callLog.length = 0;
+    let distantOffsetPromise: Promise<void> | undefined;
+    await act(async () => {
+      distantOffsetPromise = mounted.handle.scrollToOffset({offset: 10000, animated: true});
+    });
+    await mounted.settle(0);
+    // Prewarm reconcile ran synchronously before jumping to approach.
+    expect(mirror.callLog).toContain('reconcileSlots');
+    expect(mounted.scrollCommands).toHaveLength(0);
+    await mounted.settle(400);
+    const approachOffset = 10000 - 2 * 640;
+    expect(mounted.scrollCommands[0]).toEqual({y: approachOffset, animated: false});
+    expect(mounted.scrollCommands[1]).toEqual({y: 10000, animated: true});
+    await mounted.settle(1000);
+    await distantOffsetPromise;
+
+    // Distant animated scrollToIndex back toward 0 (> 3 * 640): prewarm -> approach(false) -> final(true).
+    mounted.scrollCommands.length = 0;
+    mirror.callLog.length = 0;
+    let distantIndexPromise: Promise<void> | undefined;
+    await act(async () => {
+      distantIndexPromise = mounted.handle.scrollToIndex({index: 0, animated: true});
+    });
+    await mounted.settle(400);
+    expect(mirror.callLog).toContain('reconcileSlots');
+    expect(mounted.scrollCommands[0]).toEqual({y: 2 * 640, animated: false});
+    expect(mounted.scrollCommands[1]).toEqual({y: 0, animated: true});
+    await mounted.settle(1000);
+    await distantIndexPromise;
+  });
+
   it('mounts zero-parent-rerender delta slots with 1 View per cell and silences JS scroll when no onScroll prop', async () => {
     const renderCalls = new Map<number, number>();
     const items = makeItems(100);

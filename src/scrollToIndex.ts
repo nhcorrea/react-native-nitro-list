@@ -2,7 +2,7 @@ import {PixelRatio, Platform} from 'react-native';
 
 import {NitroListDevFlags} from './devFlags';
 import {NITRO_LIST_PERF_COMPILED, NitroListPerfMonitor} from './PerfMonitor';
-import {interpolateOffset, waitForLayoutPass} from './scrollCommands';
+import {interpolateOffset, waitForLayoutPass, waitForNextFrame} from './scrollCommands';
 
 export const SCROLL_TO_INDEX_STEPS = 1;
 export const SCROLL_TO_INDEX_BUFFER_MULTIPLIER = 2;
@@ -69,6 +69,7 @@ export interface ScrollToIndexCtx {
   releaseEstimateFreeze: () => void;
   releaseGestureEstimates: () => void;
   isEngineAttached: () => boolean;
+  isNativeHostActive: () => boolean;
   countUnmeasured: (from: number, to: number) => number;
 }
 
@@ -83,6 +84,7 @@ export interface ScrollToIndexApi {
   computeStartScrollOffset: (finalOffset: number, lastAbsoluteScrollOffset: number) => number;
   converge: (params: ScrollToIndexParams, releaseEstimates?: () => void) => Promise<void>;
   precisely: (params: ScrollToIndexParams) => Promise<void>;
+  toOffset: (params: {offset: number; animated?: boolean}) => Promise<void>;
   toEnd: (animated: boolean) => Promise<void>;
   followEnd: (animated: boolean) => Promise<void>;
 }
@@ -186,15 +188,52 @@ export function createScrollToIndex(ctx: ScrollToIndexCtx): ScrollToIndexApi {
           return {approach, start, end: Math.max(start, ctx.indexAtOffset(bottom))};
         };
         let plan = approachRange(finalOffset);
-        ctx.setPrewarmRangeTracked({start: plan.start, end: plan.end, layoutVersion: ctx.lastSeenLayoutVersionRef.current});
-        await ctx.waitForLayoutSettle(devTrace);
-        if (superseded()) return;
-        devMark('approach');
-        finalOffset = destination() ?? finalOffset;
-        plan = approachRange(finalOffset);
-        ctx.setPrewarmRangeTracked({start: plan.start, end: plan.end, layoutVersion: ctx.lastSeenLayoutVersionRef.current});
+        ctx.isPrewarmingRangeRef.current = true;
+        try {
+          ctx.prewarmFocusRef.current = {
+            focus: {start: plan.start, end: plan.end},
+            direction: finalOffset >= from ? 1 : -1,
+            targetIndex: index,
+          };
+          prewarmRenderWindow(plan.approach);
+          ctx.setPrewarmRangeTracked({
+            start: plan.start,
+            end: plan.end,
+            layoutVersion: ctx.lastSeenLayoutVersionRef.current,
+          });
+          await ctx.waitForLayoutSettle(devTrace);
+          if (superseded()) return;
+          devMark('approach');
+          finalOffset = destination() ?? finalOffset;
+          const nextPlan = approachRange(finalOffset);
+          if (
+            nextPlan.start !== plan.start ||
+            nextPlan.end !== plan.end ||
+            Math.abs(nextPlan.approach - plan.approach) > SCROLL_TO_INDEX_TARGET_EPSILON
+          ) {
+            plan = nextPlan;
+            ctx.prewarmFocusRef.current = {
+              focus: {start: plan.start, end: plan.end},
+              direction: finalOffset >= from ? 1 : -1,
+              targetIndex: index,
+            };
+            prewarmRenderWindow(plan.approach);
+            ctx.setPrewarmRangeTracked({
+              start: plan.start,
+              end: plan.end,
+              layoutVersion: ctx.lastSeenLayoutVersionRef.current,
+            });
+            await waitForNextFrame();
+            if (superseded()) return;
+          }
+        } finally {
+          if (commandId === ctx.scrollCommandIdRef.current) {
+            ctx.isPrewarmingRangeRef.current = false;
+            ctx.prewarmFocusRef.current = null;
+          }
+        }
         ctx.scrollToAbsoluteOffset(plan.approach, false);
-        await waitForLayoutPass();
+        await waitForNextFrame();
         if (superseded()) return;
       } else if (viewportH > 0) {
         const destEngineTop = finalOffset - ctx.effectivePaddingStartRef.current;
@@ -422,12 +461,92 @@ export function createScrollToIndex(ctx: ScrollToIndexCtx): ScrollToIndexApi {
     return toEnd(animated);
   };
 
+  const toOffset = ({
+    offset,
+    animated = false,
+  }: {
+    offset: number;
+    animated?: boolean;
+  }): Promise<void> => {
+    const commandId = ctx.beginScrollCommand();
+    const target = ctx.clampScrollOffset(offset);
+    const viewportH = ctx.mainViewportRef.current;
+    const from = ctx.lastScrollOffsetRef.current;
+    const approachSpan = SCROLL_TO_INDEX_APPROACH_VIEWPORTS * viewportH;
+    const isDistantAnimated =
+      animated &&
+      ctx.isNativeHostActive() &&
+      viewportH > 0 &&
+      Math.abs(target - from) > approachSpan + viewportH;
+
+    ctx.isPrewarmingRangeRef.current = false;
+    ctx.lastPrewarmRangeRef.current = null;
+    ctx.cancelFlingPrewarm();
+    ctx.setPrewarmRangeTracked(null);
+
+    if (!isDistantAnimated) {
+      ctx.scrollToAbsoluteOffset(offset, animated);
+      const promise = ctx.trackScrollCommand(commandId);
+      if (animated) {
+        ctx.animatedScrollResolverRef.current = () => ctx.resolveScrollCommand(commandId);
+      } else {
+        requestAnimationFrame(() => ctx.resolveScrollCommand(commandId));
+      }
+      return promise;
+    }
+
+    const superseded = (): boolean =>
+      commandId !== ctx.scrollCommandIdRef.current || !ctx.isEngineAttached();
+    const promise = ctx.trackScrollCommand(commandId);
+    const approach = ctx.clampScrollOffset(target - Math.sign(target - from) * approachSpan);
+    const top = Math.min(approach, target) - ctx.effectivePaddingStartRef.current;
+    const bottom = Math.max(approach, target) + viewportH - ctx.effectivePaddingStartRef.current;
+    const start = ctx.indexAtOffset(Math.max(0, top));
+    const end = Math.max(start, ctx.indexAtOffset(bottom));
+    const destIdx = ctx.indexAtOffset(Math.max(0, target - ctx.effectivePaddingStartRef.current));
+    const direction: 1 | -1 = target >= from ? 1 : -1;
+
+    const run = async (): Promise<void> => {
+      try {
+        ctx.isPrewarmingRangeRef.current = true;
+        ctx.prewarmFocusRef.current = {
+          focus: {start, end},
+          direction,
+          targetIndex: destIdx,
+        };
+        prewarmRenderWindow(approach);
+        ctx.setPrewarmRangeTracked({
+          start,
+          end,
+          layoutVersion: ctx.lastSeenLayoutVersionRef.current,
+        });
+        await ctx.waitForLayoutSettle();
+        if (superseded()) return;
+      } finally {
+        if (commandId === ctx.scrollCommandIdRef.current) {
+          ctx.isPrewarmingRangeRef.current = false;
+          ctx.prewarmFocusRef.current = null;
+        }
+      }
+      if (superseded()) return;
+      ctx.scrollToAbsoluteOffset(approach, false);
+      await waitForNextFrame();
+      if (superseded()) return;
+      ctx.scrollToAbsoluteOffset(target, true);
+      ctx.animatedScrollResolverRef.current = () => ctx.resolveScrollCommand(commandId);
+    };
+
+    void run();
+    return promise;
+  };
+
   return {
     prewarmRenderWindow,
     computeIndexScrollOffset,
     computeStartScrollOffset,
     converge,
     precisely,
+    toOffset,
     toEnd,
     followEnd,
   };

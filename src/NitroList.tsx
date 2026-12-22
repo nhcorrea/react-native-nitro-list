@@ -3305,12 +3305,17 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       const commandId = scrollCommandIdRef.current;
       const isCurrent = () =>
         engineRef.current === engine && scrollCommandIdRef.current === commandId;
+      const nativeTemplate = nativeTemplateActiveRef.current;
       const nativeTail =
-        Platform.OS === 'ios' && nativeTemplateActiveRef.current &&
+        Platform.OS === 'ios' && nativeTemplate &&
         prewarmFocusRef.current?.targetIndex === itemCountRef.current - 1;
-      const waitForContainer = nativeTail ? waitForNextFrame : waitForLayoutPass;
-      if (!nativeTail) await waitForLayoutPass();
-      const deadline = Date.now() + 260;
+      const waitForContainer = nativeTemplate ? waitForNextFrame : waitForLayoutPass;
+      if (nativeTemplate) {
+        if (!nativeTail) await waitForNextFrame();
+      } else {
+        await waitForLayoutPass();
+      }
+      const deadline = Date.now() + (nativeTemplate ? 96 : 260);
       while (Date.now() < deadline && isCurrent()) {
         const total = engine.getTotalSize();
         if (Math.abs(total - store.get('containerSize')) > 0.5) {
@@ -3398,6 +3403,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       releaseEstimateFreeze,
       releaseGestureEstimates,
       isEngineAttached,
+      isNativeHostActive: () => nativeHostEligibleRef.current && nativeHostIdRef.current > 0,
       countUnmeasured,
     } satisfies ScrollToIndexCtx);
   });
@@ -4706,6 +4712,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       cancelFlingPrewarm,
       setPrewarmRangeTracked,
       scrollToAbsoluteOffset,
+      scrollToOffsetImpl: sti.toOffset,
       scrollToIndexPrecisely,
       scrollToEndPrecisely,
       scrollIndexIntoViewImpl,
