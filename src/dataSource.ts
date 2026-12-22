@@ -1,3 +1,4 @@
+import {useMemo, useRef, type DependencyList} from 'react';
 import {nativeInt32Array} from './nativeBuffers';
 
 export const MUTATION_OP_SPLICE = 1;
@@ -42,8 +43,25 @@ export interface NitroListDataSource<ItemT> {
   getLength(): number;
   getItem(index: number): ItemT | undefined;
   getKey(index: number): string;
+  getIndex?(key: string): number | undefined;
   getRevision(): number;
   subscribe(listener: (batch: DataSourceMutationBatch) => void): () => void;
+}
+
+export interface NitroListDataSourceOptions<ItemT> {
+  getLength(): number;
+  getItem(index: number): ItemT | undefined;
+  getKey(index: number): string;
+  getIndex?(key: string): number | undefined;
+}
+
+export interface MutableNitroListDataSource<ItemT> extends NitroListDataSource<ItemT> {
+  insert(index: number, count?: number): void;
+  remove(index: number, count?: number): void;
+  move(from: number, to: number, count?: number): void;
+  update(index: number, count?: number, layout?: 'preserve' | 'invalidate'): void;
+  reset(): void;
+  batch(fn: () => void): void;
 }
 
 export interface ValidatedDataSourceBatch {
@@ -366,4 +384,190 @@ export function detectFastArraySplice<T>(
     }
   }
   return null;
+}
+
+function simulateOperationsLength(
+  initialLength: number,
+  operations: readonly DataSourceOperation[],
+): {valid: boolean; sawReset: boolean; length: number} {
+  let simLen = initialLength;
+  let sawReset = false;
+  for (let i = 0; i < operations.length; i++) {
+    const op = operations[i];
+    if (op.type === 'reset') {
+      sawReset = true;
+      break;
+    }
+    if (op.type === 'splice') {
+      if (
+        !isNonNegInt(op.index) ||
+        !isNonNegInt(op.deleteCount) ||
+        !isNonNegInt(op.insertCount) ||
+        op.index > simLen ||
+        op.index + op.deleteCount > simLen
+      ) {
+        return {valid: false, sawReset: false, length: simLen};
+      }
+      simLen = simLen - op.deleteCount + op.insertCount;
+    } else if (op.type === 'move') {
+      if (
+        !isNonNegInt(op.from) ||
+        !isNonNegInt(op.to) ||
+        !isNonNegInt(op.count) ||
+        op.from + op.count > simLen ||
+        op.to > simLen - op.count
+      ) {
+        return {valid: false, sawReset: false, length: simLen};
+      }
+    } else if (op.type === 'update') {
+      if (
+        !isNonNegInt(op.index) ||
+        !isNonNegInt(op.count) ||
+        op.index + op.count > simLen ||
+        (op.layout !== 'preserve' && op.layout !== 'invalidate')
+      ) {
+        return {valid: false, sawReset: false, length: simLen};
+      }
+    }
+  }
+  return {valid: true, sawReset, length: simLen};
+}
+
+export function createDataSource<ItemT>(
+  options: NitroListDataSourceOptions<ItemT>,
+): MutableNitroListDataSource<ItemT> {
+  const listeners = new Set<(batch: DataSourceMutationBatch) => void>();
+  let revision = 0;
+  let lastLength = Math.max(0, Math.trunc(options.getLength()));
+  let batchDepth = 0;
+  let batchStartLength = lastLength;
+  let pendingOps: DataSourceOperation[] = [];
+
+  const emit = (
+    previousLength: number,
+    length: number,
+    operations: readonly DataSourceOperation[],
+  ): void => {
+    const previousRevision = revision;
+    revision += 1;
+    lastLength = length;
+    const payload: DataSourceMutationBatch = {
+      previousRevision,
+      revision,
+      previousLength,
+      length,
+      operations,
+    };
+    if (listeners.size === 0) return;
+    for (const listener of Array.from(listeners)) {
+      listener(payload);
+    }
+  };
+
+  const flush = (previousLength: number, ops: DataSourceOperation[]): void => {
+    if (ops.length === 0) return;
+    const actualLength = Math.max(0, Math.trunc(options.getLength()));
+    const sim = simulateOperationsLength(previousLength, ops);
+    if (sim.sawReset) {
+      emit(previousLength, actualLength, RESET_OPS);
+      return;
+    }
+    if (!sim.valid || sim.length !== actualLength) {
+      emit(previousLength, actualLength, RESET_OPS);
+      throw new RangeError(
+        `NitroList dataSource length mismatch: expected ${sim.length} after mutation, got ${actualLength}`,
+      );
+    }
+    emit(previousLength, actualLength, ops);
+  };
+
+  const enqueue = (op: DataSourceOperation): void => {
+    if (batchDepth > 0) {
+      pendingOps.push(op);
+      return;
+    }
+    flush(lastLength, [op]);
+  };
+
+  return {
+    getLength() {
+      return options.getLength();
+    },
+    getItem(index: number) {
+      return options.getItem(index);
+    },
+    getKey(index: number) {
+      return options.getKey(index);
+    },
+    getIndex: options.getIndex != null ? (key: string) => options.getIndex!(key) : undefined,
+    getRevision() {
+      return revision;
+    },
+    subscribe(listener: (batch: DataSourceMutationBatch) => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    insert(index: number, count = 1) {
+      enqueue({type: 'splice', index, deleteCount: 0, insertCount: count});
+    },
+    remove(index: number, count = 1) {
+      enqueue({type: 'splice', index, deleteCount: count, insertCount: 0});
+    },
+    move(from: number, to: number, count = 1) {
+      enqueue({type: 'move', from, to, count});
+    },
+    update(index: number, count = 1, layout: 'preserve' | 'invalidate' = 'invalidate') {
+      enqueue({type: 'update', index, count, layout});
+    },
+    reset() {
+      enqueue({type: 'reset'});
+    },
+    batch(fn: () => void) {
+      if (batchDepth === 0) {
+        batchStartLength = lastLength;
+        pendingOps = [];
+      }
+      batchDepth += 1;
+      let thrown: unknown;
+      let hasError = false;
+      try {
+        fn();
+      } catch (err) {
+        hasError = true;
+        thrown = err;
+      } finally {
+        batchDepth -= 1;
+      }
+      if (batchDepth === 0) {
+        const ops = pendingOps;
+        const startLen = batchStartLength;
+        pendingOps = [];
+        if (!hasError) {
+          flush(startLen, ops);
+        }
+      }
+      if (hasError) {
+        throw thrown;
+      }
+    },
+  };
+}
+
+export function useDataSource<ItemT>(
+  factory: () => NitroListDataSourceOptions<ItemT>,
+  deps: DependencyList = [],
+): MutableNitroListDataSource<ItemT> {
+  const optionsRef = useRef<NitroListDataSourceOptions<ItemT> | null>(null);
+  optionsRef.current = factory();
+  return useMemo(() => {
+    return createDataSource<ItemT>({
+      getLength: () => optionsRef.current!.getLength(),
+      getItem: (index) => optionsRef.current!.getItem(index),
+      getKey: (index) => optionsRef.current!.getKey(index),
+      getIndex: (key) => optionsRef.current!.getIndex?.(key),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
 }

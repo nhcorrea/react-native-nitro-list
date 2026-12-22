@@ -1,4 +1,5 @@
 export {NitroList} from './NitroList';
+export {createDataSource, useDataSource} from './dataSource';
 export {prefetchNitroListImages, cancelNitroListImagePrefetch} from './nativeHost';
 export {resolveNativeImageUri} from './nativeTemplate';
 export type {
@@ -32,10 +33,12 @@ export type {
 export type {
   DataSourceMutationBatch,
   DataSourceOperation,
+  MutableNitroListDataSource,
   NitroListAlwaysRenderConfig,
   NitroListAnchoredEndSpaceConfig,
   NitroListComponent,
   NitroListDataSource,
+  NitroListDataSourceOptions,
   NitroListHandle,
   NitroListImagePrefetchConfig,
   NitroListItemLayout,
@@ -50,10 +53,12 @@ export type {
   NitroListRenderScrollComponentProps,
   NitroListRenderTarget,
   NitroListScrollToIndexParams,
+  NitroListScrollToKeyParams,
   NitroListScrollToOffsetParams,
   NitroListStickyHeaderConfig,
   NitroListViewabilityConfig,
   NitroListViewToken,
+  NitroListVisibleAnchor,
   NitroListWindowSize,
 } from './NitroList';
 export type {NitroListRangeChangeEvent} from './NitroList';

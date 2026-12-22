@@ -162,7 +162,10 @@ function createSectionListHandle<ItemT, SectionT extends NitroSectionBase<ItemT>
   return {
     scrollToOffset: (params) => base().scrollToOffset(params),
     scrollToIndex: (params) => base().scrollToIndex(params),
+    scrollToKey: (params) => base().scrollToKey(params),
     scrollToEnd: (animated) => base().scrollToEnd(animated),
+    cancelScroll: () => base().cancelScroll(),
+    anchorVisibleContent: () => base().anchorVisibleContent(),
     getAbsoluteLastScrollOffset: () => base().getAbsoluteLastScrollOffset(),
     getItemOffset: (index) => base().getItemOffset(index),
     getItemSize: (index) => base().getItemSize(index),

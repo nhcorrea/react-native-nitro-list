@@ -30,7 +30,7 @@ export interface MeasurementCtx<T> {
     enabled: boolean;
     anchor: {index: number; key: string | null; offset: number} | null;
   }>;
-  mvcpResolvedRef: Ref<{size: boolean; data: boolean}>;
+  mvcpResolvedRef: Ref<{size: boolean; data: boolean; anchor?: 'start' | 'end'}>;
   isPrewarmingRangeRef: Ref<boolean>;
   measurementCtxRef: Ref<{
     items: ReadonlyArray<T>;
@@ -60,6 +60,7 @@ export interface MeasurementCtx<T> {
   applyMvcpCorrectionRef: Ref<(diff: number, allowFromStart?: boolean) => void>;
   invalidateLayoutCache: () => void;
   readItemOffset: (index: number) => number;
+  readItemSize: (index: number) => number;
 }
 
 export interface MeasurementApi {
@@ -124,6 +125,8 @@ export function createMeasurement<T>(ctx: MeasurementCtx<T>): MeasurementApi {
         mvcp.enabled && ctx.mvcpResolvedRef.current.size && !ctx.isPrewarmingRangeRef.current
           ? mvcp.anchor
           : null;
+      const anchorEnd = anchor != null && ctx.mvcpResolvedRef.current.anchor === 'end';
+      const anchorSizeBefore = anchorEnd ? ctx.readItemSize(anchor.index) : 0;
       const slab = ctx.layout.getSlab();
       const revision = ctx.dataRevisionRef.current;
       const alignPadBefore = ctx.alignPadRef.current;
@@ -155,12 +158,15 @@ export function createMeasurement<T>(ctx: MeasurementCtx<T>): MeasurementApi {
         }
         ctx.updateAlignPadRef.current();
         const deltaAlignPad = ctx.alignPadRef.current - alignPadBefore;
-        const physicalDelta = delta + deltaAlignPad;
+        const anchorSizeDelta = anchorEnd ? ctx.readItemSize(anchor.index) - anchorSizeBefore : 0;
+        const physicalDelta = delta + anchorSizeDelta + deltaAlignPad;
         if (anchor != null && Math.abs(physicalDelta) > MVCP_POSITION_EPSILON) {
           ctx.applyMvcpCorrectionRef.current(physicalDelta, deltaAlignPad < 0);
         }
         if (mvcp.enabled && mvcp.anchor != null) {
-          mvcp.anchor.offset = ctx.readItemOffset(mvcp.anchor.index);
+          mvcp.anchor.offset =
+            ctx.readItemOffset(mvcp.anchor.index) +
+            (ctx.mvcpResolvedRef.current.anchor === 'end' ? ctx.readItemSize(mvcp.anchor.index) : 0);
         }
         if (ctx.anchoredEndSpaceRef.current != null) {
           ctx.updateEndSpaceRef.current();

@@ -14,10 +14,18 @@ import type {NativeTemplateConfig, NativeTemplateFieldPatch} from './nativeTempl
 import type {
   DataSourceMutationBatch,
   DataSourceOperation,
+  MutableNitroListDataSource,
   NitroListDataSource,
+  NitroListDataSourceOptions,
 } from './dataSource';
 
-export type {DataSourceMutationBatch, DataSourceOperation, NitroListDataSource};
+export type {
+  DataSourceMutationBatch,
+  DataSourceOperation,
+  MutableNitroListDataSource,
+  NitroListDataSource,
+  NitroListDataSourceOptions,
+};
 
 
 export interface NitroListRangeChangeEvent {
@@ -50,6 +58,16 @@ export type NitroListScrollToIndexParams = {
   viewPositionFallback?: 'start' | 'end';
 };
 
+export type NitroListScrollToKeyParams = Omit<NitroListScrollToIndexParams, 'index'> & {
+  key: string;
+};
+
+export type NitroListVisibleAnchor = {
+  key: string;
+  index: number;
+  viewOffset: number;
+};
+
 export type NitroListItemLayout = {
   x: number;
   y: number;
@@ -65,7 +83,10 @@ export type NitroListWindowSize = {
 export type NitroListHandle = {
   scrollToOffset: (params: NitroListScrollToOffsetParams) => Promise<void>;
   scrollToIndex: (params: NitroListScrollToIndexParams) => Promise<void>;
+  scrollToKey: (params: NitroListScrollToKeyParams) => Promise<void>;
   scrollToEnd: (animated?: boolean) => Promise<void>;
+  cancelScroll: () => void;
+  anchorVisibleContent: () => NitroListVisibleAnchor | null;
   getAbsoluteLastScrollOffset: () => number;
   getItemOffset: (index: number) => number;
   getItemSize: (index: number) => number;
@@ -118,6 +139,7 @@ export interface NitroListStickyHeaderConfig {
 export interface NitroListMaintainVisibleContentPositionConfig<T> {
   data?: boolean;
   size?: boolean;
+  anchor?: 'start' | 'end';
   shouldRestorePosition?: (item: T, index: number) => boolean;
 }
 

@@ -44,7 +44,7 @@ export interface DataChangeCtx<T> {
     enabled: boolean;
     anchor: {index: number; key: string | null; offset: number} | null;
   }>;
-  mvcpResolvedRef: Ref<{size: boolean; data: boolean}>;
+  mvcpResolvedRef: Ref<{size: boolean; data: boolean; anchor?: 'start' | 'end'}>;
   applyMvcpCorrectionRef: Ref<(diff: number, allowFromStart?: boolean) => void>;
   alignPadRef?: Ref<number>;
   deferEdgeCheckRef?: Ref<boolean>;
@@ -65,6 +65,7 @@ export interface DataChangeCtx<T> {
   setPrewarmRangeTracked: (next: RangeState | null) => void;
   invalidateLayoutCache: () => void;
   readItemOffset: (index: number) => number;
+  readItemSize?: (index: number) => number;
   evaluateViewability: () => void;
 }
 
@@ -181,7 +182,9 @@ export function createDataChangeHandler<T>(ctx: DataChangeCtx<T>): () => void {
               resolvedAnchorIndex ?? findAnchorIndex(ctx.items, ctx.keyExtractor, anchorRequest);
             if (newIndex >= 0) {
               ctx.invalidateLayoutCache();
-              const offsetAfter = ctx.readItemOffset(newIndex);
+              const anchorEnd = ctx.mvcpResolvedRef.current.anchor === 'end';
+              const offsetAfter =
+                ctx.readItemOffset(newIndex) + (anchorEnd ? (ctx.readItemSize?.(newIndex) ?? 0) : 0);
               const engineDiff = offsetAfter - anchorOffsetBefore;
               const physicalDiff = engineDiff + deltaAlignPad;
               ctx.mvcpStateRef.current.anchor = {

@@ -3,8 +3,11 @@ import type {ScrollView} from 'react-native';
 import type {
   NitroListHandle,
   NitroListScrollToIndexParams,
+  NitroListScrollToKeyParams,
   NitroListScrollToOffsetParams,
+  NitroListVisibleAnchor,
 } from './NitroList';
+import type {NitroListDataSource} from './dataSource';
 import type {NativeTemplateFieldPatch} from './nativeTemplate';
 import type {NitroListEngine} from './NitroListEngine.nitro';
 import {NITRO_LIST_PERF_COMPILED, NitroListPerfMonitor} from './PerfMonitor';
@@ -16,6 +19,7 @@ type RangeState = {start: number; end: number; layoutVersion: number};
 
 export interface HandleCtx<T> {
   items: ReadonlyArray<T>;
+  dataSource?: NitroListDataSource<T> | null;
   itemCount: number;
   keyExtractor?: (item: T, index: number) => string;
   effectivePaddingStartRef: Ref<number>;
@@ -48,6 +52,8 @@ export interface HandleCtx<T> {
   scrollToOffsetImpl: (params: NitroListScrollToOffsetParams) => Promise<void>;
   scrollToIndexPrecisely: (params: NitroListScrollToIndexParams) => Promise<void>;
   scrollToEndPrecisely: (animated: boolean) => Promise<void>;
+  cancelScrollImpl: () => void;
+  anchorVisibleContentImpl: () => NitroListVisibleAnchor | null;
   scrollIndexIntoViewImpl: (
     index: number,
     animated: boolean,
@@ -75,6 +81,46 @@ export function createNitroListHandle<T>(ctx: HandleCtx<T>): NitroListHandle {
         viewOffset,
         viewPositionFallback,
       });
+    },
+    scrollToKey({
+      key,
+      animated = false,
+      viewPosition = 0,
+      viewOffset = 0,
+      viewPositionFallback,
+    }: NitroListScrollToKeyParams) {
+      let index = -1;
+      const lookup = ctx.dataSource?.getIndex?.(key);
+      if (typeof lookup === 'number' && Number.isInteger(lookup) && lookup >= 0 && lookup < ctx.itemCount) {
+        index = lookup;
+      } else {
+        for (let i = 0; i < ctx.itemCount; i++) {
+          const itemKey =
+            ctx.dataSource != null
+              ? ctx.dataSource.getKey(i)
+              : ctx.keyExtractor != null
+                ? ctx.keyExtractor(ctx.items[i], i)
+                : String(i);
+          if (itemKey === key) {
+            index = i;
+            break;
+          }
+        }
+      }
+      if (index < 0) return Promise.resolve();
+      return ctx.scrollToIndexPrecisely({
+        index,
+        animated,
+        viewPosition,
+        viewOffset,
+        viewPositionFallback,
+      });
+    },
+    cancelScroll() {
+      ctx.cancelScrollImpl();
+    },
+    anchorVisibleContent() {
+      return ctx.anchorVisibleContentImpl();
     },
     scrollToEnd(animated = false) {
       ctx.isPrewarmingRangeRef.current = false;

@@ -86,6 +86,7 @@ struct EngineCoreState {
 
   bool mvcpEnabled = false;
   bool mvcpDataEnabled = true;
+  bool mvcpAnchorEnd = false;
   int32_t mvcpAnchorIndex = -1;
   double mvcpAnchorOffsetDp = 0.0;
   double pendingExternalMvcpShiftDp = 0.0;
@@ -147,6 +148,10 @@ struct EngineCoreState {
     return StickyState{activeIdx, translate};
   }
 
+  double mvcpAnchorEdgeLocked(int32_t index) {
+    return mvcpAnchorEnd ? (core.getOffset(index) + core.getSize(index)) : core.getOffset(index);
+  }
+
   void captureMvcpAnchorLocked(double engineOffsetDp) {
     if (!mvcpEnabled || itemCount <= 0) {
       mvcpAnchorIndex = -1;
@@ -154,9 +159,10 @@ struct EngineCoreState {
     }
     const double clamped = std::max(0.0, engineOffsetDp);
     const auto range = core.getEngagedRange(clamped, std::max(1.0, mainViewportLocked()), 0.0);
-    if (range.start >= 0 && range.start < itemCount) {
-      mvcpAnchorIndex = range.start;
-      mvcpAnchorOffsetDp = core.getOffset(range.start);
+    const int32_t picked = mvcpAnchorEnd ? range.end : range.start;
+    if (picked >= 0 && picked < itemCount) {
+      mvcpAnchorIndex = picked;
+      mvcpAnchorOffsetDp = mvcpAnchorEdgeLocked(picked);
     }
   }
 
@@ -341,11 +347,22 @@ struct EngineCoreState {
     if (pairCount > 0) {
       if (applyMvcp && mvcpEnabled && !jsPrewarmActive && mvcpAnchorIndex >= 0 &&
           mvcpAnchorIndex < itemCount) {
-        res.mvcpDeltaDp =
-            core.setItemSizesAnchored(scratchSizePairs.data(), pairCount, 1.0, mvcpAnchorIndex);
-        mvcpAnchorOffsetDp += res.mvcpDeltaDp;
-        scrollOffset = std::max(0.0, scrollOffset + res.mvcpDeltaDp);
-        res.changed = true;
+        if (mvcpAnchorEnd) {
+          const double oldEdge = mvcpAnchorEdgeLocked(mvcpAnchorIndex);
+          res.changed = core.setItemSizes(scratchSizePairs.data(), pairCount, 1.0);
+          if (res.changed) {
+            const double newEdge = mvcpAnchorEdgeLocked(mvcpAnchorIndex);
+            res.mvcpDeltaDp = newEdge - oldEdge;
+            mvcpAnchorOffsetDp = newEdge;
+            scrollOffset = std::max(0.0, scrollOffset + res.mvcpDeltaDp);
+          }
+        } else {
+          res.mvcpDeltaDp =
+              core.setItemSizesAnchored(scratchSizePairs.data(), pairCount, 1.0, mvcpAnchorIndex);
+          mvcpAnchorOffsetDp += res.mvcpDeltaDp;
+          scrollOffset = std::max(0.0, scrollOffset + res.mvcpDeltaDp);
+          res.changed = true;
+        }
       } else {
         res.changed = core.setItemSizes(scratchSizePairs.data(), pairCount, 1.0);
       }

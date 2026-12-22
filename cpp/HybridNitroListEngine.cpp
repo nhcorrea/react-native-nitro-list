@@ -217,8 +217,9 @@ void HybridNitroListEngine::updateData(const std::shared_ptr<ArrayBuffer>& confi
       } else {
         const auto vis = state_->core.getEngagedRange(
             std::max(0.0, state_->scrollOffset), std::max(1.0, state_->mainViewportLocked()), 0.0);
-        if (vis.start >= 0 && vis.start < prevCount) {
-          remapOldAnchor = vis.start;
+        const int32_t picked = state_->mvcpAnchorEnd ? vis.end : vis.start;
+        if (picked >= 0 && picked < prevCount) {
+          remapOldAnchor = picked;
         }
       }
       if (remapOldAnchor >= 0) {
@@ -236,7 +237,7 @@ void HybridNitroListEngine::updateData(const std::shared_ptr<ArrayBuffer>& confi
           }
         }
         if (remapNewAnchor >= 0 && remapNewAnchor < count) {
-          remapOldOffset = state_->core.getOffset(remapOldAnchor);
+          remapOldOffset = state_->mvcpAnchorEdgeLocked(remapOldAnchor);
         } else {
           remapOldAnchor = -1;
           remapNewAnchor = -1;
@@ -285,7 +286,7 @@ void HybridNitroListEngine::updateData(const std::shared_ptr<ArrayBuffer>& confi
     }
     if (fixedCount > 0) state_->core.setItemSizes(f, fixedCount, 1.0);
     if (remapNewAnchor >= 0 && remapNewAnchor < count) {
-      const double newOffset = state_->core.getOffset(remapNewAnchor);
+      const double newOffset = state_->mvcpAnchorEdgeLocked(remapNewAnchor);
       const double deltaDp = newOffset - remapOldOffset;
       state_->mvcpAnchorIndex = remapNewAnchor;
       state_->mvcpAnchorOffsetDp = newOffset;
@@ -415,17 +416,18 @@ void HybridNitroListEngine::setEstimatesFrozen(bool frozen) {
     } else {
       const auto vis = state_->core.getEngagedRange(
           std::max(0.0, state_->scrollOffset), std::max(1.0, state_->mainViewportLocked()), 0.0);
-      if (vis.start >= 0 && vis.start < state_->itemCount) {
-        anchorIdx = vis.start;
+      const int32_t picked = state_->mvcpAnchorEnd ? vis.end : vis.start;
+      if (picked >= 0 && picked < state_->itemCount) {
+        anchorIdx = picked;
       }
     }
     if (anchorIdx >= 0) {
-      oldOffset = state_->core.getOffset(anchorIdx);
+      oldOffset = state_->mvcpAnchorEdgeLocked(anchorIdx);
     }
   }
   if (state_->core.setEstimatesFrozen(frozen)) {
     if (anchorIdx >= 0 && anchorIdx < state_->itemCount) {
-      const double newOffset = state_->core.getOffset(anchorIdx);
+      const double newOffset = state_->mvcpAnchorEdgeLocked(anchorIdx);
       const double deltaDp = newOffset - oldOffset;
       state_->mvcpAnchorIndex = anchorIdx;
       state_->mvcpAnchorOffsetDp = newOffset;
@@ -696,15 +698,28 @@ void HybridNitroListEngine::setMvcpConfig(bool enabled, double anchorIndex) {
   state_->mvcpEnabled = enabled;
   if (!enabled) {
     state_->mvcpDataEnabled = false;
+    state_->mvcpAnchorEnd = false;
     state_->mvcpAnchorIndex = -1;
     state_->pendingExternalMvcpShiftDp = 0.0;
     return;
   }
   const int32_t idx = std::isfinite(anchorIndex) ? toIndex(anchorIndex) : -1;
-  state_->mvcpDataEnabled = (idx != -2);
+  if (idx == -3) {
+    state_->mvcpDataEnabled = true;
+    state_->mvcpAnchorEnd = true;
+  } else if (idx == -4) {
+    state_->mvcpDataEnabled = false;
+    state_->mvcpAnchorEnd = true;
+  } else if (idx == -2) {
+    state_->mvcpDataEnabled = false;
+    state_->mvcpAnchorEnd = false;
+  } else if (idx == -1) {
+    state_->mvcpDataEnabled = true;
+    state_->mvcpAnchorEnd = false;
+  }
   if (idx >= 0 && idx < state_->itemCount) {
     state_->mvcpAnchorIndex = idx;
-    state_->mvcpAnchorOffsetDp = state_->core.getOffset(idx);
+    state_->mvcpAnchorOffsetDp = state_->mvcpAnchorEdgeLocked(idx);
   } else {
     state_->captureMvcpAnchorLocked(state_->scrollOffset);
   }
@@ -834,7 +849,7 @@ double HybridNitroListEngine::applyMutations(const std::shared_ptr<ArrayBuffer>&
       const int32_t idx = toIndex(anchorIndex);
       if (idx >= 0 && idx < prevCount) {
         trackedAnchor = idx;
-        oldAnchorOffset = state_->core.getOffset(idx);
+        oldAnchorOffset = state_->mvcpAnchorEdgeLocked(idx);
       }
     } else if (trackNativeMvcp) {
       if (state_->mvcpAnchorIndex >= 0 && state_->mvcpAnchorIndex < prevCount) {
@@ -842,12 +857,13 @@ double HybridNitroListEngine::applyMutations(const std::shared_ptr<ArrayBuffer>&
       } else {
         const auto vis = state_->core.getEngagedRange(
             std::max(0.0, state_->scrollOffset), std::max(1.0, state_->mainViewportLocked()), 0.0);
-        if (vis.start >= 0 && vis.start < prevCount) {
-          trackedAnchor = vis.start;
+        const int32_t picked = state_->mvcpAnchorEnd ? vis.end : vis.start;
+        if (picked >= 0 && picked < prevCount) {
+          trackedAnchor = picked;
         }
       }
       if (trackedAnchor >= 0) {
-        oldAnchorOffset = state_->core.getOffset(trackedAnchor);
+        oldAnchorOffset = state_->mvcpAnchorEdgeLocked(trackedAnchor);
       }
     }
 
@@ -944,7 +960,7 @@ double HybridNitroListEngine::applyMutations(const std::shared_ptr<ArrayBuffer>&
     if (simLen < prevCount) std::vector<double>().swap(pendingSnapshot_);
 
     if (trackedAnchor >= 0 && trackedAnchor < state_->itemCount) {
-      const double newAnchorOffset = state_->core.getOffset(trackedAnchor);
+      const double newAnchorOffset = state_->mvcpAnchorEdgeLocked(trackedAnchor);
       anchorDelta = newAnchorOffset - oldAnchorOffset;
       if (state_->mvcpEnabled && state_->mvcpDataEnabled) {
         state_->mvcpAnchorIndex = trackedAnchor;

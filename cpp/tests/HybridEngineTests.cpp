@@ -657,6 +657,68 @@ static void testSparseModeAndApplyMutations() {
   engine.dispose();
 }
 
+static void testMvcpEndAnchor() {
+  HybridNitroListEngine engine;
+  const int64_t id = static_cast<int64_t>(engine.getEngineId());
+  auto state = EngineRegistry::instance().find(id);
+  assert(state != nullptr);
+
+  auto empty = std::make_shared<ArrayBuffer>(0);
+  engine.setViewport(400.0, 500.0);
+  engine.configureSlots(8, 0.0, 0.0);
+  engine.updateData(
+      doubles({1, 20, 100, 200, 0, 1, 0, 1, 1, -1, -1, 0, 0, 0, 0, 0, 0}),
+      empty, empty, empty, empty);
+  engine.setMvcpConfig(true, -3);
+  assert(state->mvcpEnabled && state->mvcpDataEnabled && state->mvcpAnchorEnd);
+
+  std::vector<SlotDelta> deltas;
+  auto step = state->onNativeScroll(1000.0, 0.0, 0, true, deltas, 0.0);
+  // Viewport [1000, 1500] ends at item 14 (1400..1500).
+  assert(state->mvcpAnchorIndex == 14);
+
+  int32_t endSlot = -1;
+  uint32_t endGen = 0;
+  const auto& slots = state->slotPool.slots();
+  for (int32_t s = 0; s < static_cast<int32_t>(slots.size()); ++s) {
+    if (slots[static_cast<size_t>(s)].active && slots[static_cast<size_t>(s)].itemIndex == 14) {
+      endSlot = s;
+      endGen = slots[static_cast<size_t>(s)].generation;
+      break;
+    }
+  }
+  assert(endSlot >= 0);
+  // With estimates frozen, resizing the anchored end item itself shifts scroll by exactly +60.
+  engine.setEstimatesFrozen(true);
+  const int32_t ids[1] = {endSlot};
+  const double sizes[1] = {160.0};
+  const uint32_t gens[1] = {endGen};
+  auto szRes = state->onNativeSlotSizes(ids, sizes, gens, 1, true);
+  assert(szRes.changed);
+  assert(std::abs(szRes.mvcpDeltaDp - 60.0) < 0.01);
+  assert(step.slotCount > 0);
+
+  // Prepending 3 items via updateData shifts the end-anchored item by +300.
+  auto remap = std::make_shared<ArrayBuffer>(20 * 2 * sizeof(double));
+  auto* r = reinterpret_cast<double*>(remap->data());
+  for (int32_t i = 0; i < 20; ++i) {
+    r[i * 2] = static_cast<double>(i);
+    r[i * 2 + 1] = static_cast<double>(i + 3);
+  }
+  engine.updateData(
+      doubles({1, 23, 100, 200, 0, 1, 0, 0, 2, -1, -1, 0, 0, 20, 0, 0, 0}),
+      empty, empty, empty, remap);
+  assert(state->mvcpAnchorIndex == 17);
+  assert(std::abs(state->pendingExternalMvcpShiftDp - 300.0) < 0.01);
+
+  // -4 disables data MVCP while keeping end anchor for size updates.
+  engine.setMvcpConfig(true, -4);
+  assert(state->mvcpEnabled && !state->mvcpDataEnabled && state->mvcpAnchorEnd);
+  engine.setMvcpConfig(false, -1);
+  assert(!state->mvcpEnabled && !state->mvcpAnchorEnd);
+  engine.dispose();
+}
+
 int main() {
   HybridNitroListEngine engine;
   auto empty = std::make_shared<ArrayBuffer>(0);
@@ -737,6 +799,7 @@ int main() {
   testLevel3GridReadTemplateSlotsAndNativeSync();
   testSlotPoolInPlaceUpdateFlag();
   testSparseModeAndApplyMutations();
+  testMvcpEndAnchor();
 
   {
     HybridNitroListEngine alignEngine;

@@ -196,12 +196,15 @@ import {
   type RenderItemChurn,
 } from './devWarnings';
 
+export {createDataSource, useDataSource} from './dataSource';
 export type {
   DataSourceMutationBatch,
   DataSourceOperation,
+  MutableNitroListDataSource,
   NitroListAlwaysRenderConfig,
   NitroListAnchoredEndSpaceConfig,
   NitroListDataSource,
+  NitroListDataSourceOptions,
   NitroListHandle,
   NitroListImagePrefetchConfig,
   NitroListItemLayout,
@@ -217,10 +220,12 @@ export type {
   NitroListRenderScrollComponentProps,
   NitroListRenderTarget,
   NitroListScrollToIndexParams,
+  NitroListScrollToKeyParams,
   NitroListScrollToOffsetParams,
   NitroListStickyHeaderConfig,
   NitroListViewToken,
   NitroListViewabilityConfig,
+  NitroListVisibleAnchor,
   NitroListWindowSize,
 } from './types';
 const defaultRenderScrollComponent: NitroListRenderScrollComponent = ({
@@ -959,9 +964,15 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         ? (mvcpConfigObject.data ?? false)
         : false;
   const mvcpEnabled = mvcpSizeEnabled || mvcpDataEnabled;
-  const mvcpResolvedRef = useRef({size: mvcpSizeEnabled, data: mvcpDataEnabled});
+  const mvcpAnchor: 'start' | 'end' =
+    mvcpConfigObject?.anchor ?? (alignItemsAtEnd && Boolean(maintainScrollAtEnd) ? 'end' : 'start');
+  const mvcpResolvedRef = useRef<{size: boolean; data: boolean; anchor: 'start' | 'end'}>({
+    size: mvcpSizeEnabled,
+    data: mvcpDataEnabled,
+    anchor: mvcpAnchor,
+  });
   commitBindings.push(() => {
-    mvcpResolvedRef.current = {size: mvcpSizeEnabled, data: mvcpDataEnabled};
+    mvcpResolvedRef.current = {size: mvcpSizeEnabled, data: mvcpDataEnabled, anchor: mvcpAnchor};
   });
   const mvcpShouldRestoreRef = useRef<((item: T, index: number) => boolean) | null>(null);
   commitBindings.push(() => {
@@ -1415,6 +1426,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       applyMvcpCorrectionRef,
       invalidateLayoutCache,
       readItemOffset,
+      readItemSize,
     } satisfies MeasurementCtx<T>);
   });
   const hasFiredOnLoadRef = useRef(false);
@@ -1718,13 +1730,15 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       return;
     }
     const anchor = mvcpResolvedRef.current.size ? mvcpStateRef.current.anchor : null;
+    const anchorEnd = anchor != null && mvcpResolvedRef.current.anchor === 'end';
     const before =
       hybrid != null && anchor != null && anchor.index >= 0 && anchor.index < itemCount
-        ? hybrid.getItemOffset(anchor.index)
+        ? hybrid.getItemOffset(anchor.index) + (anchorEnd ? readItemSize(anchor.index) : 0)
         : null;
     releaseEstimateFreeze();
     if (before == null || hybrid == null || anchor == null) return;
-    const diff = hybrid.getItemOffset(anchor.index) - before;
+    const diff =
+      hybrid.getItemOffset(anchor.index) + (anchorEnd ? readItemSize(anchor.index) : 0) - before;
     if (Math.abs(diff) > MVCP_POSITION_EPSILON) applyMvcpCorrectionRef.current(diff);
   });
   const holdGestureEstimates = useStableCallback(stableCallbacks, () => {
@@ -2494,6 +2508,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       setPrewarmRangeTracked,
       invalidateLayoutCache,
       readItemOffset,
+      readItemSize,
       evaluateViewability,
     } satisfies DataChangeCtx<T>);
   });
@@ -2554,11 +2569,36 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       const mvcp = mvcpStateRef.current;
       if (!mvcp.enabled) return;
       const shouldRestore = mvcpShouldRestoreRef.current;
+      const anchorEnd = mvcpResolvedRef.current.anchor === 'end';
       const r = latestRangeRef.current;
       const low = Math.max(0, r.start);
       const high = r.end;
       let anchorIndex = -1;
-      if (shouldRestore == null) {
+      if (anchorEnd) {
+        const vpEnd = engineOffset + Math.max(1, mainViewportRef.current);
+        if (shouldRestore == null) {
+          if (high >= low) {
+            let i = high;
+            while (i > low && readItemOffset(i) >= vpEnd) i--;
+            anchorIndex = i;
+          }
+        } else {
+          for (let i = high; i >= low; i--) {
+            if (readItemOffset(i) < vpEnd && isMvcpAnchorEligible(items, shouldRestore, i)) {
+              anchorIndex = i;
+              break;
+            }
+          }
+          if (anchorIndex < 0) {
+            for (let i = low; i <= high; i++) {
+              if (isMvcpAnchorEligible(items, shouldRestore, i)) {
+                anchorIndex = i;
+                break;
+              }
+            }
+          }
+        }
+      } else if (shouldRestore == null) {
         if (high >= low) {
           let i = mvcpAnchorHintRef.current;
           if (i < low) i = low;
@@ -2594,7 +2634,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         return;
       }
       mvcpAnchorHintRef.current = anchorIndex;
-      const offset = readItemOffset(anchorIndex);
+      const offset = readItemOffset(anchorIndex) + (anchorEnd ? readItemSize(anchorIndex) : 0);
       const anchor = mvcp.anchor;
       if (anchor != null && anchor.index === anchorIndex && mvcpAnchorKeySourceRef.current === dataAnalysis) {
         anchor.offset = offset;
@@ -4506,7 +4546,10 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     } else {
       engine.setStickyConfig(emptyNativeBuffer(), stickyOffset, 0);
     }
-    engine.setMvcpConfig(mvcpEnabled, mvcpDataEnabled ? -1 : -2);
+    engine.setMvcpConfig(
+      mvcpEnabled,
+      mvcpAnchor === 'end' ? (mvcpDataEnabled ? -3 : -4) : (mvcpDataEnabled ? -1 : -2),
+    );
 
     const prevSynced = lastSyncedHostDataRef.current;
     const geometryChanged =
@@ -4676,6 +4719,56 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     },
   );
 
+  const cancelScrollImpl = useStableCallback(stableCallbacks, () => {
+    beginScrollCommand();
+    isPrewarmingRangeRef.current = false;
+    lastPrewarmRangeRef.current = null;
+    prewarmFocusRef.current = null;
+    cancelFlingPrewarm();
+    setPrewarmRangeTracked(null);
+    endProgrammaticAnimatedScroll();
+    scrollToNativeOffset(scrollRef.current, lastScrollOffsetRef.current, isHorizontalRef.current, false);
+  });
+
+  const anchorVisibleContentImpl = useStableCallback(stableCallbacks, () => {
+    if (itemCountRef.current <= 0) return null;
+    const engineOffset = lastScrollOffsetRef.current - effectivePaddingStartRef.current;
+    captureMvcpAnchor(engineOffset);
+    let anchorIndex = mvcpStateRef.current.anchor?.index ?? -1;
+    if (anchorIndex < 0 || anchorIndex >= itemCountRef.current) {
+      const r = latestRangeRef.current;
+      const low = Math.max(0, r.start);
+      const high = Math.min(itemCountRef.current - 1, r.end);
+      if (high >= low) {
+        if (mvcpResolvedRef.current.anchor === 'end') {
+          const vpEnd = engineOffset + Math.max(1, mainViewportRef.current);
+          let i = high;
+          while (i > low && readItemOffset(i) >= vpEnd) i--;
+          anchorIndex = i;
+        } else {
+          let i = low;
+          while (i < high && readItemOffset(i) + readItemSize(i) <= engineOffset) i++;
+          anchorIndex = i;
+        }
+      } else {
+        anchorIndex = Math.max(0, Math.min(itemCountRef.current - 1, indexAtOffset(Math.max(0, engineOffset))));
+      }
+    }
+    if (anchorIndex < 0 || anchorIndex >= itemCountRef.current) return null;
+    const key =
+      dataSource != null
+        ? dataSource.getKey(anchorIndex)
+        : keyExtractor != null
+          ? keyExtractor(items[anchorIndex], anchorIndex)
+          : String(anchorIndex);
+    const viewOffset = readItemOffset(anchorIndex) + effectivePaddingStartRef.current - lastScrollOffsetRef.current;
+    const engine = engineRef.current;
+    if (engine != null && nativeHostEligibleRef.current && mvcpStateRef.current.enabled) {
+      engine.setMvcpConfig(true, anchorIndex);
+    }
+    return {key, index: anchorIndex, viewOffset};
+  });
+
   const handleCtxRef = useRef<HandleCtx<T> | null>(null);
   if (handleCtxRef.current == null) {
     handleCtxRef.current = {} as HandleCtx<T>;
@@ -4687,6 +4780,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       crossPadding,
       mainAxisGap,
       items,
+      dataSource,
       itemCount,
       keyExtractor,
       effectivePaddingStartRef,
@@ -4715,6 +4809,8 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       scrollToOffsetImpl: sti.toOffset,
       scrollToIndexPrecisely,
       scrollToEndPrecisely,
+      cancelScrollImpl,
+      anchorVisibleContentImpl,
       scrollIndexIntoViewImpl,
       patchTemplateFieldsImpl,
     } satisfies HandleCtx<T>);
@@ -4900,7 +4996,9 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
           validated.operations,
         );
         if (nextAnchorIdx >= 0 && nextAnchorIdx < nextLen) {
-          const offsetAfter = readItemOffset(nextAnchorIdx);
+          const offsetAfter =
+            readItemOffset(nextAnchorIdx) +
+            (mvcpResolvedRef.current.anchor === 'end' ? readItemSize(nextAnchorIdx) : 0);
           mvcpStateRef.current.anchor = {
             index: nextAnchorIdx,
             key: source.getKey(nextAnchorIdx),
@@ -5105,6 +5203,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     stickyOffset,
     stickySize,
     mvcpEnabled,
+    mvcpAnchor,
     resolvedHideItemsUntilMeasured,
     resolvedPreventBlankingMaxHoldMs,
     slotStore,
