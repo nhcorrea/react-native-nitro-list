@@ -1,3 +1,19 @@
+## [3.1.0](https://github.com/[secure]/react-native-nitro-list/compare/v3.0.2...v3.1.0) (2026-12-22)
+
+### ✨ Features
+
+* **list:** add MVCP end anchor, createDataSource/useDataSource, and scrollToKey/cancelScroll ([ddf426f](https://github.com/[secure]/react-native-nitro-list/commit/ddf426fa19801a900226eb0ee1c6f2b778ae822c))
+
+### 🐛 Bug Fixes
+
+* **list:** pin origin slots during jump prewarm, opt-in MVCP end anchor, and fix CoastPacing hold clock ([04f49d8](https://github.com/[secure]/react-native-nitro-list/commit/04f49d8e5bb9d57df3730a3c0ea9d02b41492bcd))
+* **native:** clip template chunk requests to uncovered gaps ([7c88b54](https://github.com/[secure]/react-native-nitro-list/commit/7c88b54fa2d82db2a16693b0a8e62338c51ed7ea))
+
+### 💨 Performance Improvements
+
+* **list:** prewarm destination windows before distant animated jumps ([d86eb4c](https://github.com/[secure]/react-native-nitro-list/commit/d86eb4c98cad7ec7f9d13da47b450971bc6d48ec))
+* **native:** add C++ CoastPacing, contiguous coverage, and momentum-preserving preventBlanking ([c49daea](https://github.com/[secure]/react-native-nitro-list/commit/c49daeadf7a44d885c448a1db7cb9141889f8556))
+
 ## [3.0.2](https://github.com/nhcorrea/react-native-nitro-list/compare/v3.0.1...v3.0.2) (2026-12-15)
 
 ### Documentation
