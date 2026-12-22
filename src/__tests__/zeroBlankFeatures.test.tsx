@@ -96,7 +96,7 @@ describe('Phase 3 zero-blank JSX features', () => {
     });
     await harness.settle(20);
     expect(session.hideItemsUntilMeasured).toBe(false);
-    expect(session.preventBlankingMaxHoldMs).toBe(120);
+    expect(session.preventBlankingMaxHoldMs).toBe(250);
 
     harness.update({
       preventBlanking: false,
