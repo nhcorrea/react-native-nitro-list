@@ -628,6 +628,27 @@ public:
     return nullptr;
   }
 
+  bool clipRequestRange(int32_t& reqStart, int32_t& reqEnd, int32_t anchorIdx) const {
+    int32_t s = reqStart;
+    int32_t e = reqEnd;
+    for (const auto& c : chunks_) {
+      const int32_t cStart = c->startIndex;
+      const int32_t cEnd = cStart + c->count;
+      if (cEnd <= s || cStart >= e) continue;
+      if (cEnd <= anchorIdx) {
+        if (cEnd > s) s = cEnd;
+      } else if (cStart > anchorIdx) {
+        if (cStart < e) e = cStart;
+      } else {
+        return false;
+      }
+    }
+    if (s >= e) return false;
+    reqStart = s;
+    reqEnd = e;
+    return true;
+  }
+
 private:
   std::vector<std::shared_ptr<DataChunk>> chunks_;
   int32_t nextChunkId_ = 1;
@@ -2046,8 +2067,9 @@ struct ItemFieldPatchRecord {
   auto it = _requestedChunkTimes.find(bucket);
   if (it != _requestedChunkTimes.end() && (now - it->second) < 1.0) return;
   _requestedChunkTimes[bucket] = now;
-  const int32_t reqStart = bucket * chunkSize;
-  const int32_t reqEnd = std::min(total, std::max(reqStart + chunkSize, ((cMax / chunkSize) + 1) * chunkSize));
+  int32_t reqStart = bucket * chunkSize;
+  int32_t reqEnd = std::min(total, std::max(reqStart + chunkSize, ((cMax / chunkSize) + 1) * chunkSize));
+  if (!_dataStore.clipRequestRange(reqStart, reqEnd, cMin)) return;
   const int32_t reqCount = reqEnd - reqStart;
   if (reqCount > 0) {
     _dataRequestHandler(static_cast<double>(reqStart), static_cast<double>(reqCount));

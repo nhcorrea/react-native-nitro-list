@@ -530,6 +530,26 @@ internal class NativeTemplateEngine {
       }
       return null
     }
+
+    fun clipRequestRange(reqStart: Int, reqEnd: Int, anchorIdx: Int): Long {
+      var s = reqStart
+      var e = reqEnd
+      for (i in 0 until chunks.size) {
+        val c = chunks[i]
+        val cStart = c.startIndex
+        val cEnd = cStart + c.count
+        if (cEnd <= s || cStart >= e) continue
+        if (cEnd <= anchorIdx) {
+          if (cEnd > s) s = cEnd
+        } else if (cStart > anchorIdx) {
+          if (cStart < e) e = cStart
+        } else {
+          return -1L
+        }
+      }
+      if (s >= e) return -1L
+      return (s.toLong() shl 32) or (e.toLong() and 0xFFFF_FFFFL)
+    }
   }
 
 
@@ -1478,8 +1498,12 @@ internal class NativeTemplateEngine {
     val last = requestedChunkTimesMs.get(bucket, 0L)
     if (last > 0L && now - last < 1000L) return
     requestedChunkTimesMs.put(bucket, now)
-    val reqStart = bucket * chunkSize
-    val reqEnd = min(total, max(reqStart + chunkSize, ((clampedMax / chunkSize) + 1) * chunkSize))
+    val rawStart = bucket * chunkSize
+    val rawEnd = min(total, max(rawStart + chunkSize, ((clampedMax / chunkSize) + 1) * chunkSize))
+    val clipped = dataStore.clipRequestRange(rawStart, rawEnd, clampedMin)
+    if (clipped < 0L) return
+    val reqStart = (clipped ushr 32).toInt()
+    val reqEnd = (clipped and 0xFFFF_FFFFL).toInt()
     val reqCount = reqEnd - reqStart
     if (reqCount > 0) {
       handler.invoke(reqStart.toDouble(), reqCount.toDouble())
