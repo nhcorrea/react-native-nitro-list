@@ -16,6 +16,8 @@ keywords:
 ### Runtime exports
 
 - `NitroList` (with attached compound primitives `NitroList.View`, `NitroList.Text`, `NitroList.Image`, `NitroList.Pressable`, `NitroList.Gradient`, `NitroList.Path`, `NitroList.Draw`, `NitroList.Island`)
+- `createDataSource`
+- `useDataSource`
 - `resolveNativeImageUri`
 - `compileNativeTemplate`
 - `packNativeTemplateChunk`
@@ -26,9 +28,9 @@ keywords:
 
 ### Exported TypeScript types
 
-- **Component & handle:** `NitroListProps`, `NitroListHandle`, `NitroListRenderItem`, `NitroListRenderTarget`, `NitroListRenderMode`, `NitroListRenderScrollComponent`, `NitroListRenderScrollComponentProps`
-- **Data source & incremental mutations:** `NitroListDataSource`, `DataSourceMutationBatch`, `DataSourceOperation`
-- **Scrolling, layout & zero-blank:** `NitroListScrollToIndexParams`, `NitroListScrollToOffsetParams`, `NitroListItemLayout`, `NitroListWindowSize`, `NitroListRangeChangeEvent`, `NitroListAlwaysRenderConfig`, `NitroListAnchoredEndSpaceConfig`, `NitroListMaintainVisibleContentPositionConfig`, `NitroListStickyHeaderConfig`, `NitroListPreventBlankingConfig`
+- **Component & handle:** `NitroListProps`, `NitroListComponent`, `NitroListHandle`, `NitroListRenderItem`, `NitroListRenderTarget`, `NitroListRenderMode`, `NitroListRenderScrollComponent`, `NitroListRenderScrollComponentProps`
+- **Data source & incremental mutations:** `NitroListDataSource`, `MutableNitroListDataSource`, `NitroListDataSourceOptions`, `DataSourceMutationBatch`, `DataSourceOperation`
+- **Scrolling, layout & zero-blank:** `NitroListScrollToIndexParams`, `NitroListScrollToKeyParams`, `NitroListScrollToOffsetParams`, `NitroListVisibleAnchor`, `NitroListItemLayout`, `NitroListWindowSize`, `NitroListRangeChangeEvent`, `NitroListAlwaysRenderConfig`, `NitroListAnchoredEndSpaceConfig`, `NitroListMaintainVisibleContentPositionConfig`, `NitroListStickyHeaderConfig`, `NitroListPreventBlankingConfig`
 - **Viewability, media & warmup:** `NitroListViewabilityConfig`, `NitroListViewToken`, `NitroListOnViewableItemsChanged`, `NitroListPrepareItem`, `NitroListImagePrefetchConfig`
 - **Performance telemetry:** `NitroListPerfSnapshot`, `NitroListScrollToIndexStats`, `LatencyDistributionSnapshot`
 - **Native templates & Islands:** `NativeTemplateConfig`, `NativeTemplateNode`, `NativeTemplateBoxNode`, `NativeTemplateTextNode`, `NativeTemplateTextSpan`, `NativeTemplateImageNode`, `NativeTemplateGradientNode`, `NativeTemplatePathNode`, `NativeTemplateDrawNode`, `NativeTemplateIslandNode`, `NativeTemplateCustomNode`, `NativeTemplateIslandRenderInfo`, `NativeTemplateIslandHydrate`, `NativeTemplateDragAxes`, `NativeTemplateFieldPatch`, `NativeTemplateFieldValue`, `NativeTemplateAlign`, `NativeTemplateJustify`, `NativeTemplateFontWeight`, `NativeTemplateTextAlign`, `NativeTemplateTextDecoration`, `NativeTemplateResizeMode`, `NativeTemplateIosTextRenderer`

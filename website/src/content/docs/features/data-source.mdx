@@ -15,7 +15,7 @@ faq:
   - question: Do plain data arrays also benefit from C++ sparse layout?
     answer: Yes. Passing a regular data array with 20,000 or more items automatically switches the C++ engine to SparseLayoutCore with lazy callback evaluation and O(1) prefix/suffix splice detection — no API changes required.
   - question: Does preventBlanking ever block or freeze the UI thread?
-    answer: No. preventBlanking applies soft boundary pacing during momentum scrolling capped at maxHoldMs (default 32 ms, clamped 0–120 ms) while Fabric mounts leading-edge JSX cells, releasing automatically if JS stalls longer.
+    answer: No. preventBlanking applies soft boundary pacing via C++ CoastPacing during momentum scrolling capped at maxHoldMs (default 32 ms, clamped 0–250 ms) while Fabric mounts leading-edge JSX cells, releasing automatically if JS stalls longer.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -103,6 +103,7 @@ export function MillionFeed({ source }: { source: VirtualFeedSource }) {
 | `getLength()` | `() => number` | Total virtual item count. |
 | `getItem(index)` | `(index: number) => T \| undefined` | Returns the materialized item at `index`, or `undefined` while loading so `renderItem` can render a lightweight placeholder. |
 | `getKey(index)` | `(index: number) => string` | Stable unique identity for `index`, evaluated lazily only when needed. |
+| `getIndex?(key)` | `(key: string) => number \| undefined` | Optional. Resolves an item's index by key in `O(1)` for `scrollToKey`. |
 | `getRevision()` | `() => number` | Monotonically increasing revision number matching emitted mutation batches. |
 | `subscribe(listener)` | `(listener: (batch: DataSourceMutationBatch) => void) => () => void` | Subscribes to incremental mutation batches and returns an unsubscribe cleanup function. |
 
@@ -121,6 +122,28 @@ Every emitted `DataSourceMutationBatch` carries `previousRevision`, `revision`, 
   - **Plain `data` arrays (`>= 20,000` items):** Automatically engage C++ `SparseLayoutCore`, lazy callback evaluation, and `O(1)` prefix/suffix splice detection without switching to `dataSource`.
   - **Works with `nativeTemplate`:** `nativeTemplate` pulls only the visible window from `dataSource` on demand via `onRequestData` and shifts/updates native binary chunks incrementally.
 </Aside>
+
+### Quick builder: `createDataSource` & `useDataSource`
+
+When you don't need a custom store class, `createDataSource` and `useDataSource` wrap plain backing storage with validated revision tracking and nested `batch` support:
+
+```tsx
+import { NitroList, useDataSource } from '@nhcorrea/react-native-nitro-list';
+
+const source = useDataSource(() => ({
+  getLength: () => rowsRef.current.length,
+  getItem: (index) => rowsRef.current[index],
+  getKey: (index) => rowsRef.current[index]!.id,
+  getIndex: (key) => indexByKeyRef.current.get(key),
+}));
+
+// Emit incremental mutations without cloning the full array
+source.batch(() => {
+  rowsRef.current.unshift(newRow);
+  source.insert(0, 1);
+});
+// Also available: remove(index, count?), move(from, to, count?), update(index, count?, layout?), reset()
+```
 
 ## Switching datasets cleanly with `dataKey`
 
@@ -157,7 +180,7 @@ When your cells require arbitrary React JSX (`renderItem`) rather than `nativeTe
 ```
 
 - **`hideItemsUntilMeasured` (`boolean`, default `false`):** Gates freshly bound dynamic-height cells natively (`INVISIBLE` on Android / `hidden` on iOS) before draw until their real height is measured — preventing single-frame overlap flashes with zero extra React renders.
-- **`preventBlanking` (`boolean | { maxHoldMs?: number }`, default `false`, requires `recycleItems`):** Applies soft UI-thread boundary pacing during momentum flings while React/Fabric is still mounting leading-edge cells. `maxHoldMs` defaults to **`32 ms`** (clamped `0–120 ms`) and never blocks the UI thread — releasing automatically if JS stalls longer.
+- **`preventBlanking` (`boolean | { maxHoldMs?: number }`, default `false`, requires `recycleItems`):** Applies soft UI-thread boundary pacing via C++ `CoastPacing` during momentum flings while React/Fabric is still mounting leading-edge cells. `maxHoldMs` defaults to **`32 ms`** (clamped `0–250 ms`) and never blocks the UI thread — releasing automatically if JS stalls longer.
 
 <Aside type="note" title="Measured impact on Android 13 (5 repetitions)">
   Under synthetic 100 ms JS freezes (`flu-feed-g3-busy100`), enabling `preventBlanking` + `hideItemsUntilMeasured` cut pure-JSX blank frames by **80%** (**3.23% → 0.65%**) with virtually identical hitch (`25.4 → 25.5`) and `0` flashes. See [Benchmarks](/benchmarks/) for full 1M `dataSource` and zero-blank numbers.

@@ -25,7 +25,10 @@ await ref.current?.scrollToIndex({ index: 500, animated: true });
 | --- | --- |
 | `scrollToOffset({ offset, animated? })` | Scroll to an absolute offset in dp. |
 | `scrollToIndex({ index, animated?, viewPosition?, viewOffset?, viewPositionFallback? })` | Scroll to an item. `viewPosition` places it in the viewport (`0` top, `0.5` center, `1` bottom); `viewOffset` adds a dp nudge. When an item is taller than the viewport and `viewPosition` is omitted or ambiguous, `viewPositionFallback` (`'start'` default, or `'end'`) chooses which edge aligns. Renders the destination window, then measures and corrects until the offset is exact. |
+| `scrollToKey({ key, animated?, viewPosition?, viewOffset?, viewPositionFallback? })` | Resolve an item's index by key (using `dataSource.getIndex(key)` in `O(1)` when provided) and scroll to it via `scrollToIndex`. |
 | `scrollToEnd(animated?)` | Scroll to the end of the content. |
+| `cancelScroll()` | Abort any active programmatic scroll and immediately resolve its pending Promise. |
+| `anchorVisibleContent()` | Capture the currently anchored visible item as `NitroListVisibleAnchor \| null` (`{ key, index, viewOffset }`) for state restoration or `scrollToKey`. |
 | `scrollIndexIntoView({ index, animated?, viewOffset? })` | Scroll **only if** the item is off-screen, aligning to the nearest edge by direction. |
 | `scrollItemIntoView({ item, animated?, viewOffset? })` | Same as `scrollIndexIntoView`, resolving the index from the item by identity. |
 

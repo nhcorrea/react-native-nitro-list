@@ -286,12 +286,12 @@ export function MyList({ items }: { items: Item[] }) {
 
 ## Essential Props
 
-- Core: \`data\` (auto-sparse \`>= 20,000\` items), \`dataSource\` (\`NitroListDataSource<T>\` for 100k–1M+ lists with \`O(log B)\` \`splice\`/\`move\`/\`update\`/\`reset\`), \`dataKey\` (clean dataset reset without remount), \`renderItem\`, \`estimatedItemSize\`, \`keyExtractor\`, \`getItemType\`, \`getFixedItemSize\`, \`autoFixedItemSizes\`, \`itemsAreEqual\`, \`dataVersion\`
-- Recycling, Zero-Blank & Performance: \`recycleItems\`, \`drawDistance\` (default \`250\`), \`hideItemsUntilMeasured\` (native pre-draw gate), \`preventBlanking\` (\`boolean | { maxHoldMs?: number }\`, default \`32 ms\`, clamped \`0–120 ms\`), \`clipItemsToBounds\` (Android, default \`true\`), \`adaptiveRenderMode\`, \`experimentalEagerMount\`, \`prepareItem\`
+- Core: \`data\` (auto-sparse \`>= 20,000\` items), \`dataSource\` (\`NitroListDataSource<T>\` for 100k–1M+ lists with \`O(log B)\` \`splice\`/\`move\`/\`update\`/\`reset\`, built via \`createDataSource\`/\`useDataSource\`, optional \`getIndex?(key)\`), \`dataKey\` (clean dataset reset without remount), \`renderItem\`, \`estimatedItemSize\`, \`keyExtractor\`, \`getItemType\`, \`getFixedItemSize\`, \`autoFixedItemSizes\`, \`itemsAreEqual\`, \`dataVersion\`
+- Recycling, Zero-Blank & Performance: \`recycleItems\`, \`drawDistance\` (default \`250\`), \`hideItemsUntilMeasured\` (native pre-draw gate), \`preventBlanking\` (\`boolean | { maxHoldMs?: number }\`, default \`32 ms\`, clamped \`0–250 ms\`, C++ \`CoastPacing\`), \`clipItemsToBounds\` (Android, default \`true\`), \`adaptiveRenderMode\`, \`experimentalEagerMount\`, \`prepareItem\`
 - Native Media & Templates: \`getImageUris\`, \`imagePrefetchConfig\`, \`nativeTemplate\` (requires \`recycleItems\`; single-View HWUI \`RenderNode\` on Android API 29+ & \`NLTemplateCanvasCell\` on iOS powered by shared C++ \`TemplateLayoutEngine\`; full CSS/borders/shadows/typography, inline \`spans[]\`, \`gradient\`, SVG \`path\`, \`tintColor\`, \`onLongPress\`/\`pressOpacity\`/\`pressScale\`/\`androidRippleColor\`, \`numericRoll\`, \`renderIsland\` Hybrid React Islands, \`<NitroList.Draw>\`, and \`NitroTemplateRegistry\`/\`NLTemplateRegistry\`)
 - Live Patching & Imperative Handle: \`ref.current.patchTemplateFields(patches)\` for \`< 0.1 ms\` in-place UI-thread field updates without chunk repacks (automatic for visible-window \`DataSource.update\`)
 - Grids & Sticky: \`horizontal\`, \`numColumns\`, \`overrideItemLayout\`, \`columnWrapperStyle\`, \`snapToIndices\`, \`stickyHeaderIndices\`, \`stickyHeaderConfig\`, \`onChangeStickyIndex\`
-- Anchoring & Chat: \`initialScrollIndex\`, \`initialScrollOffset\`, \`initialScrollAtEnd\`, \`maintainVisibleContentPosition\`, \`alignItemsAtEnd\`, \`maintainScrollAtEnd\`, \`anchoredEndSpace\`, \`alwaysRender\`
+- Anchoring & Chat: \`initialScrollIndex\`, \`initialScrollOffset\`, \`initialScrollAtEnd\`, \`maintainVisibleContentPosition\` (supports opt-in \`anchor?: 'start' | 'end'\`), \`alignItemsAtEnd\`, \`maintainScrollAtEnd\`, \`anchoredEndSpace\`, \`alwaysRender\`
 - Events & Viewability: \`viewabilityConfig\`, \`onViewableItemsChanged\`, \`onEndReached\`, \`onEndReachedThreshold\`, \`onStartReached\`, \`onStartReachedThreshold\`, \`onLoad\`, \`onFirstVisibleItemChanged\`, \`onItemSizeChanged\`
 - UI-Thread Scroll: \`experimentalUiThreadScroll\`, \`onScrollWorklet\`, \`scrollOffsetSharedValue\`
 
@@ -330,7 +330,10 @@ const nativeTemplate: NativeTemplateConfig<Post> = {
 All scroll commands return a \`Promise<void>\` that resolves when scrolling settles (or immediately if superseded):
 - \`scrollToOffset({ offset, animated? })\`
 - \`scrollToIndex({ index, animated?, viewPosition?, viewOffset?, viewPositionFallback? })\`
+- \`scrollToKey({ key, animated?, viewPosition?, viewOffset?, viewPositionFallback? })\`
 - \`scrollToEnd(animated?)\`
+- \`cancelScroll()\`
+- \`anchorVisibleContent()\` (returns \`{ key, index, viewOffset } | null\`)
 - \`scrollIndexIntoView({ index, animated?, viewOffset? })\`
 - \`scrollItemIntoView({ item, animated?, viewOffset? })\`
 - Layout getters: \`getItemOffset\`, \`getItemSize\`, \`getLayout\`, \`getTotalSize\`, \`getFirstItemOffset\`, \`getWindowSize\`, \`getAbsoluteLastScrollOffset\`, \`getAverageItemSizes\`
