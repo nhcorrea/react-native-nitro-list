@@ -149,11 +149,15 @@ static void testCoastPacingLifecycle() {
   assert(!dRev.shouldClamp);
   assert(!pacer.behind);
 
-  // maxHoldMs expiry enters 100ms cooldown.
+  // maxHoldMs expiry enters 100ms cooldown once actually stalled at the frontier.
   CoastPacing p2;
   std::vector<CommittedSlotSpan> shortSpans = {{0.0, 400.0, 0}, {400.0, 600.0, 1}};
-  auto h1 = p2.evaluate(shortSpans.data(), 2, 100.0, 400.0, 400.0, 2000.0, 2.0, 2.000, 32.0, 60.0);
+  auto hAdv = p2.evaluate(shortSpans.data(), 2, 100.0, 400.0, 400.0, 2000.0, 2.0, 1.984, 32.0, 60.0);
+  assert(hAdv.shouldClamp);
+  assert(p2.holdStartSec == 0.0);
+  auto h1 = p2.evaluate(shortSpans.data(), 2, hAdv.clampedOffsetDp, 400.0, 400.0, 2000.0, 2.0, 2.000, 32.0, 60.0);
   assert(h1.shouldClamp);
+  assert(p2.holdStartSec == 2.000);
   auto h2 = p2.evaluate(shortSpans.data(), 2, h1.clampedOffsetDp, 400.0, 400.0, 2000.0, 2.0, 2.040, 32.0, 60.0);
   assert(!h2.shouldClamp);
   auto h3 = p2.evaluate(shortSpans.data(), 2, h1.clampedOffsetDp, 400.0, 400.0, 2000.0, 2.0, 2.080, 32.0, 60.0);
@@ -164,6 +168,23 @@ static void testCoastPacingLifecycle() {
   std::vector<CommittedSlotSpan> hole = {{0.0, 200.0, 0}, {400.0, 600.0, 2}};
   auto hUncovered = p3.evaluate(hole.data(), 2, 100.0, 250.0, 400.0, 2000.0, 2.0, 3.000, 32.0, 60.0);
   assert(!hUncovered.shouldClamp);
+
+  // Advancing partial-clamp frame must NOT start the stall hold clock.
+  CoastPacing pAdv;
+  std::vector<CommittedSlotSpan> advSpans = {{0.0, 400.0, 0}, {400.0, 600.0, 1}};
+  auto a1 = pAdv.evaluate(advSpans.data(), 2, 100.0, 350.0, 400.0, 2000.0, 2.0, 4.000, 32.0, 60.0);
+  assert(a1.shouldClamp);
+  assert(a1.clampedOffsetDp >= 188.0 && a1.clampedOffsetDp <= 200.0);
+  assert(pAdv.holdStartSec == 0.0);
+  // First stalled frame starts holdStartSec (t=4.016); next stalled frame (t=4.032, 16ms) stays held.
+  auto s1 = pAdv.evaluate(advSpans.data(), 2, a1.clampedOffsetDp, 350.0, 400.0, 2000.0, 2.0, 4.016, 32.0, 60.0);
+  assert(s1.shouldClamp);
+  assert(pAdv.holdStartSec == 4.016);
+  auto s2 = pAdv.evaluate(advSpans.data(), 2, a1.clampedOffsetDp, 350.0, 400.0, 2000.0, 2.0, 4.032, 32.0, 60.0);
+  assert(s2.shouldClamp);
+  // Exceeding 32ms stall releases hold and enters cooldown.
+  auto s3 = pAdv.evaluate(advSpans.data(), 2, a1.clampedOffsetDp, 350.0, 400.0, 2000.0, 2.0, 4.050, 32.0, 60.0);
+  assert(!s3.shouldClamp);
 
   // Farthest covered offset stays 1px inside covered edge.
   sortCommittedSpans(shortSpans.data(), 2);

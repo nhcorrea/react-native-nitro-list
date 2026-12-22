@@ -330,16 +330,9 @@ struct CoastPacing {
       return {false, proposedDp};
     }
 
-    if (holdStartSec <= 0.0) {
-      if (!checkSortedContiguousCoverage(
-              spans, spanCount, currentDp, currentDp + viewportDp, totalSizeDp, false)) {
-        return {false, proposedDp};
-      }
-      holdStartSec = nowSec;
-    }
-    if ((nowSec - holdStartSec) * 1000.0 > maxHoldMs) {
-      holdStartSec = 0.0;
-      cooldownUntilSec = nowSec + 0.100;
+    if (holdStartSec <= 0.0 &&
+        !checkSortedContiguousCoverage(
+            spans, spanCount, currentDp, currentDp + viewportDp, totalSizeDp, false)) {
       return {false, proposedDp};
     }
 
@@ -348,6 +341,20 @@ struct CoastPacing {
     if (std::isfinite(budget)) {
       farthest = dir > 0.0 ? std::clamp(farthest, currentDp, currentDp + budget)
                            : std::clamp(farthest, currentDp - budget, currentDp);
+    }
+    if (std::abs(farthest - currentDp) >= 2.0) {
+      // Still advancing onto covered content; do not burn the stall hold clock.
+      holdStartSec = 0.0;
+      return {std::abs(farthest - proposedDp) > 0.5, farthest};
+    }
+
+    if (holdStartSec <= 0.0) {
+      holdStartSec = nowSec;
+    }
+    if ((nowSec - holdStartSec) * 1000.0 > maxHoldMs) {
+      holdStartSec = 0.0;
+      cooldownUntilSec = nowSec + 0.100;
+      return {false, proposedDp};
     }
     if (std::abs(farthest - proposedDp) > 0.5) {
       return {true, farthest};

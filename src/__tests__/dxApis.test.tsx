@@ -175,7 +175,7 @@ describe('MVCP end anchor and handle DX methods', () => {
     }
   });
 
-  it('auto-defaults MVCP anchor to end when alignItemsAtEnd and maintainScrollAtEnd are enabled', async () => {
+  it('keeps MVCP anchor at start by default even with alignItemsAtEnd and maintainScrollAtEnd', async () => {
     const initial = makeItems(20, 100);
     const harness = renderNitroList({
       data: initial,
@@ -189,16 +189,16 @@ describe('MVCP end anchor and handle DX methods', () => {
     try {
       harness.layout(VIEWPORT_W, VIEWPORT_H);
       await harness.settle(40);
-      harness.scroll(1500);
+      harness.scroll(1000);
       await harness.settle(40);
-      harness.measureCell(19, 100);
+      harness.measureCell(14, 100);
       await harness.settle(40);
       const anchor = harness.handle.anchorVisibleContent();
       expect(anchor).not.toBeNull();
-      expect(anchor!.index).toBe(19);
-      harness.measureCell(19, 160);
+      expect(anchor!.index).toBe(10);
+      harness.measureCell(14, 160);
       await harness.settle(60);
-      expect(harness.lastScrollTop()).toBeCloseTo(1560, 1);
+      expect(harness.lastScrollTop()).toBeCloseTo(1000, 1);
     } finally {
       harness.unmount();
     }

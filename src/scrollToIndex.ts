@@ -70,6 +70,7 @@ export interface ScrollToIndexCtx {
   releaseGestureEstimates: () => void;
   isEngineAttached: () => boolean;
   isNativeHostActive: () => boolean;
+  isNativeTemplateActive: () => boolean;
   countUnmeasured: (from: number, to: number) => number;
 }
 
@@ -188,6 +189,7 @@ export function createScrollToIndex(ctx: ScrollToIndexCtx): ScrollToIndexApi {
           return {approach, start, end: Math.max(start, ctx.indexAtOffset(bottom))};
         };
         let plan = approachRange(finalOffset);
+        const templateActive = ctx.isNativeTemplateActive();
         ctx.isPrewarmingRangeRef.current = true;
         try {
           ctx.prewarmFocusRef.current = {
@@ -195,13 +197,22 @@ export function createScrollToIndex(ctx: ScrollToIndexCtx): ScrollToIndexApi {
             direction: finalOffset >= from ? 1 : -1,
             targetIndex: index,
           };
-          prewarmRenderWindow(plan.approach);
-          ctx.setPrewarmRangeTracked({
-            start: plan.start,
-            end: plan.end,
-            layoutVersion: ctx.lastSeenLayoutVersionRef.current,
-          });
-          await ctx.waitForLayoutSettle(devTrace);
+          if (templateActive) {
+            ctx.setPrewarmRangeTracked({
+              start: plan.start,
+              end: plan.end,
+              layoutVersion: ctx.lastSeenLayoutVersionRef.current,
+            });
+            await waitForNextFrame();
+          } else {
+            prewarmRenderWindow(plan.approach);
+            ctx.setPrewarmRangeTracked({
+              start: plan.start,
+              end: plan.end,
+              layoutVersion: ctx.lastSeenLayoutVersionRef.current,
+            });
+            await ctx.waitForLayoutSettle(devTrace);
+          }
           if (superseded()) return;
           devMark('approach');
           finalOffset = destination() ?? finalOffset;
@@ -217,7 +228,9 @@ export function createScrollToIndex(ctx: ScrollToIndexCtx): ScrollToIndexApi {
               direction: finalOffset >= from ? 1 : -1,
               targetIndex: index,
             };
-            prewarmRenderWindow(plan.approach);
+            if (!templateActive) {
+              prewarmRenderWindow(plan.approach);
+            }
             ctx.setPrewarmRangeTracked({
               start: plan.start,
               end: plan.end,
@@ -507,6 +520,7 @@ export function createScrollToIndex(ctx: ScrollToIndexCtx): ScrollToIndexApi {
     const direction: 1 | -1 = target >= from ? 1 : -1;
 
     const run = async (): Promise<void> => {
+      const templateActive = ctx.isNativeTemplateActive();
       try {
         ctx.isPrewarmingRangeRef.current = true;
         ctx.prewarmFocusRef.current = {
@@ -514,13 +528,22 @@ export function createScrollToIndex(ctx: ScrollToIndexCtx): ScrollToIndexApi {
           direction,
           targetIndex: destIdx,
         };
-        prewarmRenderWindow(approach);
-        ctx.setPrewarmRangeTracked({
-          start,
-          end,
-          layoutVersion: ctx.lastSeenLayoutVersionRef.current,
-        });
-        await ctx.waitForLayoutSettle();
+        if (templateActive) {
+          ctx.setPrewarmRangeTracked({
+            start,
+            end,
+            layoutVersion: ctx.lastSeenLayoutVersionRef.current,
+          });
+          await waitForNextFrame();
+        } else {
+          prewarmRenderWindow(approach);
+          ctx.setPrewarmRangeTracked({
+            start,
+            end,
+            layoutVersion: ctx.lastSeenLayoutVersionRef.current,
+          });
+          await ctx.waitForLayoutSettle();
+        }
         if (superseded()) return;
       } finally {
         if (commandId === ctx.scrollCommandIdRef.current) {

@@ -327,13 +327,22 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     // Distant animated scrollToOffset (> 3 * 640 = 1920): prewarm -> approach(false) -> final(true).
     mounted.scrollCommands.length = 0;
     mirror.callLog.length = 0;
+    const seenExtras: number[][] = [];
+    const origReconcile = mirror.reconcileSlots.bind(mirror);
+    jest.spyOn(mirror, 'reconcileSlots').mockImplementation((extra, budget, out) => {
+      seenExtras.push(Array.from(new Int32Array(extra)).filter((v) => v >= 0));
+      return origReconcile(extra, budget, out);
+    });
     let distantOffsetPromise: Promise<void> | undefined;
     await act(async () => {
       distantOffsetPromise = mounted.handle.scrollToOffset({offset: 10000, animated: true});
     });
     await mounted.settle(0);
-    // Prewarm reconcile ran synchronously before jumping to approach.
+    // Prewarm reconcile ran synchronously before jumping to approach, pinning origin + destination.
     expect(mirror.callLog).toContain('reconcileSlots');
+    expect(seenExtras.length).toBeGreaterThan(0);
+    expect(seenExtras[0]).toContain(125); // destination targetIndex (10000 / 80)
+    expect(seenExtras[0]).toContain(15);  // origin visible item (1200 / 80)
     expect(mounted.scrollCommands).toHaveLength(0);
     await mounted.settle(400);
     const approachOffset = 10000 - 2 * 640;
@@ -355,6 +364,47 @@ describe('NitroList Native Host + NitroListSlots integration', () => {
     expect(mounted.scrollCommands[1]).toEqual({y: 0, animated: true});
     await mounted.settle(1000);
     await distantIndexPromise;
+  });
+
+  it('packs nativeTemplate destination chunk without calling reconcileSlots on distant animated jumps', async () => {
+    const items = makeItems(6000);
+    const template: NativeTemplateConfig<string> = {
+      enabled: true,
+      templates: {
+        default: {
+          type: 'column',
+          children: [{type: 'text', textField: 'label'}],
+        },
+      },
+      extractFields: (item) => ({label: item}),
+    };
+    const mounted = renderNitroList({
+      data: items,
+      recycleItems: true,
+      estimatedItemSize: 80,
+      keyExtractor: itemKey,
+      nativeTemplate: template,
+      renderItem: ({item}) => <Text>{item}</Text>,
+    });
+    harness = mounted;
+    mounted.layout(360, 640);
+    await mounted.settle(50);
+
+    const session = Array.from(getMockNativeHostSessionsForTests().values())[0];
+    const mirror = getLastMirror()!;
+    const chunksBefore = session.templateChunks.length;
+    mirror.callLog.length = 0;
+    mounted.scrollCommands.length = 0;
+
+    let jumpPromise: Promise<void> | undefined;
+    await act(async () => {
+      jumpPromise = mounted.handle.scrollToIndex({index: 3000, animated: true});
+    });
+    await mounted.settle(80);
+    expect(mirror.callLog).not.toContain('reconcileSlots');
+    expect(session.templateChunks.length).toBeGreaterThan(chunksBefore);
+    await mounted.settle(1000);
+    await jumpPromise;
   });
 
   it('mounts zero-parent-rerender delta slots with 1 View per cell and silences JS scroll when no onScroll prop', async () => {

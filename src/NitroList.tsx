@@ -964,8 +964,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
         ? (mvcpConfigObject.data ?? false)
         : false;
   const mvcpEnabled = mvcpSizeEnabled || mvcpDataEnabled;
-  const mvcpAnchor: 'start' | 'end' =
-    mvcpConfigObject?.anchor ?? (alignItemsAtEnd && Boolean(maintainScrollAtEnd) ? 'end' : 'start');
+  const mvcpAnchor: 'start' | 'end' = mvcpConfigObject?.anchor ?? 'start';
   const mvcpResolvedRef = useRef<{size: boolean; data: boolean; anchor: 'start' | 'end'}>({
     size: mvcpSizeEnabled,
     data: mvcpDataEnabled,
@@ -3364,8 +3363,15 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
           continue;
         }
         const r = latestRangeRef.current;
-        if (r.end < r.start) break;
-        if (engine.countUnmeasured(r.start, r.end + 1) <= 0) break;
+        const focus = !nativeTemplate ? prewarmFocusRef.current?.focus : null;
+        const checkStart = focus != null
+          ? Math.max(0, Math.min(r.end >= r.start ? r.start : focus.start, focus.start))
+          : r.start;
+        const checkEnd = focus != null
+          ? Math.min(itemCountRef.current - 1, Math.max(r.end >= r.start ? r.end : focus.end, focus.end))
+          : r.end;
+        if (checkEnd < checkStart) break;
+        if (engine.countUnmeasured(checkStart, checkEnd + 1) <= 0) break;
         await new Promise<void>((resolve) => {
           let done = false;
           const finish = () => {
@@ -3444,6 +3450,7 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
       releaseGestureEstimates,
       isEngineAttached,
       isNativeHostActive: () => nativeHostEligibleRef.current && nativeHostIdRef.current > 0,
+      isNativeTemplateActive: () => nativeTemplateActiveRef.current,
       countUnmeasured,
     } satisfies ScrollToIndexCtx);
   });
@@ -4091,20 +4098,56 @@ function NitroListInner<T>(props: NitroListProps<T>, ref: React.Ref<NitroListHan
     stableCallbacks,
     (targetIndex: number) => {
       const engine = engineRef.current;
-      if (!nativeHostEligibleRef.current || engine == null || itemCountRef.current <= 0) return;
-      if (prewarmExtraBufRef.current == null) {
-        prewarmExtraBufRef.current = new Int32Array(NitroModules.createNativeArrayBuffer(4));
+      const count = itemCountRef.current;
+      if (!nativeHostEligibleRef.current || engine == null || count <= 0) return;
+      if (nativeTemplateActiveRef.current) {
+        packNativeTemplateAroundIndexRef.current(targetIndex);
+        if (sparseLayoutActiveRef.current && prewarmFocusRef.current != null) {
+          const {start, end} = prewarmFocusRef.current.focus;
+          if (end >= start) materializeSparseWindowRef.current(start, end);
+        }
+        return;
       }
-      prewarmExtraBufRef.current[0] = Math.max(0, Math.min(itemCountRef.current - 1, Math.trunc(targetIndex)));
+      if (prewarmExtraBufRef.current == null || prewarmExtraBufRef.current.length < 64) {
+        prewarmExtraBufRef.current = new Int32Array(NitroModules.createNativeArrayBuffer(64 * 4));
+      }
+      const extra = prewarmExtraBufRef.current;
+      extra.fill(-1);
+      let cursor = 0;
+      const clampedTarget = Math.max(0, Math.min(count - 1, Math.trunc(targetIndex)));
+      extra[cursor++] = clampedTarget;
+
+      // Pin visible origin items so SlotPool never blanks the origin while prewarming the destination.
+      const originViewport = mainViewportRef.current;
+      if (originViewport > 0) {
+        const originEngineTop = Math.max(0, lastScrollOffsetRef.current - effectivePaddingStartRef.current);
+        const keepStart = Math.max(0, indexAtOffset(originEngineTop) - 1);
+        const keepEnd = Math.min(count - 1, Math.max(keepStart, indexAtOffset(originEngineTop + originViewport) + 1));
+        const keepLimit = Math.min(keepEnd, keepStart + 23);
+        for (let i = keepStart; i <= keepLimit && cursor < extra.length; i++) {
+          extra[cursor++] = i;
+        }
+      }
+
+      // Pin destination glide window so all approach rows mount and measure before jumping.
+      const focus = prewarmFocusRef.current?.focus;
+      if (focus != null && focus.end >= focus.start) {
+        const fStart = Math.max(0, Math.min(count - 1, focus.start));
+        const fEnd = Math.max(fStart, Math.min(count - 1, focus.end));
+        for (let i = fStart; i <= fEnd && cursor < extra.length; i++) {
+          extra[cursor++] = i;
+        }
+      }
+
       if (initialReconcileBufRef.current == null) {
         initialReconcileBufRef.current = new Int32Array(NitroModules.createNativeArrayBuffer(512 * 4));
       }
       let buf = initialReconcileBufRef.current;
-      let written = engine.reconcileSlots(prewarmExtraBufRef.current.buffer, 0, buf.buffer);
+      let written = engine.reconcileSlots(extra.buffer, 0, buf.buffer);
       if (written < 0 && buf[7] > buf.length) {
         buf = new Int32Array(NitroModules.createNativeArrayBuffer(Math.max(buf.length * 2, buf[7] + 64) * 4));
         initialReconcileBufRef.current = buf;
-        written = engine.reconcileSlots(prewarmExtraBufRef.current.buffer, 0, buf.buffer);
+        written = engine.reconcileSlots(extra.buffer, 0, buf.buffer);
       }
       if (written < 0) return;
 
