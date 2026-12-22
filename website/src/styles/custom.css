@@ -188,35 +188,6 @@ h4,
   background: var(--nl-surface-elevated);
 }
 
-.nl-gh-stars {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.28rem;
-  margin-left: 0.08rem;
-  padding-left: 0.48rem;
-  border-left: 1px solid var(--nl-border);
-  color: var(--sl-color-gray-1);
-  font-family: var(--sl-font-mono);
-  font-size: 0.76rem;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
-
-.nl-gh-stars[hidden] {
-  display: none;
-}
-
-.nl-gh-star-icon {
-  color: var(--sl-color-gray-3);
-  transition: color 0.15s ease;
-}
-
-.nl-landing-github:hover .nl-gh-star-icon,
-.nl-sidebar-github:hover .nl-gh-star-icon {
-  color: var(--nl-red);
-}
-
 @media (max-width: 39rem) {
   .nl-landing-header,
   .nl-landing-actions {
@@ -230,13 +201,8 @@ h4,
   }
 
   .nl-landing-npm span,
-  .nl-landing-github .nl-gh-label {
+  .nl-landing-github span {
     display: none;
-  }
-
-  .nl-gh-stars {
-    margin-left: 0;
-    padding-left: 0.38rem;
   }
 }
 
@@ -310,8 +276,7 @@ h4,
     height: 0.69rem;
   }
 
-  .nl-landing-header .nl-version-trigger,
-  .nl-landing-github {
+  .nl-landing-header .nl-version-trigger {
     gap: 0.15rem;
   }
 }
@@ -590,41 +555,6 @@ site-search dialog[open]::backdrop {
 
 .nl-sidebar-social:hover {
   color: var(--sl-color-white);
-}
-
-.nl-sidebar-github {
-  gap: 0.35rem;
-  padding: 0.25rem 0.45rem;
-  border: 1px solid transparent;
-  transition:
-    color 0.15s ease,
-    border-color 0.15s ease,
-    background-color 0.15s ease;
-}
-
-.nl-sidebar-github:hover {
-  border-color: var(--nl-border);
-  background: var(--nl-surface);
-}
-
-.nl-sidebar-stars {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.2rem;
-  padding: 0.12rem 0.35rem;
-  border-radius: 9999px;
-  border: 1px solid var(--nl-border);
-  background: var(--nl-surface);
-  color: var(--sl-color-gray-2);
-  font-family: var(--sl-font-mono);
-  font-size: 0.7rem;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.1;
-}
-
-.nl-sidebar-stars[hidden] {
-  display: none;
 }
 
 .nl-theme-toggle {

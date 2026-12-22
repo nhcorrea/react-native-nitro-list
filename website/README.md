@@ -50,7 +50,7 @@ The site is static. The included `vercel.json` defines the build, trailing slash
 
 Pushes limited to `website/`, the Website workflow, and Markdown or MDX files skip the npm release workflow. Use `docs(website)` for site commits. Vercel deploys the site from `main` independently of npm.
 
-The header and documentation sidebar link to GitHub and npm. The build fetches the GitHub star count once. The browser refreshes the count on page load and caches it for ten minutes per session. If GitHub is unavailable, the link stays visible and any build-time count is preserved.
+The header and documentation sidebar link to GitHub and npm.
 
 For DNS details see [Vercel's domain guide](https://vercel.com/docs/domains/working-with-domains/add-a-domain).
 

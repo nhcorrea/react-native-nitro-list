@@ -103,8 +103,6 @@ const repository = 'nhcorrea/react-native-nitro-list';
 const githubUrl = `https://github.com/${repository}`;
 const githubTokens = [
   `href="${githubUrl}"`,
-  `data-gh-repo="${repository}"`,
-  'data-gh-stars-count',
   `"codeRepository":"${githubUrl}"`,
 ];
 for (const [file, text] of Object.entries({
@@ -200,6 +198,9 @@ if (homeHtml) {
     'NITRO ENGINE',
     'data-hero-toggle',
     'data-hero-speed',
+    'data-gh-stars',
+    'data-gh-stars-count',
+    'nl-gh-stars',
   ]) {
     if (homeHtml.includes(unwanted)) {
       fail(`dist/index.html still contains removed token "${unwanted}"`);
@@ -316,12 +317,14 @@ for (const slug of docSlugs) {
       'nl-brand-wordmark',
       'data-nl-open-search',
       ...githubTokens,
-      'nl-sidebar-github',
       'href="https://www.npmjs.com/package/@nhcorrea/react-native-nitro-list"',
     ]) {
       if (!html.includes(token)) {
         fail(`dist/${htmlRel} is missing "${token}"`);
       }
+    }
+    if (html.includes('data-gh-stars') || html.includes('nl-sidebar-stars')) {
+      fail(`dist/${htmlRel} still contains GitHub star counter markup`);
     }
     const descMatch = html.match(/<meta name="description" content="([^"]*)"/);
     if (!descMatch) {

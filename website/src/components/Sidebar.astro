@@ -2,7 +2,7 @@
 import Search from '@astrojs/starlight/components/Search.astro';
 import SidebarPersister from '@astrojs/starlight/components/SidebarPersister.astro';
 import SidebarSublist from '@astrojs/starlight/components/SidebarSublist.astro';
-import GitHubStars from './GitHubStars.astro';
+import GitHubLink from './GitHubLink.astro';
 import NpmLink from './NpmLink.astro';
 import SiteTitle from './SiteTitle.astro';
 import ThemeToggle from './ThemeToggle.astro';
@@ -48,7 +48,7 @@ const activeSidebar = isV2Slug(cleanId)
 
 <div class="nl-sidebar-footer print:hidden">
   <div class="nl-sidebar-socials">
-    <GitHubStars variant="sidebar" />
+    <GitHubLink variant="sidebar" />
     <NpmLink variant="sidebar" />
   </div>
   <ThemeToggle />
